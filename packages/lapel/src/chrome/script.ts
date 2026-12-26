@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import * as Action from "../action.ts"
+import type { ScriptRegistration } from "../registration.ts"
 import { make, PlanError, Registry, type Resource, validId } from "../resource.ts"
-import type { ScriptRegistration } from "./manifest.ts"
 
 interface ScriptLocation {
   readonly entry: string
@@ -11,7 +11,7 @@ interface ScriptLocation {
 
 function scriptResource(id: string, props: ScriptLocation) {
   const host: Resource<ScriptRegistration> = make(
-    "Chrome.ContentScript",
+    "Browser.ContentScript",
     id,
     Effect.gen(function* () {
       const graph = yield* Registry

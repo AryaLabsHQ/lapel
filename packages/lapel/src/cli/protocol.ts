@@ -2,6 +2,9 @@ import * as Schema from "effect/Schema"
 
 export { schemaVersion } from "./version.ts"
 
+export const targetNames = ["chrome", "firefox"] as const
+export const TargetName = Schema.Literals(targetNames)
+
 export const TestRef = Schema.Struct({
   id: Schema.String,
   layer: Schema.String,
@@ -14,6 +17,8 @@ export const DiagnosticFields = Schema.Struct({
   phase: Schema.String,
   message: Schema.String,
   next: Schema.String,
+  target: Schema.optionalKey(TargetName),
+  capability: Schema.optionalKey(Schema.String),
   resource: Schema.optionalKey(Schema.String),
   source: Schema.optionalKey(Schema.String),
   field: Schema.optionalKey(Schema.String),

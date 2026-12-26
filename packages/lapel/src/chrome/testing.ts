@@ -6,10 +6,11 @@ import { TestHost } from "effect/ui/testing"
 import type { Contract } from "../action.ts"
 import * as Binding from "../binding.ts"
 import { ActionDefect, TransportError } from "../browser/dispatch.ts"
+import type { Command } from "../browser/index.ts"
 import { clientCodec } from "../protocol.ts"
 import { createRegistry, Registry } from "../resource.ts"
+import type { Target } from "../target.ts"
 import { Clipboard, ClipboardError } from "./clipboard.ts"
-import type { Command } from "./index.ts"
 import type { PanelImplementation } from "./panel.ts"
 import { closePopup, openShortcuts } from "./popup.ts"
 import { type Storage, StorageError, storageCodec } from "./storage.ts"
@@ -73,7 +74,7 @@ export const storage = <A>(
   options: {
     readonly initial?: NoInfer<A>
     readonly failReads?: "ReadFailed"
-    /** A rejected Chrome operation is typed. A defect models an unexpected host crash. */
+    /** A rejected browser operation is typed. A defect models an unexpected host crash. */
     readonly failWrites?: "WriteFailed" | "Defect"
   } = {},
 ): Fixture => ({
@@ -168,23 +169,24 @@ const prepare = Effect.fnUntraced(function* (
   definitions: PanelImplementation<unknown, never>["definitions"],
   fixtures: readonly Fixture[],
   state: Host,
+  target?: Target,
 ) {
   const allowed = new Set<string>()
   const required = new Map<object, string>()
-  const graph = createRegistry("ChromeTest")
+  const graph = createRegistry("BrowserTest", target)
   for (const { id, uses } of definitions) {
     // Keep production host and resource checks while recording the exact handles to replace.
     const setup = Binding.resolve(uses, "popup").pipe(
       Effect.updateService(Binding.Bindings, (access) =>
         access.mode === "plan"
-          ? {
+          ? ({
               ...access,
               record(capability) {
                 access.record(capability)
                 if (!capability.composite && capability.identity)
                   required.set(capability.identity, capability.id)
               },
-            }
+            } satisfies typeof access)
           : access,
       ),
     )
@@ -234,13 +236,19 @@ export const popup = Effect.fnUntraced(function* <
     Component.Members<Name, Record<never, never>, Model, Message, Events, R | Html.Host, V, L>,
     R
   >,
-  options: { readonly bindings: readonly Fixture[] },
+  options: { readonly bindings: readonly Fixture[]; readonly target?: Target },
 ) {
   const state = host()
-  const allowed = yield* prepare(implementation.definitions, options.bindings, state)
+  const allowed = yield* prepare(
+    implementation.definitions,
+    options.bindings,
+    state,
+    options.target,
+  )
   const bindings = Layer.succeed(Binding.Bindings, {
     mode: "live",
     host: "popup",
+    ...(options.target && { target: options.target.name }),
     allowed,
     overrides: state.overrides,
   })

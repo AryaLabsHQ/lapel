@@ -57,7 +57,7 @@ export function sources(plan: Plan, entry: string) {
     const action = script?.actions.find((a) => a.id === id)
     const popup = plan.popup
     const command =
-      type === "Chrome.PopupCommand" && owner && "commands" in owner ? owner.commands : undefined
+      type === "Browser.PopupCommand" && owner && "commands" in owner ? owner.commands : undefined
     const storage = /^Storage\/[^/]+\/(?:read|write)$/.test(id)
       ? owners?.get(id.slice(0, id.lastIndexOf("/")))
       : undefined

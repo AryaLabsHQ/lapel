@@ -1,6 +1,6 @@
 import { Clock, Effect } from "effect"
 import { Binding } from "lapel"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 import { type Clip, ConversionError } from "./Clip.ts"
 import { CopyAndSave, explain } from "./Copy.ts"
 import { convert } from "./Markdown.ts"
@@ -34,8 +34,8 @@ const PublishClip = Binding.make("PublishClip", {
 })
 
 // This session belongs to the document. The popup only waits for ready().
-const Picker = Chrome.ContentUI("Picker", {
-  uses: { doc: Chrome.document, publish: PublishClip },
+const Picker = Browser.ContentUI("Picker", {
+  uses: { doc: Browser.document, publish: PublishClip },
   run: ({ doc, publish }, session) =>
     Effect.gen(function* () {
       const element = yield* pick(session, doc)
@@ -45,7 +45,7 @@ const Picker = Chrome.ContentUI("Picker", {
 
 export default Page.implement({
   ReadPage: {
-    uses: { doc: Chrome.document },
+    uses: { doc: Browser.document },
     run: ({ doc }) => capture(doc, { kind: "page" }),
   },
   CopyPage: {
@@ -53,7 +53,7 @@ export default Page.implement({
     run: ({ read, publish }) => publish(read()),
   },
   CopySelection: {
-    uses: { doc: Chrome.document, publish: PublishClip },
+    uses: { doc: Browser.document, publish: PublishClip },
     run: ({ doc, publish }) => publish(captureSelection(doc)),
   },
   StartPicker: {

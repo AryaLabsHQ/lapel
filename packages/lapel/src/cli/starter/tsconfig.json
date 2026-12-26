@@ -1,9 +1,10 @@
 {
+  "exclude": ["node_modules", "dist", "dist-firefox", ".lapel"],
   "compilerOptions": {
     "target": "ES2024",
     "module": "Preserve",
     "allowImportingTsExtensions": true,
-    "types": ["bun", "chrome"],
+    "types": ["bun"],
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": true,

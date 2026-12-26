@@ -1,6 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, rmdirSync, unlinkSync } from "node:fs"
 import { createServer, type Socket } from "node:net"
 import * as Schema from "effect/Schema"
+import type { TargetName } from "../../target.ts"
 import { Diagnostic, DiagnosticFields, schemaVersion } from "../protocol.ts"
 import { Revision, TraceContext } from "../trace-protocol.ts"
 import { endpoint, exchange, InactiveSession, readLine, recovery } from "./channel.ts"
@@ -45,16 +46,20 @@ export function sessionError(code: string, message: string, next = "bun lapel de
   })
 }
 
-function unavailable(entry: string) {
+function unavailable(entry: string, target: TargetName) {
   return sessionError(
     "UNAVAILABLE",
     "No trusted development session is available for this project.",
-    recovery(entry),
+    recovery(entry, "connect", target),
   )
 }
 
-export async function listen(entry: string, run: (command: Command) => Promise<unknown>) {
-  const { root, path, project } = endpoint(entry)
+export async function listen(
+  entry: string,
+  run: (command: Command) => Promise<unknown>,
+  target: TargetName = "chrome",
+) {
+  const { root, path, project } = endpoint(entry, target)
   mkdirSync(root, { mode: 0o700 })
   const sockets = new Set<Socket>()
   const server = createServer(async (socket) => {
@@ -62,11 +67,11 @@ export async function listen(entry: string, run: (command: Command) => Promise<u
     socket.on("close", () => sockets.delete(socket))
     try {
       const request = decodeRequest(await readLine(socket, 4096, 2000))
-      if (request.project !== project) throw unavailable(entry)
+      if (request.project !== project) throw unavailable(entry, target)
       const result = await run(request.command)
       socket.end(`${JSON.stringify({ schemaVersion, project, result })}\n`)
     } catch (cause) {
-      const error = cause instanceof Diagnostic ? cause.fields : unavailable(entry).fields
+      const error = cause instanceof Diagnostic ? cause.fields : unavailable(entry, target).fields
       socket.end(`${JSON.stringify({ schemaVersion, project, error })}\n`)
     }
   })
@@ -93,13 +98,14 @@ export async function request<T>(
   entry: string,
   command: Command,
   schema: Schema.Decoder<T>,
+  target: TargetName = "chrome",
 ): Promise<T> {
   try {
-    const value = await exchange(entry, command)
+    const value = await exchange(entry, command, target)
     const strict = { onExcessProperty: "error" } as const
     if ("error" in value) {
       // Only a local connection failure can establish an inactive endpoint.
-      if (command.type === "status") throw unavailable(entry)
+      if (command.type === "status") throw unavailable(entry, target)
       throw new Diagnostic(Schema.decodeUnknownSync(DiagnosticFields, strict)(value.error))
     }
     return Schema.decodeUnknownSync(schema, strict)(value.result)
@@ -108,9 +114,9 @@ export async function request<T>(
       throw sessionError(
         "INACTIVE",
         "The private socket is missing or refused the connection.",
-        recovery(entry),
+        recovery(entry, "connect", target),
       )
     if (cause instanceof Diagnostic) throw cause
-    throw unavailable(entry)
+    throw unavailable(entry, target)
   }
 }

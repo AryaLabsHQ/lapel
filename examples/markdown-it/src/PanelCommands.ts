@@ -1,9 +1,9 @@
 import { Effect, Redacted } from "effect"
 import { Command } from "effect/ui"
 import { HtmlFiles } from "effect/ui/html"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 import { filename } from "./Clip.ts"
-import { CopyAndSave, explain } from "./Copy.ts"
+import { CopyAndSave, explain, shortcutHelp } from "./Copy.ts"
 import { PanelMessage as M, Preview, restoreWarning } from "./PanelModel.ts"
 import { LastClip, Page, Panel, Shortcut } from "./Resources.ts"
 
@@ -54,7 +54,7 @@ export const Commands = Panel.commands(
 
     Recopy: {
       args: { clip: Preview },
-      uses: { write: Chrome.Clipboard.write },
+      uses: { write: Browser.Clipboard.write },
       run: ({ write }, { clip }) =>
         write(Redacted.value(clip).markdown).pipe(
           Effect.match({ onSuccess: () => M.Recopied(), onFailure: failed }),
@@ -62,7 +62,7 @@ export const Commands = Panel.commands(
     },
 
     StartPicker: {
-      uses: { start: Page.StartPicker, close: Chrome.closePopup },
+      uses: { start: Page.StartPicker, close: Browser.closePopup },
       run: ({ start, close }) =>
         start().pipe(
           Effect.andThen(() => close()),
@@ -71,7 +71,7 @@ export const Commands = Panel.commands(
     },
 
     OpenShortcuts: {
-      uses: { open: Chrome.openShortcuts },
+      uses: { open: Browser.openShortcuts },
       run: ({ open }) =>
         open().pipe(Effect.match({ onSuccess: () => M.OpenedShortcuts(), onFailure: failed })),
     },
@@ -84,13 +84,13 @@ export const Commands = Panel.commands(
           CopyPage: "Couldn’t confirm the copy. Check your clipboard before trying again.",
           Recopy: "Couldn’t confirm the copy. Check your clipboard before trying again.",
           StartPicker: "Couldn’t confirm the picker started. Check the page before trying again.",
-          OpenShortcuts: "Open chrome://extensions/shortcuts to configure the shortcut.",
+          OpenShortcuts: shortcutHelp,
         }[name],
       }),
   },
 )
 
-// No Chrome dependencies. These are ordinary Effect UI Commands.
+// No browser bindings. These are ordinary Effect UI Commands.
 export const Expire = Command.make("Panel/Expire", { mode: "switch" }, () =>
   Effect.sleep("2 seconds").pipe(Effect.as(M.ExpiredConfirmation())),
 )

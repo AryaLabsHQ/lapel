@@ -1,0 +1,54 @@
+import type { MenuContext } from "../plan.ts"
+
+// Bun replaces this module for a Firefox build. The default also supports unbundled Chrome tests.
+export { api, menus, openShortcutSettings, removeMenus, target } from "../chrome/runtime.ts"
+
+type Tab = { id?: number }
+type Event<Args extends unknown[], Result = void> = {
+  addListener(listener: (...args: Args) => Result): void
+}
+
+/** Only the WebExtension APIs used by Lapel. Consumers need no global browser declarations. */
+export interface WebExtension {
+  runtime: {
+    id: string
+    lastError?: { message?: string }
+    onInstalled: Event<[]>
+    onMessage: Event<
+      [message: unknown, sender: { id?: string }, respond: (reply: unknown) => void],
+      boolean | undefined
+    >
+  }
+  commands: {
+    getAll(): Promise<{ name?: string; shortcut?: string }[]>
+    onCommand: Event<[name: string, tab?: Tab]>
+  }
+  action: { setBadgeText(details: { tabId: number; text: string }): Promise<void> }
+  scripting: {
+    executeScript(injection: {
+      target: { tabId: number; frameIds: number[] }
+      files: string[]
+      world: "ISOLATED"
+    }): Promise<{ frameId: number; documentId?: string; error?: unknown }[]>
+  }
+  tabs: {
+    query(options: { active: true; currentWindow: true }): Promise<Tab[]>
+    sendMessage(tab: number, message: unknown, options: { documentId: string }): Promise<unknown>
+  }
+  storage: {
+    local: {
+      get(key: string): Promise<Record<string, unknown>>
+      set(items: Record<string, unknown>): Promise<void>
+    }
+  }
+}
+
+export interface Menus {
+  create(
+    item: { id: string; title: string; contexts: MenuContext[] },
+    callback: () => void,
+  ): string | number
+  onClicked: Event<
+    [info: { menuItemId: string | number; frameId?: number; frameUrl?: string }, tab?: Tab]
+  >
+}

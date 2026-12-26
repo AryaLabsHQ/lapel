@@ -32,7 +32,7 @@ test("without a preview, recopy and download cannot issue commands", () =>
     ),
   ))
 
-// Replace the Chrome services while keeping the component's timer and file commands.
+// Replace the browser services while keeping the component's timer and file commands.
 const mount = TestHost.mount(PanelView, {}).pipe(
   Effect.provide(
     Layer.mergeAll(

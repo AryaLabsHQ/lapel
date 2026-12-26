@@ -18,5 +18,5 @@
     "skipLibCheck": true
   },
   "include": ["packages", "examples", "tests"],
-  "exclude": ["**/dist", "**/.lapel", "**/node_modules"]
+  "exclude": ["**/dist", "**/dist-firefox", "**/.lapel", "**/node_modules"]
 }

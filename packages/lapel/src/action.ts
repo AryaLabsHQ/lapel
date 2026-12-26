@@ -4,8 +4,8 @@ import * as Binding from "./binding.ts"
 import { Bindings, define, discover } from "./binding.ts"
 import type { ActionDefect, TransportError } from "./browser/dispatch.ts"
 import { invokeLocal, invokeRemote } from "./browser/invoke.ts"
-import type { ScriptRegistration } from "./chrome/manifest.ts"
 import { type Endpoint, Reply } from "./protocol.ts"
+import type { ScriptRegistration } from "./registration.ts"
 import { type Resource, make as resource, validId } from "./resource.ts"
 
 type Codec<A> = Schema.Codec<A, unknown>

@@ -27,10 +27,11 @@ function project(body: string, withScene = false) {
   `,
   )
   const graph: Inspection = {
+    target: "chrome",
     ok: true,
     revision: sourceRevision(entry),
     permissions: {},
-    nodes: [{ id, type: "Chrome.PopupCommand", permissions: [], uses: [] }],
+    nodes: [{ id, type: "Browser.PopupCommand", permissions: [], uses: [] }],
     tests: [
       { id, layer: command.layer, file },
       ...(withScene ? [{ id, layer: "scene", file }] : []),

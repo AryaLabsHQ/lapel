@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 
 function label(root: ShadowRoot, kind: "picker" | "notice", urgent = false) {
   root.host.setAttribute("data-markdown-it", kind)
@@ -20,9 +20,9 @@ function label(root: ShadowRoot, kind: "picker" | "notice", urgent = false) {
   return status
 }
 
-export const Notice = Chrome.ContentUI("Notice", {
+export const Notice = Browser.ContentUI("Notice", {
   payload: Schema.Struct({ text: Schema.String, urgent: Schema.Boolean }),
-  uses: { doc: Chrome.document },
+  uses: { doc: Browser.document },
   run: ({ doc }, session, { text, urgent }) =>
     Effect.gen(function* () {
       const status = label(session.root, "notice", urgent)
@@ -64,7 +64,7 @@ function pickTarget(target: EventTarget | null) {
 
 const instructions = "Click to copy, or use ↑ ↓ and Enter. Esc cancels."
 
-export function pick({ root, signal, ready }: Chrome.ContentUISession, document: Document) {
+export function pick({ root, signal, ready }: Browser.ContentUISession, document: Document) {
   return Effect.callback<Element | null>((resume) => {
     const window = document.defaultView
     if (!window) {

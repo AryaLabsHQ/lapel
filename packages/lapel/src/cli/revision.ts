@@ -13,7 +13,7 @@ export function digest(data: Uint8Array | string) {
 const transpilers = new Map<string, Bun.Transpiler>(
   (["ts", "tsx", "js", "jsx"] as const).map((loader) => [loader, new Bun.Transpiler({ loader })]),
 )
-const ignored = new Set(["node_modules", "coverage", "test-results", "dist"])
+const ignored = new Set(["node_modules", "coverage", "test-results", "dist", "dist-firefox"])
 const local = (root: string, path: string) => relative(root, path).split(sep).join("/")
 
 function styleImports(file: string, bytes: Buffer) {
@@ -46,7 +46,7 @@ function imports(file: string, bytes: Buffer, root: string) {
         // Deleted imports drop out of the digest. Plan loading diagnoses missing modules.
       }
     }
-    // Relative Chrome entry declarations aren't imports. Limit probing to source literals
+    // Relative browser entry declarations aren't imports. Limit probing to source literals
     // in entry/styles fields, then check the actual planner paths before claiming success.
     if (bytes.includes("../")) {
       const code = transpiler.transformSync(bytes)

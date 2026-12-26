@@ -1,14 +1,14 @@
 import { Effect } from "effect"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 import { Page } from "./resources.ts"
 
 export default Page.implement({
   ReadTitle: {
-    uses: { doc: Chrome.document },
+    uses: { doc: Browser.document },
     run: ({ doc }) => Effect.sync(() => doc.title),
   },
   Mark: {
-    uses: { doc: Chrome.document, read: Page.ReadTitle },
+    uses: { doc: Browser.document, read: Page.ReadTitle },
     run: ({ doc, read }) =>
       Effect.gen(function* () {
         const title = yield* read()

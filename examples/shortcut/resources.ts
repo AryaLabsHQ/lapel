@@ -1,8 +1,8 @@
 import { Schema } from "effect"
 import { Action } from "lapel"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 
-export const Page = Chrome.ContentScript("Page", {
+export const Page = Browser.ContentScript("Page", {
   entry: "./page.ts",
   injection: "on-demand",
   world: "isolated",

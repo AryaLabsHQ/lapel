@@ -1,10 +1,11 @@
 import { lstatSync } from "node:fs"
 import { Schema } from "effect"
+import type { TargetName } from "../../target.ts"
 import { endpoint, request, Status } from "./ipc.ts"
 
-export async function sessionStatus(entry: string) {
-  if (!lstatSync(endpoint(entry).root, { throwIfNoEntry: false })) return null
-  return request(entry, { type: "status" }, Status)
+export async function sessionStatus(entry: string, target: TargetName = "chrome") {
+  if (!lstatSync(endpoint(entry, target).root, { throwIfNoEntry: false })) return null
+  return request(entry, { type: "status" }, Status, target)
 }
 
 export async function requestChrome(entry: string, revision: string, id: string) {

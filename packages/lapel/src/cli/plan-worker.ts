@@ -2,16 +2,17 @@ import { basename, dirname, isAbsolute, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Cause, Effect, Exit, Schema } from "effect"
 import { PlanError, plan } from "../plan.ts"
+import type { TargetName } from "../target.ts"
 import { check } from "./check.ts"
 import { sessionStatus } from "./dev/client.ts"
 import { inspect } from "./discovery.ts"
 import { load } from "./load.ts"
-import { Diagnostic, DiagnosticFields } from "./protocol.ts"
+import { Diagnostic, DiagnosticFields, TargetName as TargetSchema } from "./protocol.ts"
 import { assertInputs, snapshot, sourceRevision } from "./revision.ts"
 import { testRefs } from "./tests.ts"
 import { watchParent } from "./worker.ts"
 
-function planDiagnostic(entry: string, error: unknown) {
+function planDiagnostic(entry: string, error: unknown, target: TargetName) {
   const source = basename(entry)
   if (!(error instanceof PlanError))
     return {
@@ -26,6 +27,13 @@ function planDiagnostic(entry: string, error: unknown) {
   if (error.details) {
     const { code, binding } = error.details
     const messages: Record<string, string> = {
+      LAPEL_TARGET: "Declare a nonempty list of distinct browser targets.",
+      LAPEL_TARGET_UNDECLARED: "The extension does not declare the requested target.",
+      LAPEL_TARGET_UNSUPPORTED: "The target does not support this capability or shortcut.",
+      LAPEL_UNKNOWN_CAPABILITY: "The browser capability is unknown.",
+      LAPEL_FIREFOX_ID: "The Firefox add-on identifier is invalid.",
+      LAPEL_FIREFOX_DATA_COLLECTION: "The Firefox data collection declaration is invalid.",
+      LAPEL_MANIFEST: "The manifest metadata or command is invalid.",
       LAPEL_ENTRY_LOAD: "Could not load the resource entry module.",
       LAPEL_BINDING_HOST: "The selected binding cannot run in this host.",
       LAPEL_BINDING_IDENTITY: "Reuse one valid declaration for this binding ID.",
@@ -33,14 +41,19 @@ function planDiagnostic(entry: string, error: unknown) {
       LAPEL_ACTION_CONTRACT: "Default-export the complete implementation for this content script.",
       LAPEL_POPUP_CONTRACT: "Default-export the implementation of the declared popup.",
     }
+    const symbols: Record<string, string> = {
+      LAPEL_TARGET: "Extension.make",
+      LAPEL_TARGET_UNDECLARED: target === "chrome" ? "Chrome.Target" : "Firefox.Target",
+      LAPEL_TARGET_UNSUPPORTED: "Browser.whenSupported",
+      LAPEL_UNKNOWN_CAPABILITY: "Browser.Capability",
+      LAPEL_FIREFOX_ID: "Firefox.Target",
+      LAPEL_FIREFOX_DATA_COLLECTION: "Firefox.Target",
+      LAPEL_MANIFEST: "Extension.make",
+      LAPEL_ACTION_CONTRACT: "Browser.ContentScript",
+      LAPEL_POPUP_CONTRACT: "Browser.Popup",
+    }
     const symbol =
-      binding === "Popup/close"
-        ? "Chrome.closePopup"
-        : code === "LAPEL_ACTION_CONTRACT"
-          ? "Chrome.ContentScript"
-          : code === "LAPEL_POPUP_CONTRACT"
-            ? "Chrome.Popup"
-            : "Binding.make"
+      symbols[code] ?? (binding === "Popup/close" ? "Browser.closePopup" : "Binding.make")
     const fields = Schema.decodeUnknownSync(DiagnosticFields)({
       message: messages[code] ?? "The resource declaration is invalid.",
       phase: code === "LAPEL_ENTRY_LOAD" ? "load" : "plan",
@@ -56,30 +69,32 @@ function planDiagnostic(entry: string, error: unknown) {
     }
     return fields
   }
-  if (error.message.startsWith("Invalid Chrome version"))
+  if (/^Invalid (?:Chrome|Firefox) version/.test(error.message))
     return {
       code: "LAPEL_VERSION",
       phase: "plan",
       source,
       field: "version",
-      message: "Invalid Chrome version.",
+      message: target === "chrome" ? "Invalid Chrome version." : "Invalid Firefox version.",
       next: "Use one to four integers from 0 to 65535, without leading zeros and not all zero.",
     }
   return {
     code: "LAPEL_PLAN",
     phase: "plan",
     message: "The extension plan is invalid.",
-    next: "Run bun lapel inspect locally for the full planning error.",
+    next: `Run bun lapel inspect --target ${target} locally for the full planning error.`,
   }
 }
 
-async function report(command: string, entry: string, arg?: string) {
+async function report(command: string, entry: string, target: TargetName, arg?: string) {
   const source = snapshot(entry)
-  const result = await Effect.runPromiseExit(Effect.flatMap(load(entry), plan))
+  const result = await Effect.runPromiseExit(
+    Effect.flatMap(load(entry), (extension) => plan(extension, target)),
+  )
   let sessionDiagnostic: typeof DiagnosticFields.Type | undefined
   const session =
     command === "check"
-      ? await sessionStatus(entry).catch((error) => {
+      ? await sessionStatus(entry, target).catch((error) => {
           // Only a confirmed inactive endpoint permits a standalone full check.
           // A bad response from a live session cannot establish the loaded revision.
           if (
@@ -95,7 +110,7 @@ async function report(command: string, entry: string, arg?: string) {
   if (Exit.isFailure(result))
     return {
       ok: false,
-      ...planDiagnostic(entry, Cause.squash(result.cause)),
+      ...planDiagnostic(entry, Cause.squash(result.cause), target),
       revision: source.revision,
       ...(command === "check" && { session, stale: true, sessionDiagnostic }),
     }
@@ -126,14 +141,16 @@ async function report(command: string, entry: string, arg?: string) {
   return sessionDiagnostic ? { ...checked, sessionDiagnostic } : checked
 }
 
-const [command, entry, arg] = process.argv.slice(2)
+const [command, entry, name = "chrome", arg] = process.argv.slice(2)
 if (process.send && command && entry) {
   using _parent = watchParent()
+  const target = Schema.decodeUnknownSync(TargetSchema)(name)
   try {
-    process.send(await report(command, entry, arg))
+    process.send({ target, ...(await report(command, entry, target, arg)) })
   } catch (cause) {
     process.send({
       ok: false,
+      target,
       ...(cause instanceof Diagnostic
         ? cause.fields
         : {

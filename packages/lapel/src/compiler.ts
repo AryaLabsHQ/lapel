@@ -1,0 +1,169 @@
+import { Effect } from "effect"
+import { permissionFor } from "./capability.ts"
+import { type ChromeFields, chromeFields } from "./chrome/manifest.ts"
+import type { Metadata } from "./extension.ts"
+import { type FirefoxFields, firefoxFields } from "./firefox/manifest.ts"
+import type { Graph, Plan, TargetGraph } from "./plan.ts"
+import { type CommandProps, declarations } from "./registration.ts"
+import { PlanError } from "./resource.ts"
+import { shortcutFor } from "./shortcut.ts"
+import type { TargetName } from "./target.ts"
+
+interface Command {
+  readonly description: string
+  readonly suggested_key?: NonNullable<CommandProps["shortcut"]>
+}
+
+export type Manifest = Omit<Metadata, "targets"> & {
+  readonly manifest_version: 3
+  readonly permissions: readonly string[]
+  readonly host_permissions?: never
+  readonly commands?: Readonly<Record<string, Command>>
+  readonly action?: { readonly default_popup?: "popup.html"; readonly default_title?: string }
+} & (ChromeFields | FirefoxFields)
+
+function validVersion(version: string) {
+  if (typeof version !== "string") return false
+  const parts = version.split(".")
+  return (
+    parts.length <= 4 &&
+    parts.some((n) => Number(n) > 0) &&
+    parts.every((n) => /^(0|[1-9][0-9]{0,4})$/.test(n) && Number(n) <= 65535)
+  )
+}
+
+function invalid(target: TargetName, field: string, message: string, resource?: string) {
+  return new PlanError({
+    message,
+    details: { code: "LAPEL_MANIFEST", target, field, ...(resource && { resource }) },
+  })
+}
+
+function metadataProblem({ name, version, description, icons }: Metadata, target: TargetName) {
+  if (typeof name !== "string" || !name.trim() || name.length > 75) {
+    return invalid(target, "name", "Extension name must contain 1–75 characters")
+  }
+  if (!validVersion(version)) {
+    const browser = target === "chrome" ? "Chrome" : "Firefox"
+    return new PlanError({ message: `Invalid ${browser} version "${version}"` })
+  }
+  if (description !== undefined && (typeof description !== "string" || description.length > 132)) {
+    return invalid(
+      target,
+      "description",
+      "Extension description must be a string of up to 132 characters",
+    )
+  }
+  if (icons !== undefined) {
+    const entries = icons && Object.entries(icons)
+    if (
+      !entries?.length ||
+      Array.isArray(icons) ||
+      entries.some(
+        ([size, path]) =>
+          !/^[1-9]\d*$/.test(size) ||
+          !Number.isSafeInteger(Number(size)) ||
+          typeof path !== "string" ||
+          !/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+$/.test(path) ||
+          path.endsWith(".") ||
+          path.includes(".."),
+      )
+    ) {
+      return invalid(target, "icons", "Icons need positive integer sizes and safe relative paths")
+    }
+  }
+}
+
+function* manifestCommands(view: TargetGraph) {
+  const { target } = view
+  const commands: Record<string, Command> = {}
+  let suggestions = 0
+  for (const { name } of view.commands) {
+    const props = view.commandProps[name]
+    if (typeof props?.description !== "string" || !props.description.trim()) {
+      return yield* invalid(target.name, "description", `Command ${name} needs a description`, name)
+    }
+    const shortcut = yield* shortcutFor(target, name, props)
+    if (shortcut && target.name === "chrome" && ++suggestions > 4) {
+      return yield* invalid(
+        target.name,
+        "shortcut",
+        "Chrome accepts at most four suggested shortcuts",
+        name,
+      )
+    }
+    commands[name] = {
+      description: props.description,
+      ...(shortcut && { suggested_key: shortcut }),
+    }
+  }
+  return commands
+}
+
+export function undeclaredTarget(id: string, target: TargetName, expected: readonly TargetName[]) {
+  return new PlanError({
+    message: `Extension ${id} does not declare target ${target}`,
+    details: {
+      code: "LAPEL_TARGET_UNDECLARED",
+      target,
+      field: "targets",
+      expected,
+      actual: target,
+    },
+  })
+}
+
+const compile = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(function* (
+  graph: Graph,
+  name: TargetName,
+): Effect.fn.Return<Plan, PlanError> {
+  const view = graph.targets.find(({ target }) => target.name === name)
+  if (!view)
+    return yield* undeclaredTarget(
+      graph.id,
+      name,
+      graph.targets.map(({ target }) => target.name),
+    )
+  const { target, metadata, popup } = view
+  const problem = metadataProblem(metadata, name)
+  if (problem) return yield* problem
+  const permissions: Record<string, readonly string[]> = {}
+  for (const [requirement, reasons] of Object.entries(view.permissions)) {
+    const permission = permissionFor(target, requirement)
+    if (!permission)
+      return yield* new PlanError({
+        message: `Unsupported permission requirement ${requirement} for ${name}`,
+        details: {
+          code: "LAPEL_TARGET_UNSUPPORTED",
+          target: name,
+          capability: requirement,
+          field: "permissions",
+        },
+      })
+    permissions[permission] = reasons
+  }
+  const commands = yield* manifestCommands(view)
+  const background = view.commands.length > 0 || view.menus.length > 0
+  const fields =
+    target.name === "chrome" ? chromeFields(background) : yield* firefoxFields(target, background)
+  const manifest: Manifest = {
+    manifest_version: 3,
+    ...fields,
+    name: metadata.name,
+    ...(metadata.icons && { icons: metadata.icons }),
+    version: metadata.version,
+    ...(metadata.description !== undefined && { description: metadata.description }),
+    ...(view.commands.length > 0 && { commands }),
+    ...((background || popup) && {
+      action: popup ? { default_popup: "popup.html", default_title: popup.title } : {},
+    }),
+    permissions: Object.keys(permissions).sort(),
+  }
+  const plan = { ...view, permissions, manifest }
+  const owners = declarations.get(view)
+  if (owners) declarations.set(plan, owners)
+  return plan
+})
+
+export const compileChrome = (graph: Graph) => compile(graph, "chrome")
+export const compileFirefox = (graph: Graph) => compile(graph, "firefox")

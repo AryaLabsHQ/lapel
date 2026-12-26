@@ -2,31 +2,36 @@ import { once } from "node:events"
 import { lstatSync, realpathSync } from "node:fs"
 import { createConnection, type Socket } from "node:net"
 import { basename, dirname, join, resolve } from "node:path"
+import type { TargetName } from "../../target.ts"
 import { schemaVersion } from "../version.ts"
 import type { Command } from "./ipc.ts"
 
 // Use a short, shared absolute path so different invocations agree even with different TMPDIRs.
 // The directory doubles as an exclusive lock. Never unlink a preexisting or stale endpoint.
-export function endpoint(entry: string) {
+export function endpoint(entry: string, target: TargetName = "chrome") {
   const uid = process.getuid?.()
   if (uid === undefined) throw new Error("An owner-only Unix socket is required")
-  const project = Bun.SHA256.hash(
-    join(realpathSync(dirname(resolve(entry))), basename(entry)),
-    "hex",
-  )
+  const path = join(realpathSync(dirname(resolve(entry))), basename(entry))
+  const project = Bun.SHA256.hash(target === "chrome" ? path : `${target}\0${path}`, "hex")
   const root = `/tmp/lapel-${uid}-${project.slice(0, 40)}`
   return { uid, project, root, path: join(root, "dev.sock") }
 }
 
 // Only the synthesized socket directory is safe to disclose, never project paths
 // or the native connection error (which can contain paths).
-export function recovery(entry: string, operation: "connect" | "start" = "connect") {
+export function recovery(
+  entry: string,
+  operation: "connect" | "start" = "connect",
+  target: TargetName = "chrome",
+) {
   try {
-    const { root } = endpoint(entry)
+    const { root } = endpoint(entry, target)
     if (!lstatSync(root, { throwIfNoEntry: false })) {
       return operation === "start"
         ? "Check that you can create private directories and Unix sockets in /tmp."
-        : "bun lapel dev --json"
+        : target === "chrome"
+          ? "bun lapel dev --json"
+          : "bun lapel dev --target firefox --json"
     }
     return `Check for a running dev process. Move ${root} aside only if the process is gone and the directory is yours.`
   } catch {
@@ -65,8 +70,8 @@ export function readLine(socket: Socket, limit: number, timeout: number) {
 
 // Share the same private channel with the tiny inspection client. Only the host decodes
 // requests and executes the command. Clients validate each command's result separately.
-export async function exchange(entry: string, command: Command) {
-  const { uid, project, root, path } = endpoint(entry)
+export async function exchange(entry: string, command: Command, target: TargetName = "chrome") {
+  const { uid, project, root, path } = endpoint(entry, target)
   const directory = lstatSync(root)
   if (!directory.isDirectory() || directory.uid !== uid || (directory.mode & 0o777) !== 0o700) {
     throw new Error("Untrusted session directory")

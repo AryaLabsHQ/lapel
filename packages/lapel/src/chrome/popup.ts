@@ -2,6 +2,7 @@ import { Data, Effect, type Scope } from "effect"
 import type { Contract } from "../action.ts"
 import { Bindings, define, discover } from "../binding.ts"
 import { invokeRemote } from "../browser/invoke.ts"
+import { api, openShortcutSettings } from "../browser/platform.ts"
 import { make, PlanError, Registry, validId } from "../resource.ts"
 
 export type Mount = (root: HTMLElement) => Effect.Effect<void, unknown, Scope.Scope>
@@ -13,7 +14,7 @@ export const Popup = (
   setup: PopupSetup,
 ) => {
   const panel = make(
-    "Chrome.Popup",
+    "Browser.Popup",
     id,
     Effect.gen(function* () {
       const graph = yield* Registry
@@ -42,7 +43,7 @@ export class PopupError extends Data.TaggedError("PopupError")<{
 export const lookupShortcut = (name: string) =>
   Effect.tryPromise({
     try: async () =>
-      (await chrome.commands.getAll()).find((command) => command.name === name)?.shortcut ||
+      (await api().commands.getAll()).find((command) => command.name === name)?.shortcut ||
       undefined,
     catch: (cause) => new PopupError({ operation: "shortcut", cause }),
   })
@@ -50,9 +51,10 @@ export const shortcut = define("Popup/shortcut", { hosts: ["popup"], run: lookup
 
 export const openShortcuts = define("Popup/openShortcuts", {
   hosts: ["popup"],
+  requires: "openShortcuts",
   run: () =>
     Effect.tryPromise({
-      try: () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" }),
+      try: openShortcutSettings,
       catch: (cause) => new PopupError({ operation: "openShortcuts", cause }),
     }).pipe(Effect.asVoid),
 })

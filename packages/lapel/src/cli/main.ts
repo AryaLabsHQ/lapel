@@ -4,11 +4,12 @@ import { Cause, Console, Effect, Option } from "effect"
 import { Argument, CliConfig, CliError, CliOutput, Command, Flag } from "effect/cli"
 import { version } from "../../package.json" with { type: "json" }
 import { BuildError, build, type Plan, plan } from "../build/index.ts"
+import type { TargetName } from "../target.ts"
 import { archive } from "./archive.ts"
 import { workdir } from "./cache.ts"
 import { create } from "./create.ts"
 import { load } from "./load.ts"
-import { Diagnostic } from "./protocol.ts"
+import { Diagnostic, targetNames } from "./protocol.ts"
 import { emit, failure, projectReport, report, required, validatedCatalog } from "./report.ts"
 import { sourceRevision } from "./revision.ts"
 
@@ -16,11 +17,29 @@ const entry = Argument.String("entry").pipe(
   Argument.withDefault("extension.ts"),
   Argument.withDescription("Extension definition, defaults to extension.ts"),
 )
+const target = Flag.Literals("target", targetNames).pipe(
+  Flag.withDefault("chrome"),
+  Flag.withDescription("Browser target, defaults to chrome"),
+)
+
+function unavailable(target: TargetName) {
+  return new Diagnostic({
+    code: "LAPEL_DRIVER_UNAVAILABLE",
+    phase: "driver",
+    target,
+    message: "Lapel cannot run a Firefox browser session yet.",
+    next: "Use inspect, check, build or zip with --target firefox.",
+  })
+}
+
 const output = {
   entry,
+  target,
   outdir: Flag.String("outdir").pipe(
-    Flag.withDefault("dist"),
-    Flag.withDescription("Output directory relative to the entry module"),
+    Flag.optional,
+    Flag.withDescription(
+      "Output directory relative to the entry module (dist for Chrome, dist-firefox for Firefox)",
+    ),
   ),
 }
 
@@ -35,7 +54,16 @@ function diagnostic(cause: unknown) {
 function describe(graph: Plan) {
   return [
     `${graph.manifest.name} ${graph.manifest.version}`,
+    `Target  ${graph.target.name}`,
     ...graph.resources.map(({ type, id }) => `  ${type}  ${id}`),
+    ...(graph.omissions.length
+      ? [
+          "Omissions",
+          ...graph.omissions.map(({ resource, field, capability, reason }) =>
+            [resource, field, capability, reason].filter(Boolean).join("  "),
+          ),
+        ]
+      : []),
     "Permissions",
     ...Object.entries(graph.permissions).flatMap(([name, reasons]) =>
       reasons.map((reason) => `  ${name}  ${reason}`),
@@ -65,14 +93,14 @@ const api = Command.make(
 
 const inspect = Command.make(
   "inspect",
-  { entry, id: id.pipe(Flag.optional), json },
-  ({ entry, id, json }) =>
+  { entry, target, id: id.pipe(Flag.optional), json },
+  ({ entry, target, id, json }) =>
     json || Option.isSome(id)
       ? report("inspect", json, () =>
-          projectReport("inspect", resolve(entry), Option.getOrUndefined(id)),
+          projectReport("inspect", resolve(entry), Option.getOrUndefined(id), target),
         )
       : Effect.gen(function* () {
-          const graph = yield* plan(yield* load(entry))
+          const graph = yield* plan(yield* load(entry), target)
           yield* Console.log(describe(graph))
         }).pipe(Effect.mapError(diagnostic)),
 ).pipe(Command.withDescription("Explain resources and permissions without writing files"))
@@ -81,12 +109,13 @@ const check = Command.make(
   "check",
   {
     entry,
+    target,
     json,
     changed: Flag.Boolean("changed").pipe(Flag.withDefault(false)),
   },
-  ({ entry, json, changed }) =>
+  ({ entry, target, json, changed }) =>
     report("check", json, () =>
-      projectReport("check", resolve(entry), changed ? "changed" : undefined),
+      projectReport("check", resolve(entry), changed ? "changed" : undefined, target),
     ),
 ).pipe(
   Command.withDescription(
@@ -98,12 +127,14 @@ const test = Command.make(
   "test",
   {
     entry,
+    target,
     json,
     id,
     layer: Flag.Literals("layer", ["story", "scene", "play", "chrome"]),
   },
-  ({ entry, json, id, layer }) =>
+  ({ entry, target, json, id, layer }) =>
     report("test", json, async () => {
+      if (target !== "chrome") throw unavailable(target)
       const { runTests } = await import("./tests.ts")
       const path = resolve(entry)
       const { revision, tests } = await validatedCatalog(path, { dev: true })
@@ -135,11 +166,13 @@ const trace = Command.make(
   "trace",
   {
     entry,
+    target,
     json,
     last: Flag.Boolean("last").pipe(Flag.withDefault(false)),
   },
-  ({ entry, json, last }) =>
+  ({ entry, target, json, last }) =>
     report("trace", json, async () => {
+      if (target !== "chrome") throw unavailable(target)
       if (!last) throw required("--last")
       const { lastTrace } = await import("./trace.ts")
       return lastTrace(resolve(entry))
@@ -150,11 +183,13 @@ const verify = Command.make(
   "verify",
   {
     entry,
+    target,
     json,
     clean: Flag.Boolean("clean").pipe(Flag.withDefault(false)),
   },
-  ({ entry, json, clean }) =>
+  ({ entry, target, json, clean }) =>
     report("verify", json, async () => {
+      if (target !== "chrome") throw unavailable(target)
       if (!clean) throw required("--clean")
       const { verify } = await import("./verify.ts")
       return verify(resolve(entry))
@@ -162,15 +197,23 @@ const verify = Command.make(
 ).pipe(Command.withDescription("Independently verify the extension from a clean build"))
 
 function compile(name: "build" | "zip") {
-  return Command.make(name, output, ({ entry, outdir }) =>
+  return Command.make(name, output, ({ entry, target, outdir }) =>
     Effect.gen(function* () {
       const root = dirname(resolve(entry))
-      const dir = resolve(root, outdir)
+      const dir = resolve(
+        root,
+        Option.getOrElse(outdir, () => (target === "chrome" ? "dist" : "dist-firefox")),
+      )
       const extension = yield* load(entry)
-      yield* build(extension, { outdir: dir, publicDir: join(root, "public") })
+      const graph = yield* build(extension, {
+        target,
+        package: name === "zip",
+        outdir: dir,
+        publicDir: join(root, "public"),
+      })
       if (name === "zip") {
         const path = yield* Effect.try({
-          try: () => archive(dir),
+          try: () => archive(dir, graph.manifest),
           catch: diagnostic,
         })
         yield* Console.log(`Packaged ${path}`)
@@ -185,6 +228,7 @@ const develop = Command.make(
   "dev",
   {
     entry,
+    target,
     json,
     outdir: Flag.String("outdir").pipe(Flag.optional),
     headless: Flag.Boolean("headless").pipe(
@@ -192,8 +236,9 @@ const develop = Command.make(
       Flag.withDescription("Run Chrome without a window"),
     ),
   },
-  ({ entry, outdir, headless, json }) =>
+  ({ entry, target, outdir, headless, json }) =>
     Effect.gen(function* () {
+      if (target !== "chrome") return yield* Effect.fail(unavailable(target))
       const { dev } = yield* Effect.promise(() => import("./dev/index.ts"))
       const path = resolve(entry)
       const dir = yield* Effect.try({
@@ -229,7 +274,7 @@ const cli = Command.make("lapel").pipe(
     test,
     trace,
     verify,
-    compile("build").pipe(Command.withDescription("Build an unpacked Chrome extension")),
+    compile("build").pipe(Command.withDescription("Build an unpacked extension")),
     develop,
     compile("zip").pipe(Command.withDescription("Build and package a reproducible ZIP")),
   ]),

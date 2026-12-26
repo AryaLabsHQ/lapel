@@ -1,6 +1,7 @@
 import { Cause, Effect } from "effect"
 import { Bindings } from "../binding.ts"
 import type { PopupSetup } from "../chrome/popup.ts"
+import { api } from "./platform.ts"
 
 export function installPopup(
   setup: PopupSetup,
@@ -13,7 +14,7 @@ export function installPopup(
     // Capture the opening tab once. Keep a failed lookup available to the client as a typed error.
     const tab = yield* Effect.cached(
       Effect.tryPromise(async () => {
-        const [active] = await chrome.tabs.query({ active: true, currentWindow: true })
+        const [active] = await api().tabs.query({ active: true, currentWindow: true })
         return active?.id
       }),
     )

@@ -1,8 +1,8 @@
 import { Extension } from "lapel"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 import { Page } from "./resources.ts"
 
-export const Shortcut = Chrome.Command(
+export const Shortcut = Browser.Command(
   "mark-page",
   {
     description: "Mark the current page",

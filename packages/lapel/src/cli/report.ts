@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { Console, Effect, Schema } from "effect"
 import { CliError } from "effect/cli"
+import type { TargetName } from "../target.ts"
 import {
   Diagnostic,
   DiagnosticFields,
@@ -14,7 +15,12 @@ import { warmGraph } from "./warm.ts"
 const isReport = Schema.is(Schema.Struct({ ok: Schema.Boolean }))
 
 // App modules run in a fresh process. Their logs and errors must not enter the machine stream.
-export async function projectReport(command: "inspect" | "check", entry: string, filter?: string) {
+export async function projectReport(
+  command: "inspect" | "check",
+  entry: string,
+  filter?: string,
+  target: TargetName = "chrome",
+) {
   const reports: unknown[] = []
   const worker = Bun.spawn(
     [
@@ -22,6 +28,7 @@ export async function projectReport(command: "inspect" | "check", entry: string,
       join(import.meta.dir, "plan-worker.ts"),
       command,
       entry,
+      target,
       ...(filter === undefined ? [] : [filter]),
     ],
     {
@@ -36,12 +43,19 @@ export async function projectReport(command: "inspect" | "check", entry: string,
   )
   const status = await worker.exited
   const [report] = reports
-  if (status !== 0 || reports.length !== 1 || !isReport(report))
+  if (
+    status !== 0 ||
+    reports.length !== 1 ||
+    !isReport(report) ||
+    !("target" in report) ||
+    report.target !== target
+  )
     throw new Diagnostic({
       code: "LAPEL_PLAN_WORKER",
+      target,
       phase: "plan",
       message: "The planning process did not return a result.",
-      next: "Run bun lapel inspect locally and check for module initialization side effects.",
+      next: `Run bun lapel inspect --target ${target} locally and check for module initialization side effects.`,
     })
   return report
 }
@@ -88,6 +102,7 @@ export function required(flag: string) {
 
 const BrowserEntry = Schema.Struct({ entry: Schema.NonEmptyString })
 const Catalog = Schema.Struct({
+  target: Schema.Literal("chrome"),
   scripts: Schema.Array(BrowserEntry),
   popup: Schema.optionalKey(BrowserEntry),
   nodes: Schema.Array(Schema.Struct({ id: Schema.String })),

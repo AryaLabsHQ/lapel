@@ -6,7 +6,7 @@ Run these commands in a trusted extension project. The examples below use [Markd
 
 ```sh
 bun lapel api --json
-bun lapel api Chrome.ContentScript --json
+bun lapel api Browser.ContentScript --json
 bun lapel inspect --json
 bun lapel inspect --id Panel/CopyPage --json
 ```
@@ -14,6 +14,8 @@ bun lapel inspect --id Panel/CopyPage --json
 The API catalog works without an extension. Look up the exact `symbol` to see its source file, TypeScript signature, an example, supported hosts, permission costs, common errors and applicable test helpers. Long inferred return types are omitted. The repository checks signatures and examples against the installed TypeScript compiler and public exports.
 
 Inspection evaluates the extension plan and reads `lapel.tests.ts` if present. Keep module initialization and setup free of side effects. They run with local process privileges. Full inspection gives the manifest, permission reasons, reachable nodes and available tests. Use `nodes[].id` for a focused report. Follow `uses` for direct calls, `dependencies` for indirect calls and `consumers` for callers. Missing source or schema names mean Lapel could not identify them uniquely. Test registration shows which checks an author associated with the resource. Only an execution receipt says what ran.
+
+Use `bun lapel inspect --target firefox --json` and `bun lapel check --target firefox --changed --json` to review the [Firefox build](tooling.md#choose-a-browser) of Markdown It. Read the menu permission as `menus` on Firefox and `contextMenus` on Chrome. A registered Chrome test gives no evidence about an installed Firefox extension.
 
 ## Edit with one browser
 
@@ -40,7 +42,7 @@ Each command except `api` also accepts an entry path, for example `bun lapel che
 
 ### Read the change report
 
-`check` evaluates the plan in a fresh process. With `--changed --json`, it can reuse the [plan Chrome accepted](dev.md#reuse-the-accepted-plan) for matching sources. It skips TypeScript, bundling and tests. With `--changed` it compares content hashes against the previous successful check for this entry in `.lapel/`. Without a usable baseline, including on the first run, it reports the entire project. Running `check` without `--changed` also gives a full report and establishes a fresh baseline.
+`check` evaluates the plan in a fresh process. With `--changed --json`, it can reuse the [plan Chrome accepted](dev.md#reuse-the-accepted-plan) for matching sources. It skips TypeScript, bundling and tests. With `--changed` it compares content hashes against the previous successful check for this entry and target in `.lapel/`. Without a usable baseline, including on the first run, it reports the entire project. Running `check` without `--changed` also gives a full report and establishes a fresh baseline.
 
 - `changed` lists added, edited and removed files relative to the entry directory.
 - `resources.added` and `resources.removed` list declared IDs that entered or left the plan. `affected.actions` includes actions reached by changed shortcuts and menus, even if their implementation stayed the same.

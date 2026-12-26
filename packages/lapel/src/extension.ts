@@ -1,7 +1,12 @@
 import type { Effect } from "effect"
 import type { PlanError, Registry } from "./resource.ts"
+import type { Target } from "./target.ts"
+
+export { type Graph, planGraph as plan, type TargetGraph } from "./plan.ts"
+export type { Target, TargetName } from "./target.ts"
 
 export interface Metadata {
+  readonly targets?: readonly Target[]
   readonly name: string
   readonly version: string
   readonly description?: string

@@ -20,6 +20,7 @@ function success(
   return (
     record(value) &&
     value.ok === true &&
+    value.target === "chrome" &&
     typeof value.revision === "string" &&
     /^[a-f0-9]{64}$/.test(value.revision)
   )

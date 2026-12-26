@@ -1,6 +1,6 @@
 # Port a WXT extension to Lapel
 
-Use Markdown It to follow one user action from the toolbar to the page and back. This example runs locally in Chrome MV3. It reimplements the behavior of [Saatvik Arya’s Markdown It 1.1.0](https://github.com/aryasaatvik/markdown-it/tree/02f650276457c9bdb1d5897b01fd8905acdf2e6e/apps/extension) with a new interface and icons. You can build it without that repository.
+Use Markdown It to follow one user action from the toolbar to the page and back. This example builds for Chrome and desktop Firefox from the same Manifest V3 declarations. It reimplements the behavior of [Saatvik Arya’s Markdown It 1.1.0](https://github.com/aryasaatvik/markdown-it/tree/02f650276457c9bdb1d5897b01fd8905acdf2e6e/apps/extension) with a new interface and icons. You can build it without that repository.
 
 ## Quickstart
 
@@ -20,7 +20,7 @@ In the disposable browser, visit an ordinary HTTPS page. Open **Markdown It** fr
 - Choose **Pick element**, then click a heading or use the up and down arrows and Enter. Clicking a syntax token copies its whole code block. Escape cancels.
 - Reopen the popup to **Copy again** or **Download** the latest clip as a Markdown file.
 
-Chrome blocks injection on internal pages and can deny access to embedded frames. The picker operates in the top document. In-page copying needs a focused, secure page. Only the latest clip is saved locally, including its source URL. Stop the development session before building in the same directory.
+The browser blocks injection on internal pages and can deny access to embedded frames. The picker operates in the top document. In-page copying needs a focused, secure page. Only the latest clip is saved locally, including its source URL. Stop the development session before building in the same directory.
 
 ## Map the existing behavior
 
@@ -28,7 +28,7 @@ For each WXT entrypoint, record the trigger, the browser context that owns the o
 
 | Trigger                        | Where the work runs                                                                                | Observable result                                                                              |
 | ------------------------------ | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Shortcut or page menu          | The worker dispatches `CopyPage` to the event target. The content script calls `ReadPage` locally. | Page Markdown includes the title, source and capture time. The page confirms the copy.         |
+| Shortcut or page menu          | Background code sends `CopyPage` to the event target. The content script calls `ReadPage` locally. | Page Markdown includes the title, source and capture time. The page confirms the copy.         |
 | Selection menu                 | `CopySelection` clones the live selection range in the clicked frame.                              | Inline formatting survives without a page header. A lost selection leaves the clipboard alone. |
 | Popup **Copy page**            | The popup calls `ReadPage` and writes the result while it has focus.                               | Copy and preview agree. A restricted tab produces an error and preserves the previous clip.    |
 | Popup **Pick element**         | `StartPicker` mounts a document-owned overlay. The popup closes once mounting succeeds.            | Choosing a link copies it without navigating. Canceling removes the overlay and listeners.     |
@@ -42,24 +42,26 @@ Move shared work such as copying and saving into a `Binding.make` declaration. E
 
 ## Move one route at a time
 
-1. **Create a separate project.** Run `bun lapel create ../my-port` from the Lapel root with a new or empty destination. Install dependencies in that project. The starter points at the local framework. Keep the WXT project available to compare behavior. Inventory unsupported targets before replacing any entrypoint, especially persistent scripts, Firefox builds and store submission.
-2. **Declare the roots.** In [extension.ts](extension.ts), `Extension.make` collects the command, two context menus and popup. The command and page menu point to the same action. Lapel generates the manifest, installs listeners and routes events. Use the event tab and frame. The page can change before injection. Once Chrome returns an injected document ID, Lapel targets that document and fails if it disappears.
+1. **Create a separate project.** Run `bun lapel create ../my-port` from the Lapel root with a new or empty destination. Install dependencies in that project. The starter points at the local framework. Keep the WXT project available to compare behavior. Inventory unsupported targets before replacing any entrypoint, especially persistent scripts and store submission.
+2. **Declare the roots.** In [extension.ts](extension.ts), `Extension.make` declares [two browser targets](../../docs/tooling.md#choose-a-browser) and collects the command, two context menus and popup. The command and page menu point to the same action. Lapel generates the manifest, installs listeners and routes events. Use the event tab and frame. The page can change before injection. Once the browser returns an injected document ID, Lapel targets that document and fails if it disappears.
 3. **Separate contracts from implementations.** [Resources.ts](src/Resources.ts) declares the isolated, on-demand content script and defines the shared action schemas. [Page.ts](src/Page.ts) implements every action with `Page.implement`. Both `CopyPage` and the [popup commands](src/PanelCommands.ts) list `Page.ReadPage` in `uses` and call `read()` inside `run`. Lapel resolves the call locally in the content script and sends a validated message from the popup. The converter stays in the content script.
-4. **Keep browser work out of planning.** Declare the entry and stylesheet paths relative to [extension.ts](extension.ts). Put the packaged icons in `public/`. Bun evaluates the declarations during planning, so read the document through `Chrome.document` inside a handler. The [Effect UI component](src/Panel.ts) renders the model and issues commands. `Panel.commands` supplies the Chrome bindings that those commands use at runtime.
-5. **Give long-lived UI a document scope.** The `Chrome.ContentUI` session owns the picker’s shadow root. In [Overlay.ts](src/Overlay.ts), the picker calls `ready()` after installing its input listeners. The popup can now close while the page waits for a trusted click or keystroke. The picker removes listeners before copying. Cancellation, replacement and page teardown also close the session.
+4. **Keep browser work out of planning.** Declare the entry and stylesheet paths relative to [extension.ts](extension.ts). Put the packaged icons in `public/`. Bun evaluates the declarations during planning, so read the document through `Browser.document` inside a handler. The [Effect UI component](src/Panel.ts) renders the model and issues commands. `Panel.commands` supplies the browser bindings that those commands use at runtime.
+5. **Give long-lived UI a document scope.** The `Browser.ContentUI` session owns the picker’s shadow root. In [Overlay.ts](src/Overlay.ts), the picker calls `ready()` after installing its input listeners. The popup can now close while the page waits for a trusted click or keystroke. The picker removes listeners before copying. Cancellation, replacement and page teardown also close the session.
 6. **Make side effects explicit.** [CopyAndSave](src/Copy.ts) runs in whichever context has focus. It writes the clipboard first and then saves one versioned `lastClip` with [the same schema](src/Clip.ts). If storage is full, the popup keeps the new preview available for copying or downloading. Reopening shows the previous saved value. Never retry an uncertain write. The stored clip includes the source URL and page contents. This separate example starts empty. For a real in-place upgrade, inventory existing keys and prove the migration on a copy of the old data before switching.
 
 ## Review the result
 
 ```sh
 bun lapel inspect examples/markdown-it/extension.ts --json
+bun lapel inspect examples/markdown-it/extension.ts --target firefox --json
 bun test examples/markdown-it/test
 bun lapel build examples/markdown-it/extension.ts
 bun run test:markdown
 bun lapel zip examples/markdown-it/extension.ts
+bun lapel zip examples/markdown-it/extension.ts --target firefox
 ```
 
-- Check the plan for `activeTab`, `scripting`, `contextMenus`, `clipboardWrite` and `storage`. Follow each reason back to its caller. The example injects only on demand and has no broad host permission.
-- Check the shortcut displayed by Chrome. The example suggests Ctrl+Shift+Y and Command+Shift+M on macOS. Chrome can leave a conflicting shortcut unassigned. The shortcut control opens Chrome’s configuration page.
+- Check both plans for `activeTab`, `scripting`, `clipboardWrite` and `storage`. Expect `contextMenus` on Chrome and `menus` on Firefox. Follow each reason back to its caller. The example injects only on demand and has no broad host permission.
+- Check the assigned shortcut in the popup. The default suggestion is Ctrl+Shift+Y. The macOS suggestion is Command+Shift+M. On Firefox for Linux, [an override](../../docs/tooling.md#share-resources-and-handle-differences) suggests Alt+Shift+Y because Ctrl+Shift+Y opens Downloads. A conflict can leave it unassigned. The shortcut control opens the browser’s extension shortcut settings.
 - Use the workspace’s browser-test prerequisites for `bun run test:markdown`. It creates a fresh ZIP, extracts it and runs Chrome against the extracted files. Exercise both empty and saved states. Test a denied tab, a canceled picker and a second copy on the same page.
-- Inspect `examples/markdown-it/dist/` and the adjacent ZIP. Expect a root manifest, a worker, one content script, the popup HTML, JavaScript and CSS, and four icons. Packaging ends locally.
+- Inspect `examples/markdown-it/dist/` for Chrome and `examples/markdown-it/dist-firefox/` for Firefox, along with their adjacent ZIPs. Each has a root manifest, one background script, one content script, the popup HTML, JavaScript and CSS, and four icons. The [target tests](test/Targets.test.ts) check the generated files for both targets. Only the Chrome browser suite exercises an installed extension.

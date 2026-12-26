@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
 import * as Binding from "../binding.ts"
+import { api } from "../browser/platform.ts"
 import { make, PlanError, validId } from "../resource.ts"
 
 const Version = Schema.Int.check(Schema.isGreaterThan(0))
@@ -29,7 +30,7 @@ export interface StorageOptions<A> {
   readonly migrations?: Readonly<Record<number, Schema.Codec<NoInfer<A>, unknown>>>
 }
 
-/** @internal Host-independent codec shared by Chrome and in-memory storage. */
+/** @internal Host-independent codec shared by browser and in-memory storage. */
 export const storageCodec = Symbol("lapel/storageCodec")
 
 /** Read migrations never write back implicitly. An explicit write stores the current version. */
@@ -38,7 +39,7 @@ export const Storage = <A>(
   { schema, version, migrations = {} }: StorageOptions<A>,
 ) => {
   const owner = make(
-    "Chrome.Storage",
+    "Browser.Storage",
     `Storage/${key}`,
     Effect.gen(function* () {
       if (!validId(key) || !validVersion(version)) {
@@ -95,7 +96,7 @@ export const Storage = <A>(
     run: () =>
       Effect.gen(function* () {
         const items = yield* Effect.tryPromise({
-          try: () => chrome.storage.local.get(key),
+          try: () => api().storage.local.get(key),
           catch: () => new StorageError({ key, reason: "ReadFailed" }),
         })
         if (!Object.hasOwn(items, key)) return yield* new StorageError({ key, reason: "Missing" })
@@ -110,7 +111,7 @@ export const Storage = <A>(
       Effect.gen(function* () {
         const record = yield* encode(input)
         yield* Effect.tryPromise({
-          try: () => chrome.storage.local.set({ [key]: record }),
+          try: () => api().storage.local.set({ [key]: record }),
           catch: () => new StorageError({ key, reason: "WriteFailed" }),
         })
       }),

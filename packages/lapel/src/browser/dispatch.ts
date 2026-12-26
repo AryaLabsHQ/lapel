@@ -1,6 +1,7 @@
 import { Data, Effect, Schema } from "effect"
 import type { CommandPlan } from "../plan.ts"
 import { Reply, Request } from "../protocol.ts"
+import { api } from "./platform.ts"
 
 export class TransportError extends Data.TaggedError("TransportError")<{
   action: string
@@ -40,21 +41,21 @@ export const dispatchContent = Effect.fn("Lapel.dispatchContent")(
     )
     const results = yield* Effect.tryPromise({
       try: () =>
-        chrome.scripting.executeScript({
+        api().scripting.executeScript({
           target: { tabId, frameIds: [frameId] },
           files: [file],
           world: "ISOLATED",
         }),
       catch: (cause) => new TransportError({ action, stage: "inject", cause }),
     })
-    // A tab or frame ID can survive navigation. Never fall back to either address.
     const injected = results?.length === 1 ? results[0] : undefined
-    if (
-      !injected ||
-      injected.frameId !== frameId ||
-      typeof injected.documentId !== "string" ||
-      !injected.documentId
-    ) {
+    // Firefox resolves injections that threw, even when the thrown value was undefined.
+    if (injected && Object.hasOwn(injected, "error")) {
+      return yield* new TransportError({ action, stage: "inject", cause: injected.error })
+    }
+    // A tab or frame ID can survive navigation. Never fall back to either address.
+    const documentId = injected?.documentId
+    if (injected?.frameId !== frameId || typeof documentId !== "string" || !documentId) {
       return yield* new TransportError({ action, stage: "document" })
     }
 
@@ -62,10 +63,7 @@ export const dispatchContent = Effect.fn("Lapel.dispatchContent")(
       ? yield* globalThis.__LAPEL_TRACE__.request(request)
       : request
     const response = yield* Effect.tryPromise({
-      try: () =>
-        chrome.tabs.sendMessage<typeof wire, unknown>(tabId, wire, {
-          documentId: injected.documentId,
-        }),
+      try: () => api().tabs.sendMessage(tabId, wire, { documentId }),
       catch: (cause) => new TransportError({ action, stage: "send", cause }),
     })
     const reply = yield* decodeReply(response).pipe(

@@ -1,4 +1,4 @@
-# Develop a Chrome extension
+# Develop a browser extension
 
 Use Bun 1.5.0. From a checkout of this private repository, run
 
@@ -22,6 +22,80 @@ The local binaries are `lapel` and `create-lapel`. Running `bun create-lapel ../
 
 When running the repository tests with a populated Bun cache, set `LAPEL_TEST_OFFLINE=1` to keep the standalone starter installation offline.
 
+## Choose a browser
+
+Leaving out `targets` declares only Chrome. To add desktop Firefox to the starter, keep its `shortcut` declaration, add these imports and replace the default export in `extension.ts`.
+
+```ts
+import * as Chrome from "lapel/chrome"
+import * as Firefox from "lapel/firefox"
+
+export default Extension.make(
+  "Outline",
+  {
+    name: "Page Outline",
+    version: "1.0.0",
+    targets: [
+      Chrome.Target(),
+      Firefox.Target({ id: "outline@lapel.example", dataCollection: { required: ["none"] } }),
+    ],
+  },
+  shortcut,
+)
+```
+
+Choose a stable Firefox add-on ID for your project. Lapel accepts an email-style ID or a GUID in braces. The `dataCollection` declaration describes your extension’s data practices. The starter only draws a local outline. Review your own code before adopting its declaration. You can omit this option for inspection, checks and unpacked builds. A Firefox ZIP requires an explicit declaration.
+
+Choose one target per command. Omitting `--target` selects Chrome, even when the project declares only Firefox. These commands work in the updated starter or [Markdown It](../examples/markdown-it/extension.ts).
+
+```sh
+bun lapel inspect --target firefox --json
+bun lapel check --target firefox --changed --json
+bun lapel build --target chrome
+bun lapel build --target firefox
+bun lapel zip --target firefox
+```
+
+| Target    | Minimum version | Background for shortcuts and menus | Menu permission | Default output  |
+| --------- | --------------- | ---------------------------------- | --------------- | --------------- |
+| `chrome`  | 106             | Service worker                     | `contextMenus`  | `dist/`         |
+| `firefox` | 153 desktop     | Event page                         | `menus`         | `dist-firefox/` |
+
+Lapel requires these versions to address the injected document by ID. Both targets support on-demand isolated content scripts, popup commands, context menus, shortcuts, clipboard writes, local storage and document-owned overlays. A build emits only the selected browser’s runtime and the permissions needed by reachable resources. Check installation separately from packaging.
+
+### Share resources and handle differences
+
+Use `lapel/browser` for shared declarations and `lapel/browser/testing` for popup fixtures. Existing `lapel/chrome` and `lapel/chrome/testing` imports still work. Reuse each declaration by reference across callers.
+
+Firefox on Linux reserves Ctrl+Shift+Y for [Downloads](https://support.mozilla.org/en-US/kb/keyboard-shortcuts-perform-firefox-tasks-quickly). Add `shortcutOverrides: { firefox: { linux: "Alt+Shift+Y" } }` beside the starter’s `shortcut` property, as in [Markdown It](../examples/markdown-it/src/Resources.ts). This changes only the Firefox Linux suggestion and preserves the command’s identity for callers that look up its assigned key.
+
+For a feature that only some browsers support, choose a declaration in the roots of `Extension.make`, before any handler runs. For example, to suggest a ChromeOS key without losing the command on Firefox, replace the starter’s `shortcut` declaration with this one.
+
+```ts
+const common = { default: "Alt+Shift+Y", mac: "Command+Shift+Y" }
+const description = "Toggle the page outline"
+const shortcut = Browser.matchCapability(Browser.Capability.chromeosShortcut, {
+  supported: Browser.Command(
+    "mark-page",
+    { description, shortcut: { ...common, chromeos: "Ctrl+Shift+U" } },
+    Page.Mark,
+  ),
+  unsupported: Browser.Command("mark-page", { description, shortcut: common }, Page.Mark),
+})
+```
+
+Only the selected branch registers resources. JavaScript still evaluates the arguments, so keep module initialization free of side effects. Use `Browser.whenSupported(capability, declaration)` to omit an optional root where the capability is missing. In a handler’s `uses`, `Browser.whenSupported(capability, binding)` resolves to `undefined` on those targets. Handle that case explicitly. The [popup fixtures](runtime.md#test-the-component-and-its-commands) can exercise both paths.
+
+Run `bun lapel inspect --target firefox --json` on the modified starter. Look under `omissions` for the skipped capability, reason and any associated resource or binding field. In this example the Firefox manifest still contains `mark-page` with its common shortcut.
+
+### Diagnose a target error
+
+- `LAPEL_TARGET_UNDECLARED` means the requested browser is missing from `targets`. Check the default if you left out `--target`.
+- `LAPEL_TARGET_UNSUPPORTED` identifies a requirement the browser cannot satisfy, such as an unconditional `shortcut.chromeos`. Check `target`, `capability`, `resource` and `field` when present.
+- `LAPEL_FIREFOX_ID` and `LAPEL_FIREFOX_DATA_COLLECTION` point to invalid Firefox options.
+
+Live development, registered tests, traces and clean verification currently use Chrome. Passing `--target firefox` to `dev`, `test`, `trace` or `verify` fails with `LAPEL_DRIVER_UNAVAILABLE`. Use `inspect`, `check`, `build` and `zip` for Firefox.
+
 ## Inspect the plan
 
 `extension.ts` exports the result of `Extension.make` as its default export. Lapel imports this module and evaluates its reachable declarations with your process privileges. Only run these commands on trusted source. Keep module initialization and setup free of side effects. The planner follows `uses` without calling the action handlers.
@@ -33,7 +107,7 @@ bun lapel inspect --json
 
 The text report explains which resources request permissions. For the starter, `activeTab` and `scripting` both come from `mark-page → invoke → Page/Mark`. The JSON report includes the manifest, project-relative script paths, bindings and permission reasons. Inspect writes no build files. See [Diagnose an extension edit](agent.md) for API lookup, focused inspection, change reports, test layers and traces.
 
-Pass an entry module after any of `inspect`, `build`, `dev` or `zip` to work from another directory. For example, from this repository run `bun lapel inspect examples/shortcut/extension.ts`. The defaults for source watching, `public/` and `dist/` follow the directory containing the entry. For build, zip and development, `--outdir` selects an absolute path or a path relative to that directory. Machine development (`dev --json`) defaults to `.lapel/dev` to keep generated instrumentation separate from production output.
+Pass an entry module after any of `inspect`, `build`, `dev` or `zip` to work from another directory. For example, from this repository run `bun lapel inspect examples/shortcut/extension.ts`. The defaults for source watching, `public/` and the output directory follow the directory containing the entry. For build, zip and development, `--outdir` selects an absolute path or a path relative to that directory. Machine development (`dev --json`) defaults to `.lapel/dev` to keep generated instrumentation separate from production output.
 
 ## Develop in an isolated browser
 
@@ -59,9 +133,11 @@ bun lapel build
 bun lapel zip
 ```
 
-Build creates an unpacked Manifest V3 extension in `dist/`. For static files, put only distributable assets in `public/`. A file at `public/images/logo.png` appears at `images/logo.png`. Hidden files are skipped. Symbolic links, special files and collisions with generated output fail the build. Match directory casing across all targets. For example, if Lapel generates `content/Page.js`, use `public/content/logo.png`. A capitalized `Content` directory would produce different results on different filesystems.
+Build creates an unpacked Manifest V3 extension in the [target’s output directory](#choose-a-browser). For static files, put only distributable assets in `public/`. A file at `public/images/logo.png` appears at `images/logo.png`. Hidden files are skipped. Symbolic links, special files and collisions with generated output fail the build. Match directory casing across all targets. For example, if Lapel generates `content/Page.js`, use `public/content/logo.png`. A capitalized `Content` directory would produce different results on different filesystems.
 
 Programmatic builds opt in to copying assets with `publicDir`. By default the CLI resolves relative resource entries such as `"./page.ts"` from the entry module. If that module re-exports a definition from `src/extension.ts`, export `Extension.at(definition, import.meta.url)` from the nested file to resolve those entries from `src/`. Both the CLI and programmatic builds honor that explicit URL.
+
+For a programmatic comparison, `yield* Extension.plan(project)` resolves the resources, bindings and permission requirements of each declared target. Pass that graph to `yield* Chrome.compile(graph)` or `yield* Firefox.compile(graph)` for a plan with a manifest. These Effects write no files. For one target, `plan(project, "firefox")` from `lapel/build` resolves just that target. Pass `target: "firefox"` to `build` and choose a separate `outdir` to keep both outputs.
 
 When calling `plan` or `build` directly with relative entries, supply the definition’s file URL if it has none. For example, put this in `build.ts` next to `extension.ts` and run `bun build.ts`.
 
@@ -82,4 +158,4 @@ await Effect.runPromise(
 
 Choose an output directory outside `public/`, including when a symbolic link points into it. Otherwise subsequent builds could copy earlier bundles and ZIPs as assets. Lapel replaces an intact generated directory on successful builds, removing stale files. The hidden `.lapel` file records the generated paths and hashes. If you add or edit output files, move your work aside or choose a fresh `--outdir` before rebuilding.
 
-Zip builds again, verifies the inventory and writes a sibling file such as `dist-6bc294f9b1fb.zip`. The suffix comes from the archive bytes. The manifest is at the root, and the inventory stays out. Identical inputs with the same toolchain produce the same archive. A changed build gets its own filename. Extract the archive to an empty folder to load it unpacked in Chrome.
+Zip builds again, verifies the inventory and writes a sibling file such as `dist-6bc294f9b1fb.zip`. The suffix comes from the archive bytes. The manifest is at the root, and the inventory stays out. Identical inputs with the same toolchain produce the same archive. A changed build gets its own filename. To try the Chrome build, extract its archive to an empty folder and load it unpacked in Chrome.

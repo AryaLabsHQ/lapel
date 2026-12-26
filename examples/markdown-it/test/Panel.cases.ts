@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { Deferred, Effect, Redacted } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Story } from "effect/ui/testing"
-import * as ChromeTest from "lapel/chrome/testing"
+import * as BrowserTest from "lapel/browser/testing"
 import { type Clip, ConversionError } from "../src/Clip.ts"
 import Panel, { PanelView } from "../src/Panel.ts"
 import { Commands, Expire } from "../src/PanelCommands.ts"
@@ -108,13 +108,13 @@ export const emptyCopy = Effect.scoped(
 function saveFailure(failWrites: "WriteFailed" | "Defect") {
   return Effect.scoped(
     Effect.gen(function* () {
-      const { play, clipboard, storage, files } = yield* ChromeTest.popup(Panel, {
+      const { play, clipboard, storage, files } = yield* BrowserTest.popup(Panel, {
         bindings: [
-          ChromeTest.action(Page.ReadPage, () => Effect.succeed(draft)),
-          ChromeTest.action(Page.StartPicker, () => Effect.void),
-          ChromeTest.shortcut(Shortcut, shortcut),
-          ChromeTest.storage(LastClip, { initial: saved, failWrites }),
-          ChromeTest.clipboard(),
+          BrowserTest.action(Page.ReadPage, () => Effect.succeed(draft)),
+          BrowserTest.action(Page.StartPicker, () => Effect.void),
+          BrowserTest.shortcut(Shortcut, shortcut),
+          BrowserTest.storage(LastClip, { initial: saved, failWrites }),
+          BrowserTest.clipboard(),
         ],
       })
       yield* play.expect(preview).toHaveText("# Saved")
@@ -144,15 +144,15 @@ export const storageDefect = saveFailure("Defect")
 export const failedCopy = Effect.scoped(
   Effect.gen(function* () {
     let empty = true
-    const { play, clipboard, storage } = yield* ChromeTest.popup(Panel, {
+    const { play, clipboard, storage } = yield* BrowserTest.popup(Panel, {
       bindings: [
-        ChromeTest.action(Page.ReadPage, () =>
+        BrowserTest.action(Page.ReadPage, () =>
           empty ? Effect.fail(new ConversionError({ reason: "Empty" })) : Effect.succeed(draft),
         ),
-        ChromeTest.action(Page.StartPicker, () => Effect.void),
-        ChromeTest.shortcut(Shortcut, undefined),
-        ChromeTest.storage(LastClip, { initial: saved }),
-        ChromeTest.clipboard({ failWrites: "WriteFailed" }),
+        BrowserTest.action(Page.StartPicker, () => Effect.void),
+        BrowserTest.shortcut(Shortcut, undefined),
+        BrowserTest.storage(LastClip, { initial: saved }),
+        BrowserTest.clipboard({ failWrites: "WriteFailed" }),
       ],
     })
     yield* play.click(button("Copy page"))
@@ -174,15 +174,15 @@ export const pickerReady = Effect.scoped(
   Effect.gen(function* () {
     const ready = yield* Deferred.make<void>()
     let unavailable = true
-    const { play, closed } = yield* ChromeTest.popup(Panel, {
+    const { play, closed } = yield* BrowserTest.popup(Panel, {
       bindings: [
-        ChromeTest.action(Page.ReadPage, () => Effect.die("Unexpected conversion")),
-        ChromeTest.action(Page.StartPicker, () =>
+        BrowserTest.action(Page.ReadPage, () => Effect.die("Unexpected conversion")),
+        BrowserTest.action(Page.StartPicker, () =>
           unavailable ? Effect.die("Picker unavailable") : Deferred.await(ready),
         ),
-        ChromeTest.shortcut(Shortcut, shortcut),
-        ChromeTest.storage(LastClip),
-        ChromeTest.clipboard(),
+        BrowserTest.shortcut(Shortcut, shortcut),
+        BrowserTest.storage(LastClip),
+        BrowserTest.clipboard(),
       ],
     })
     yield* play.click(button("Pick element"))
@@ -200,13 +200,13 @@ export const pickerReady = Effect.scoped(
 
 export const unreachable = Effect.scoped(
   Effect.gen(function* () {
-    const { play, clipboard } = yield* ChromeTest.popup(Panel, {
+    const { play, clipboard } = yield* BrowserTest.popup(Panel, {
       bindings: [
-        ChromeTest.action(Page.ReadPage, { transportFailure: "inject" }),
-        ChromeTest.action(Page.StartPicker, () => Effect.void),
-        ChromeTest.shortcut(Shortcut, shortcut),
-        ChromeTest.storage(LastClip),
-        ChromeTest.clipboard(),
+        BrowserTest.action(Page.ReadPage, { transportFailure: "inject" }),
+        BrowserTest.action(Page.StartPicker, () => Effect.void),
+        BrowserTest.shortcut(Shortcut, shortcut),
+        BrowserTest.storage(LastClip),
+        BrowserTest.clipboard(),
       ],
     })
     yield* play.click(button("Copy page"))
