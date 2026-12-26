@@ -15,7 +15,22 @@ const Page = Chrome.ContentScript("Page", {
     }),
     Show: Action.make({}),
   },
+} satisfies Chrome.ContentScriptProps)
+
+// @ts-expect-error Public content declarations require their action table.
+Chrome.ContentScript("NoActions", {
+  entry: import.meta.url,
+  injection: "on-demand",
+  world: "isolated",
 })
+// @ts-expect-error Only Page.implement may supply handlers.
+Page.Read.implement
+// @ts-expect-error Public content UI declarations include uses and run.
+Chrome.ContentUI("Legacy")
+// @ts-expect-error The popup receives page references in uses.
+Chrome.client
+// @ts-expect-error A shortcut handle belongs to a declared command.
+Chrome.shortcut
 
 const title = Binding.make("Title", {
   uses: { doc: Chrome.document },

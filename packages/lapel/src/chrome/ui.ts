@@ -133,7 +133,7 @@ function start<E>(id: string, run: Run<E>) {
   )
 }
 
-function mountBinding(id: string) {
+export function mountBinding(id: string) {
   return Binding.define(`ContentUI/${id}`, {
     hosts: ["content"],
     run: (setup: Run<never>) =>
@@ -157,8 +157,6 @@ interface Definition<U extends Binding.Uses<"content">, P, E> {
   ) => Effect.Effect<void, E, Scope.Scope>
 }
 
-/** Mount with a setup callback. Setup completion acknowledges the mount. */
-export function ContentUI(id: string): ReturnType<typeof mountBinding>
 /**
  * Start one session per document and id. Startup waits for ready() or a failure.
  * After ready(), the document owns the run effect until it ends, is dismissed,
@@ -168,12 +166,7 @@ export function ContentUI(id: string): ReturnType<typeof mountBinding>
 export function ContentUI<const U extends Binding.Uses<"content">, P = void, E = never>(
   id: string,
   definition: Definition<U, P, E>,
-): { readonly start: Binding.Handle<"content", (payload: P) => Effect.Effect<void, E>> }
-export function ContentUI<const U extends Binding.Uses<"content">, P, E>(
-  id: string,
-  definition?: Definition<U, P, E>,
-) {
-  if (!definition) return mountBinding(id)
+): { readonly start: Binding.Handle<"content", (payload: P) => Effect.Effect<void, E>> } {
   const check = definition.payload
     ? Schema.decodeUnknownEffect(Schema.toType(definition.payload), { onExcessProperty: "error" })
     : (value: P) =>

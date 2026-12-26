@@ -1,11 +1,11 @@
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import { Bindings } from "../../src/binding.ts"
-import { ContentUI, type ContentUISession } from "../../src/chrome/ui.ts"
+import { type ContentUISession, mountBinding } from "../../src/chrome/ui.ts"
 import { cancellation, sessions } from "./session.ts"
 
 export const show = (id: string) =>
   Effect.runSync(
-    ContentUI(id).pipe(
+    mountBinding(id).pipe(
       Effect.provideService(Bindings, {
         mode: "live",
         host: "content",

@@ -9,7 +9,7 @@ import { lookupShortcut } from "./popup.ts"
 
 export type { CommandProps } from "./manifest.ts"
 
-export { type ContentScriptProps, tableScript as ContentScript } from "./script.ts"
+export { ContentScript, type ContentScriptProps } from "./script.ts"
 
 type CommandAction = (
   | Resource<Action.Reference>
