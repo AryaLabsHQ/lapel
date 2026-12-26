@@ -1,4 +1,4 @@
-import { Deferred, Effect, Exit, Fiber } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import { Bindings } from "../../src/binding.ts"
 import { ContentUI, type ContentUISession } from "../../src/chrome/ui.ts"
 
@@ -12,6 +12,93 @@ export const show = (id: string) =>
       }),
     ),
   )
+
+async function reentry(reinjected: typeof show) {
+  const mount = show("Self")
+  const otherBundle = reinjected("Self")
+  const errors: string[] = []
+  const attempt = otherBundle(() => Effect.void).pipe(
+    Effect.matchCause({
+      onFailure: (cause) => {
+        errors.push(String(Cause.squash(cause)))
+      },
+      onSuccess: () => {
+        errors.push("unexpected replacement")
+      },
+    }),
+  )
+  const attempted = Effect.runSync(Deferred.make<void>())
+  const closed = Effect.runSync(Deferred.make<void>())
+  await Effect.runPromise(
+    mount(() =>
+      Effect.gen(function* () {
+        yield* Effect.addFinalizer(() =>
+          attempt.pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
+        )
+        yield* Effect.forkScoped(
+          Effect.sleep(10).pipe(
+            Effect.andThen(attempt),
+            Effect.andThen(Deferred.succeed(attempted, undefined)),
+          ),
+        )
+      }),
+    ),
+  )
+  await Effect.runPromise(Deferred.await(attempted))
+  window.dispatchEvent(new PageTransitionEvent("pagehide"))
+  await Effect.runPromise(Deferred.await(closed))
+  await Effect.runPromise(mount(() => attempt))
+  await Effect.runPromise(otherBundle(() => Effect.void))
+  const hosts = document.querySelectorAll("html > div").length
+  window.dispatchEvent(new PageTransitionEvent("pagehide"))
+  await Effect.runPromise(mount(() => show("Nested")(() => attempt)))
+  window.dispatchEvent(new PageTransitionEvent("pagehide"))
+  return { errors, hosts }
+}
+
+async function replaceNotice(reinjected: typeof show) {
+  const picker = show("Picker")
+  const notice = reinjected("Notice")
+  const events: string[] = []
+  const done = Effect.runSync(Deferred.make<void>())
+  await Effect.runPromise(
+    show("Notice")(({ root, signal }) =>
+      Effect.addFinalizer(() =>
+        Effect.gen(function* () {
+          yield* Effect.yieldNow
+          if (signal.aborted && !root.host.isConnected) events.push("old notice released")
+          // This would wait for the picker which is itself waiting for this finalizer.
+          const exit = yield* Effect.exit(picker(() => Effect.void))
+          if (Exit.isFailure(exit)) events.push("cycle rejected")
+        }),
+      ),
+    ),
+  )
+  await Effect.runPromise(
+    picker(({ dismiss }) =>
+      Effect.gen(function* () {
+        yield* Effect.addFinalizer(() => Deferred.succeed(done, undefined))
+        yield* Effect.forkScoped(
+          Effect.yieldNow.pipe(
+            Effect.andThen(
+              notice(({ root }) =>
+                Effect.sync(() => {
+                  root.textContent = "Copied"
+                  events.push("new notice mounted")
+                }),
+              ),
+            ),
+            Effect.ensuring(Effect.sync(dismiss)),
+          ),
+        )
+      }),
+    ),
+  )
+  await Effect.runPromise(Deferred.await(done))
+  const hosts = document.querySelectorAll("html > div").length
+  window.dispatchEvent(new PageTransitionEvent("pagehide"))
+  return { events, hosts }
+}
 
 export async function exercise(reinjected: typeof show) {
   const finalized: string[] = []
@@ -118,6 +205,8 @@ export async function exercise(reinjected: typeof show) {
     }).pipe(Effect.timeout("2 seconds")),
   )
   return {
+    notice: await replaceNotice(reinjected),
+    reentry: await reentry(reinjected),
     isolated,
     replaced,
     afterDismiss,

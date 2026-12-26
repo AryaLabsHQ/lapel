@@ -15,12 +15,25 @@ const result = await page.evaluate(
       import(URL.createObjectURL(new Blob([source], { type: "text/javascript" })))
     const first = await load()
     const second = await load()
-    return first.exercise(second.show)
+    return Promise.race([
+      first.exercise(second.show),
+      new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error("Content UI exercise hung")), 5000)
+      }),
+    ])
   },
   await fixture.text(),
 )
 
 assert.deepEqual(result, {
+  notice: { events: ["old notice released", "cycle rejected", "new notice mounted"], hosts: 1 },
+  reentry: {
+    errors: [
+      ...Array(3).fill("Error: ContentUI/Self cannot replace ContentUI/Self in a cycle"),
+      "Error: ContentUI/Nested cannot replace ContentUI/Self in a cycle",
+    ],
+    hosts: 1,
+  },
   isolated: true,
   replaced: ["first"],
   afterDismiss: ["first", "second"],

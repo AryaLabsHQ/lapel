@@ -103,3 +103,5 @@ yield* mount(({ root, signal, dismiss }) =>
   }),
 )
 ```
+
+A picker can replace a separate notice while both are on the page. A mount that would wait on its own setup, scoped work or cleanup raises a defect, even if another overlay is involved. To close the current instance, call `dismiss()`. Request its replacement from outside that session.
