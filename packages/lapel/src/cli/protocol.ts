@@ -54,7 +54,7 @@ export class Diagnostic extends Error {
 }
 
 export const safariSetup =
-  "Use macOS with Safari 27+ and Remote Automation already enabled. Finish any other Safari WebDriver session first. See docs/dev.md#safari."
+  "Use a fresh macOS guest with Safari 27+ closed and Remote Automation enabled. Finish any other WebDriver session. If Safari reopened at login, save your work and quit Safari yourself before retrying. See docs/dev.md#safari."
 
 export function validateResources(
   nodes: readonly { readonly id: string; readonly type: string }[],

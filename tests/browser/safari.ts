@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { sessionStatus } from "../../packages/lapel/src/cli/dev/client.ts"
+import type { Diagnostic } from "../../packages/lapel/src/cli/protocol.ts"
 import { agentProject, events } from "../agent-project.ts"
 
 assert.ok(
@@ -24,7 +25,7 @@ function run(exit: number, ...args: string[]) {
     cwd,
     timeout: 90_000,
   })
-  assert.equal(result.exitCode, exit, `${args.join(" ")}\n${result.stdout}${result.stderr}`)
+  assert.equal(result.exitCode, exit, `Unexpected exit status for ${args.join(" ")}`)
   const report = JSON.parse(result.stdout.toString())
   assert.equal(report.target, "safari")
   assert.equal(report.ok, exit === 0)
@@ -34,11 +35,25 @@ function run(exit: number, ...args: string[]) {
 // Installation is real. No automated action below should ever claim to
 // exercise a toolbar, use the guest clipboard or send shortcuts.
 const report = run(1, "verify", "--clean")
-assert.equal(report.status, "blocked")
-assert.equal(report.stale, false)
-assert.equal(report.checks.safari, "passed")
-assert.equal(report.browser.target, "safari")
-assert.ok(Number.parseInt(report.browser.version, 10) >= 27)
+// Both a missing driver and unsupported interactions produce a blocked report.
+// Keep guest diagnostics useful without copying paths, logs or session data.
+const installation = JSON.stringify({
+  status: report.status,
+  safari: report.checks?.safari,
+  version: report.browser?.version ?? null,
+  diagnostics: report.diagnostics?.map(({ phase, code }: Diagnostic["fields"]) => ({
+    phase,
+    code,
+  })),
+})
+assert.equal(report.status, "blocked", installation)
+assert.equal(report.stale, false, installation)
+assert.equal(report.checks?.safari, "passed", `Safari installation failed. ${installation}`)
+assert.equal(report.browser?.target, "safari", installation)
+assert.ok(
+  Number.parseInt(report.browser?.version, 10) >= 27,
+  `Expected Safari 27+. ${installation}`,
+)
 assert.equal(report.browser.native, false)
 assert.ok(report.receipts.length > 0)
 const observed = new Set<string>()

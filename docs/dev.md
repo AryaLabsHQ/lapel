@@ -41,6 +41,8 @@ Use `--headless` for unattended development. To test native input and clipboard 
 
 Use a dedicated macOS environment with Safari 27 or later and [Remote Automation](https://developer.apple.com/documentation/webkit/testing-with-webdriver-in-safari) already enabled. SafariDriver requires a visible automation window and supports one session at a time. Finish any other WebDriver session first. Lapel never enables automation or takes over a running driver.
 
+Start with Safari closed, preferably in a fresh disposable guest. An ordinary Safari instance, including one restored at login, can reject the automation session and leave SafariDriver waiting until Lapel reports `LAPEL_DRIVER_UNAVAILABLE`. On a dedicated test machine, save your work and quit Safari yourself before retrying. Lapel never quits an existing Safari instance for you.
+
 From `examples/markdown-it`, start the watcher and wait for `loaded` with `stale: false`.
 
 ```sh

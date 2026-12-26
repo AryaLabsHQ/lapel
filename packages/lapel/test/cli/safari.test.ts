@@ -79,6 +79,21 @@ function driver(fail?: "install" | "uninstall" | "expired" | "delete") {
   }
 }
 
+test("Safari startup guidance covers ordinary windows restored at login", async () => {
+  await expect(
+    openSafari(async () => {
+      throw new Error("private WebDriver log")
+    }),
+  ).rejects.toMatchObject({
+    fields: {
+      code: "LAPEL_DRIVER_UNAVAILABLE",
+      status: "blocked",
+      target: "safari",
+      next: expect.stringContaining("save your work and quit Safari yourself"),
+    },
+  })
+})
+
 test("Safari dev does not contact a released port after the driver exits", async () => {
   using tmp = mkdtempDisposableSync(join(tmpdir(), "lapel-safari-"))
   await using stub = driver()
