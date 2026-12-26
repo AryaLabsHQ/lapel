@@ -1,11 +1,13 @@
 import { Effect } from "effect"
-import * as Chrome from "../../src/chrome/index.ts"
-import { Action } from "../../src/index.ts"
+import * as Action from "../../src/action.ts"
+import type * as Chrome from "../../src/chrome/index.ts"
+import { client as legacyclient } from "../../src/chrome/popup.ts"
+
 import { Read } from "./contracts.ts"
 import { Local } from "./page.ts"
 
 Effect.gen(function* () {
-  const read = yield* Chrome.client(Read)
+  const read = yield* legacyclient(Read)
   const local = yield* Action.local(Local)
   const remote: Effect.Effect<number, number | Chrome.TransportError | Chrome.ActionDefect> =
     read(1)

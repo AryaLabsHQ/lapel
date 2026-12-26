@@ -1,4 +1,5 @@
 import { Cause, Effect, Exit } from "effect"
+import { Table } from "./action.ts"
 import { manifestFor, type PopupRegistration, type ScriptRegistration } from "./chrome/manifest.ts"
 import type { Definition } from "./extension.ts"
 import { createRegistry, PlanError, Registry, Resource, validId } from "./resource.ts"
@@ -33,6 +34,8 @@ export interface ScriptPlan {
 }
 
 export interface Edge {
+  readonly host?: "content" | "popup"
+  readonly field?: string
   readonly from: string
   readonly operation: string
   readonly to: string
@@ -52,6 +55,19 @@ export interface Plan {
   readonly bindings: readonly Edge[]
   readonly resources: readonly { readonly id: string; readonly type: string }[]
 }
+
+// Keep live declarations out of the serializable plan and generated browser bundles.
+export const declarations = new WeakMap<Plan, ReadonlyMap<string, object>>()
+
+const resolveEntry = (entry: string, source?: string) =>
+  Effect.try({
+    try: () => new URL(entry, source).href,
+    catch: (cause) =>
+      new PlanError({
+        message: `Invalid entry ${entry}. Use a file URL or set the extension source with Extension.at.`,
+        cause,
+      }),
+  })
 
 const loadEntry = ({ entry, id }: { readonly entry: string; readonly id: string }) =>
   Effect.tryPromise({
@@ -103,25 +119,98 @@ function register(
   )
 }
 
-const scriptPlan = (graph: Registry["Service"], invoked: ReadonlySet<string>) =>
+function cycleIn(links: ScriptRegistration["locals"]) {
+  const complete = new Set<string>()
+  const visiting = new Set<string>()
+  function visit(id: string): string[] | undefined {
+    if (complete.has(id)) return
+    if (visiting.has(id)) return [...visiting, id]
+    visiting.add(id)
+    for (const child of links.get(id) ?? []) {
+      const cycle = visit(child)
+      if (cycle) return cycle
+    }
+    visiting.delete(id)
+    complete.add(id)
+  }
+  for (const id of links.keys()) {
+    const cycle = visit(id)
+    if (cycle) return cycle
+  }
+}
+
+function* registerTable(graph: Registry["Service"], script: ScriptRegistration, table: Table) {
+  const invalid = (message: string) =>
+    new PlanError({
+      message: `${script.id}: ${message}`,
+      details: { code: "LAPEL_ACTION_CONTRACT", resource: script.id },
+    })
+  if (table.owner !== script.declaration)
+    return yield* invalid("Expected the same content script declaration")
+  if (table.issue) return yield* invalid(table.issue)
+
+  // Validate every declaration independently of reachability. Only the actual graph below
+  // contributes permissions, bindings, resources or receivers to the extension.
+  const validation = createRegistry(graph.namespace)
+  validation.identities = graph.identities
+  for (const action of Object.values(table.actions)) {
+    yield* register(validation, action)
+  }
+  const all = validation.scripts.get(script.id)
+  if (!all) return yield* invalid("Empty implementation table")
+  const cycle = cycleIn(all.locals)
+  if (cycle)
+    return yield* new PlanError({
+      message: `Circular action dependency: ${cycle.join(" → ")}`,
+      details: { code: "LAPEL_BINDING_CYCLE", resource: script.id, related: cycle },
+    })
+  const pending = new Set(script.contracts.keys())
+  for (const id of pending) {
+    const action = table.actions[id]
+    if (!action || (script.contracts.has(id) && script.contracts.get(id) !== action.contract)) {
+      return yield* invalid(`Missing or mismatched implementation of ${id}`)
+    }
+    yield* register(graph, action)
+    for (const child of script.locals.get(id) ?? []) pending.add(child)
+  }
+}
+
+const scriptPlan = (graph: Registry["Service"], invoked: ReadonlySet<string>, source?: string) =>
   Effect.fn("Lapel.script")(function* (script: ScriptRegistration) {
-    const loaded = yield* loadEntry(script)
-    // A popup imports only contracts. Resolve each implementation in its content entry at build time.
-    for (const [id, contract] of script.contracts) {
-      const implementations = Object.values(loaded).filter(
-        (value) => value instanceof Resource && "contract" in value && value.contract === contract,
-      )
-      const [implementation] = implementations
-      if (implementations.length !== 1 || !(implementation instanceof Resource)) {
-        return yield* new PlanError({
-          message: `${id} needs one exported implementation of its shared contract in ${script.entry}`,
-        })
+    const entry = yield* resolveEntry(script.entry, source)
+    const loaded = yield* loadEntry({ id: script.id, entry })
+    const table = loaded.default
+    if ("implement" in script.declaration && !(table instanceof Table)) {
+      return yield* new PlanError({
+        message: `Expected a default export from ${script.id}.implement in ${entry}`,
+        details: { code: "LAPEL_ACTION_CONTRACT", resource: script.id },
+      })
+    }
+    if (table instanceof Table) {
+      yield* registerTable(graph, script, table)
+    } else {
+      // Older named implementations are still used by the original Markdown example.
+      for (const [id, contract] of script.contracts) {
+        const implementations = Object.values(loaded).filter(
+          (value) =>
+            value instanceof Resource && "contract" in value && value.contract === contract,
+        )
+        const [implementation] = implementations
+        if (implementations.length !== 1 || !(implementation instanceof Resource)) {
+          return yield* new PlanError({
+            message: `${id} needs one exported implementation of its shared contract in ${entry}`,
+            details: { code: "LAPEL_ACTION_CONTRACT", resource: id },
+          })
+        }
+        yield* register(graph, implementation)
       }
-      yield* register(graph, implementation)
     }
     const actions: ActionPlan[] = []
     for (const [id, { declaration, bindings }] of script.actions) {
-      const exportName = yield* namedExport(loaded, declaration, `Action ${id}`, script.entry)
+      const exportName =
+        table instanceof Table
+          ? "default"
+          : yield* namedExport(loaded, declaration, `Action ${id}`, entry)
       actions.push({
         id,
         exportName,
@@ -129,7 +218,7 @@ const scriptPlan = (graph: Registry["Service"], invoked: ReadonlySet<string>) =>
         remote: invoked.has(id) || script.contracts.has(id),
       })
     }
-    return { id: script.id, entry: script.entry, file: script.file, actions: actions.sort(byId) }
+    return { id: script.id, entry, file: script.file, actions: actions.sort(byId) }
   })
 
 const popupPlan = Effect.fn("Lapel.popup")(function* ({
@@ -152,18 +241,20 @@ export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = 
   const graph = createRegistry(definition.id)
   yield* register(graph, definition.roots)
   const [panel] = graph.popups.values()
-  const popup = panel ? yield* popupPlan(panel) : undefined
+  const popup = panel
+    ? yield* popupPlan({ ...panel, entry: yield* resolveEntry(panel.entry, definition.source) })
+    : undefined
   const menus = [...graph.menus.values()].sort((a, b) => compare(a.name, b.name))
   const commands = [...graph.commands.values()]
     .map((c) => c.route)
     .sort((a, b) => compare(a.name, b.name))
   const invoked = new Set([...commands, ...menus].map((route) => route.action))
-  const scripts = yield* Effect.forEach(
-    [...graph.scripts.values()]
-      .filter((s) => s.actions.size > 0 || s.contracts.size > 0)
-      .sort(byId),
-    scriptPlan(graph, invoked),
-  )
+  const scripts: ScriptPlan[] = []
+  const resolveScript = scriptPlan(graph, invoked, definition.source)
+  for (const script of graph.scripts.values()) {
+    if (script.actions.size || script.contracts.size) scripts.push(yield* resolveScript(script))
+  }
+  scripts.sort(byId)
   const manifest = yield* manifestFor(definition.metadata, graph)
   if (new Set(scripts.map((s) => s.file.toLowerCase())).size < scripts.length) {
     return yield* new PlanError({
@@ -176,10 +267,15 @@ export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = 
       .map(([id, reasons]) => [id, [...reasons].sort()]),
   )
   const bindings = [...graph.edges.values()].sort(
-    (a, b) => compare(a.from, b.from) || compare(a.operation, b.operation) || compare(a.to, b.to),
+    (a, b) =>
+      compare(a.from, b.from) ||
+      compare(a.operation, b.operation) ||
+      compare(a.to, b.to) ||
+      compare(a.host ?? "", b.host ?? "") ||
+      compare(a.field ?? "", b.field ?? ""),
   )
   const resources = [...graph.nodes].map(([id, { type }]) => ({ id, type })).sort(byId)
-  return {
+  const result = {
     ...(popup && { popup }),
     manifest,
     scripts,
@@ -189,4 +285,15 @@ export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = 
     permissions,
     bindings,
   } satisfies Plan
+  const owners = new Map<string, object>()
+  for (const edge of bindings) {
+    const owner = graph.identities.get(edge.to)
+    if (owner) owners.set(edge.to, owner)
+  }
+  for (const [id, node] of graph.nodes) owners.set(id.slice(graph.namespace.length + 1), node.owner)
+  for (const script of graph.scripts.values()) {
+    for (const [id, action] of script.actions) owners.set(id, action.declaration)
+  }
+  declarations.set(result, owners)
+  return result
 })

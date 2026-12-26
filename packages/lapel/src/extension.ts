@@ -9,6 +9,7 @@ export interface Metadata {
 }
 
 export interface Definition {
+  readonly source?: string
   readonly id: string
   readonly metadata: Metadata
   readonly roots: Effect.Effect<unknown, PlanError, Registry>
@@ -19,4 +20,10 @@ export const make = (id: string, metadata: Metadata, roots: Definition["roots"])
   id,
   metadata,
   roots,
+})
+
+/** Resolve entries relative to the extension module, independently of the build's working directory. */
+export const at = (definition: Definition, url: string): Definition => ({
+  ...definition,
+  source: url,
 })

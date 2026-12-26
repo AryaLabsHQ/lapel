@@ -1,53 +1,234 @@
 import { Context, Effect } from "effect"
 import type { Endpoint } from "./protocol.ts"
-import { PlanError, Registry, type Resource } from "./resource.ts"
+import { PlanError, Registry, type Resource, validId } from "./resource.ts"
 
-type Host = "content" | "popup"
+export type Host = "content" | "popup"
 
 interface Constraints {
   readonly localTo?: string
   readonly owner?: Resource<unknown>
   readonly hosts?: readonly Host[]
+  readonly target?: string
 }
 
 interface Capability extends Constraints {
   readonly id: string
   readonly permissions: readonly chrome.runtime.ManifestPermission[]
+  readonly identity?: object
+  readonly composite?: boolean
+  readonly parent?: string
+  readonly field?: string
 }
 
-type Access =
+type Access = {
+  readonly host: Host
+  readonly scriptId?: string
+  readonly path?: readonly string[]
+  readonly field?: string
+} & (
   | { readonly mode: "plan"; readonly record: (capability: Capability) => void }
   | {
       readonly mode: "live"
-      readonly host: Host
       readonly allowed: ReadonlySet<string>
       readonly endpoints?: ReadonlyMap<string, Endpoint>
       readonly tab?: Effect.Effect<number | undefined, unknown>
+      readonly overrides?: ReadonlyMap<object, unknown>
     }
+)
 
 /** Only setup has this service. Event handlers close over the resulting clients. */
 export class Bindings extends Context.Service<Bindings, Access>()("lapel/Bindings") {}
 
-export const define = <Args extends readonly unknown[], A, E>(
+const acquire = Symbol("lapel/handle")
+
+/** An action has additional transport failures in the popup, but never in its own script. */
+export interface Handle<H extends Host, A, Popup = A> {
+  readonly _host?: (host: H) => void
+  readonly [acquire]: (host: Host) => Effect.Effect<A | Popup, never, Bindings>
+  readonly _types?: { readonly content: A; readonly popup: Popup }
+}
+
+export type Uses<H extends Host> = Readonly<Record<string, Handle<H, unknown>>>
+export type Resolved<U extends Uses<never>, H extends Host> = {
+  readonly [K in keyof U]: NonNullable<U[K]["_types"]>[H]
+}
+
+const invalid = (message: string, code: string, binding: string, access: Access) =>
+  Effect.die(
+    new PlanError({
+      message,
+      details: {
+        code,
+        binding,
+        ...(access.field && { field: access.field }),
+        ...(access.path && { related: access.path }),
+      },
+    }),
+  )
+
+function check(access: Access, capability: Capability) {
+  const { id, hosts, localTo } = capability
+  if (access.mode === "plan") {
+    const parent = access.path?.at(-1)
+    access.record({
+      ...capability,
+      ...(parent && { parent }),
+      ...(access.field && { field: access.field }),
+    })
+    return
+  }
+  if (
+    !access.allowed.has(id) ||
+    (hosts && !hosts.includes(access.host)) ||
+    (localTo && access.scriptId !== localTo)
+  ) {
+    throw new Error(`Unplanned binding: ${id}`)
+  }
+}
+
+type Leaf<A> = Constraints & {
+  readonly id: string
+  readonly permissions?: readonly chrome.runtime.ManifestPermission[]
+  readonly get: (access: Extract<Access, { mode: "live" }>) => A
+}
+
+/** Resolve the same identity for planning, production and test layers. */
+export function handle<H extends Host, A, Popup = A>(
+  leaf: (host: Host) => Leaf<A | Popup>,
+): Handle<H, A, Popup> {
+  const reference: Handle<H, A, Popup> = {
+    [acquire]: (host) =>
+      Bindings.use((access) =>
+        Effect.sync(() => {
+          const spec = leaf(host)
+          check(access, { ...spec, permissions: spec.permissions ?? [], identity: reference })
+          if (access.mode === "plan") return undefined as A | Popup
+          if (!access.overrides) return spec.get(access)
+          if (!access.overrides.has(reference)) throw new Error(`Missing test binding: ${spec.id}`)
+          return access.overrides.get(reference) as A | Popup
+        }),
+      ),
+  }
+  return reference
+}
+
+export const define = <Args extends readonly unknown[], A, E, const H extends Host = Host>(
   id: string,
   spec: Constraints & {
+    readonly hosts?: readonly H[]
     readonly permissions?: readonly chrome.runtime.ManifestPermission[]
     readonly run: (...args: Args) => Effect.Effect<A, E>
   },
-) =>
-  Bindings.use((access) => {
+) => {
+  type Run = typeof spec.run
+  const setup: Effect.Effect<Run, never, Bindings> = Bindings.use((access) => {
+    check(access, { ...spec, id, permissions: spec.permissions ?? [], identity: setup })
     if (access.mode === "plan") {
-      access.record({ ...spec, id, permissions: spec.permissions ?? [] })
       return Effect.succeed(
         (..._args: Args): Effect.Effect<A, E> =>
           Effect.die(new Error(`Binding ${id} cannot be called while planning`)),
       )
     }
-    if (!access.allowed.has(id) || (spec.hosts && !spec.hosts.includes(access.host))) {
-      return Effect.die(new Error(`Unplanned binding: ${id}`))
+    if (access.overrides) {
+      if (!access.overrides.has(setup)) return Effect.die(new Error(`Missing test binding: ${id}`))
+      return Effect.succeed(access.overrides.get(setup) as Run)
     }
     return Effect.succeed(spec.run)
   })
+  const reference: Handle<H, Run> = { [acquire]: () => setup }
+  return Object.assign(setup, reference)
+}
+
+export function resolve<const U extends Uses<NoInfer<H>>, H extends Host>(uses: U, host: H) {
+  return resolveUses(uses, host)
+}
+
+function resolveUses<const U extends Uses<never>, H extends Host>(uses: U, host: H) {
+  return Effect.gen(function* () {
+    const access = yield* Bindings
+    if (access.host !== host)
+      return yield* invalid(
+        `Expected ${host} bindings in ${access.host}`,
+        "LAPEL_BINDING_HOST",
+        host,
+        access,
+      )
+    const entries: [string, unknown][] = []
+    for (const [key, binding] of Object.entries(uses)) {
+      const field = access.field ? `${access.field}.uses.${key}` : `uses.${key}`
+      const context = { ...access, field }
+      if (!binding || typeof binding[acquire] !== "function") {
+        return yield* invalid(`Invalid binding at ${field}`, "LAPEL_BINDING_IDENTITY", key, context)
+      }
+      const value = yield* Effect.provideService(binding[acquire](host), Bindings, context)
+      entries.push([key, value])
+    }
+    return Object.fromEntries(entries) as Resolved<U, H>
+  })
+}
+
+type Allowed<U> = { [H in Host]: U extends Uses<H> ? H : never }[Host]
+
+export function compose<const H extends Host, const U extends Uses<H>, A>(
+  id: string,
+  hosts: readonly H[],
+  uses: U,
+  build: (resolved: Resolved<U, H>) => A,
+): Handle<H, A> {
+  return composite(id, hosts, uses, build)
+}
+
+function composite<H extends Host, U extends Uses<never>, A>(
+  id: string,
+  hosts: readonly Host[],
+  uses: U,
+  build: (resolved: Resolved<U, H>) => A,
+): Handle<H, A> {
+  const reference: Handle<H, A> = {
+    [acquire]: (host) =>
+      Bindings.use((access) =>
+        Effect.gen(function* () {
+          if (!id.split("/").every(validId)) {
+            return yield* invalid(`Invalid binding id: ${id}`, "LAPEL_BINDING_IDENTITY", id, access)
+          }
+          const path = access.path ?? []
+          if (path.includes(id)) {
+            return yield* invalid(
+              `Circular binding dependency: ${[...path, id].join(" → ")}`,
+              "LAPEL_BINDING_CYCLE",
+              id,
+              access,
+            )
+          }
+          check(access, { id, hosts, identity: reference, composite: true, permissions: [] })
+          const resolved = yield* Effect.provideService(resolveUses(uses, host as H), Bindings, {
+            ...access,
+            path: [...path, id],
+          })
+          return access.mode === "plan" ? (undefined as A) : build(resolved)
+        }),
+      ),
+  }
+  return reference
+}
+
+export function make<const U extends Uses<never>, Args extends readonly unknown[], A, E>(
+  id: string,
+  spec: {
+    readonly uses: U
+    readonly run: (resolved: Resolved<U, Allowed<U>>, ...args: Args) => Effect.Effect<A, E>
+  },
+): Handle<Allowed<U>, (...args: Args) => Effect.Effect<A, E>> {
+  // A composite is available exactly where all its dependencies resolve.
+  return composite(
+    `Binding/${id}`,
+    ["popup", "content"],
+    spec.uses,
+    (resolved) =>
+      (...args: Args) =>
+        spec.run(resolved, ...args),
+  )
+}
 
 /** Keep the reason even when another route already requested the permission. */
 export const link = (
@@ -55,10 +236,11 @@ export const link = (
   operation: string,
   to: string,
   permissions: readonly chrome.runtime.ManifestPermission[] = [],
+  context: { readonly host?: Host; readonly field?: string } = {},
 ) =>
   Registry.use((graph) =>
     Effect.sync(() => {
-      const edge = { from, operation, to }
+      const edge = { from, operation, to, ...context }
       graph.edges.set(JSON.stringify(edge), edge)
       for (const name of permissions) {
         const reasons = graph.permissions.get(name) ?? new Set<string>()
@@ -70,24 +252,62 @@ export const link = (
 
 export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, never, Bindings>) =>
   Effect.gen(function* () {
+    const graph = yield* Registry
     const capabilities: Capability[] = []
+    const scriptId = host === "content" ? id.split("/")[0] : undefined
     yield* setup.pipe(
       Effect.provideService(Bindings, {
         mode: "plan",
+        host,
+        ...(scriptId && { scriptId }),
+        field: id.split("/").at(-1) ?? id,
         record: (capability) => capabilities.push(capability),
       }),
     )
     for (const capability of capabilities) {
-      if (capability.hosts && !capability.hosts.includes(host)) {
-        return yield* new PlanError({ message: `${id} cannot use ${capability.id} in ${host}` })
+      const { hosts, localTo, identity, composite, owner, parent, target, field } = capability
+      const details = {
+        resource: id,
+        binding: capability.id,
+        ...(field && { field }),
       }
-      if (capability.localTo && !id.startsWith(`${capability.localTo}/`)) {
+      if ((hosts && !hosts.includes(host)) || (localTo && localTo !== scriptId)) {
+        const reason = localTo
+          ? `cannot call ${capability.id} across scripts`
+          : `cannot use ${capability.id} in ${host}`
         return yield* new PlanError({
-          message: `${id} cannot call ${capability.id} across scripts`,
+          message: `${id} ${reason} at ${field}`,
+          details: {
+            ...details,
+            code: "LAPEL_BINDING_HOST",
+            expected: localTo ? [localTo] : (hosts ?? []),
+            actual: localTo ? (scriptId ?? host) : host,
+          },
         })
       }
-      if (capability.owner) yield* capability.owner
-      yield* link(id, "use", capability.id, capability.permissions)
+      if (owner) yield* owner
+      if (target && localTo) {
+        const locals = graph.scripts.get(localTo)?.locals
+        const children = locals?.get(id) ?? new Set<string>()
+        children.add(target)
+        locals?.set(id, children)
+      }
+      if (identity && composite) {
+        const existing = graph.identities.get(capability.id)
+        if (existing && existing !== identity)
+          return yield* new PlanError({
+            message: `Duplicate binding ${capability.id} at ${field}`,
+            details: { ...details, code: "LAPEL_BINDING_IDENTITY" },
+          })
+        graph.identities.set(capability.id, identity)
+      }
+      yield* link(
+        parent ?? id,
+        target ? (host === "popup" ? "document-rpc" : "local") : "use",
+        target ?? capability.id,
+        capability.permissions,
+        { host, ...(field && { field }) },
+      )
     }
     return [...new Set(capabilities.map((capability) => capability.id))].sort()
   })

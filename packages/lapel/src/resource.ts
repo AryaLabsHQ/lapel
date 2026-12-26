@@ -9,6 +9,16 @@ import type { Edge, MenuPlan } from "./plan.ts"
 export class PlanError extends Data.TaggedError("PlanError")<{
   readonly message: string
   readonly cause?: unknown
+  readonly details?: {
+    readonly code: string
+    readonly resource?: string
+    readonly binding?: string
+    readonly field?: string
+    readonly source?: string
+    readonly expected?: readonly string[]
+    readonly actual?: string
+    readonly related?: readonly string[]
+  }
 }> {}
 
 export const validId = (id: string) => /^[A-Za-z][A-Za-z0-9_-]*$/.test(id)
@@ -23,6 +33,7 @@ export const createRegistry = (namespace: string) => ({
   namespace,
   nodes: new Map<string, Node>(),
   resolving: new Set<string>(),
+  identities: new Map<string, object>(),
   popups: new Map<string, PopupRegistration>(),
   menus: new Map<string, MenuPlan>(),
   commands: new Map<string, CommandRegistration>(),

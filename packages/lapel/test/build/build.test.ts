@@ -6,6 +6,7 @@ import { Effect } from "effect"
 import { build } from "../../src/build/index.ts"
 import * as Chrome from "../../src/chrome/index.ts"
 import * as Extension from "../../src/extension.ts"
+import { Page } from "./methods.ts"
 import { Mark } from "./page.ts"
 
 const shortcut = Chrome.Command(
@@ -17,6 +18,66 @@ const shortcut = Chrome.Command(
   Mark,
 )
 const extension = Extension.make("Shortcut", { name: "Shortcut", version: "1.0.0" }, shortcut)
+
+function injectTwice(content: string) {
+  const document = { title: "" }
+  const id = "reader"
+  type Listener = (
+    message: unknown,
+    sender: chrome.runtime.MessageSender,
+    respond: (reply: unknown) => void,
+  ) => boolean | undefined
+  const listeners: Listener[] = []
+  const context = createContext({
+    chrome: {
+      runtime: { id, onMessage: { addListener: (listener: Listener) => listeners.push(listener) } },
+    },
+    document,
+  })
+  const script = new Script(content)
+  script.runInContext(context)
+  script.runInContext(context)
+  expect(listeners).toHaveLength(1)
+  const [receive] = listeners
+  if (!receive) throw new Error("Content listener was not installed")
+  return { document, receive, sender: { id } }
+}
+
+test("a bundled method calls local siblings but exposes only planned remote receivers", async () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "build-"))
+  const outdir = join(temp.path, "dist")
+  const next = Chrome.Command("next", { description: "Next article" }, Page.Next)
+  const definition = Extension.make("Reader", { name: "Reader", version: "1" }, next)
+  const graph = await Effect.runPromise(
+    build(Extension.at(definition, import.meta.url), { outdir }),
+  )
+  expect(graph.manifest.permissions).toEqual(["activeTab", "scripting"])
+  expect(graph.scripts[0]?.actions.map(({ id, remote }) => ({ id, remote }))).toEqual([
+    { id: "Article/Next", remote: true },
+    { id: "Article/Read", remote: false },
+  ])
+
+  const content = readFileSync(join(outdir, "content/Article.js"), "utf8")
+  expect(content).not.toContain(import.meta.dir)
+  const { document, sender, receive } = injectTwice(content)
+  const request = (action: string, payload: unknown) => ({ _tag: "lapel/Action", action, payload })
+  for (const action of ["Article/Unused", "Article/Read"]) {
+    expect(receive(request(action, "4"), sender, () => {})).toBeUndefined()
+  }
+  const nextReply = async (payload: unknown) => {
+    const response = Promise.withResolvers<unknown>()
+    expect(receive(request("Article/Next", payload), sender, response.resolve)).toBe(true)
+    return response.promise
+  }
+  expect(await nextReply({})).toMatchObject({ _tag: "Defect" })
+  expect(document.title).toBe("")
+  expect(await nextReply(null)).toEqual({ _tag: "Success", value: "5" })
+  expect(document.title).toBe("read")
+  expect(await nextReply(null)).toEqual({
+    _tag: "Failure",
+    error: { _tag: "AlreadyRead", index: "6" },
+  })
+})
 
 test("rebuilds a standalone worker and a classic script that initializes once per document", async () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "build-"))
@@ -36,25 +97,8 @@ test("rebuilds a standalone worker and a classic script that initializes once pe
     expect(source).not.toContain("file://")
     expect(source).not.toContain("eval(")
   }
-  let receivers = 0
-  const document = { title: "" }
-  const context = createContext({
-    chrome: {
-      runtime: {
-        onMessage: {
-          addListener() {
-            receivers++
-          },
-        },
-      },
-    },
-    document,
-  })
-  const script = new Script(content)
-  script.runInContext(context)
-  script.runInContext(context)
+  const { document } = injectTwice(content)
   expect(document.title).toBe("content module loaded")
-  expect(receivers).toBe(1)
   await Effect.runPromise(build(extension, { outdir }))
   expect(read(command.file)).toBe(content)
   expect(read("worker.js")).toBe(worker)

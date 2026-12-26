@@ -37,7 +37,7 @@ export const dispatchContent = Effect.fn("Lapel.dispatchContent")(function* (
   const request = yield* Request.makeEffect({ action, payload }).pipe(
     Effect.mapError((cause) => new TransportError({ action, stage: "request", cause })),
   )
-  const [injected] = yield* Effect.tryPromise({
+  const results = yield* Effect.tryPromise({
     try: () =>
       chrome.scripting.executeScript({
         target: { tabId, frameIds: [frameId] },
@@ -47,6 +47,7 @@ export const dispatchContent = Effect.fn("Lapel.dispatchContent")(function* (
     catch: (cause) => new TransportError({ action, stage: "inject", cause }),
   })
   // A tab or frame ID can survive navigation. Never fall back to either address.
+  const injected = results?.length === 1 ? results[0] : undefined
   if (
     !injected ||
     injected.frameId !== frameId ||

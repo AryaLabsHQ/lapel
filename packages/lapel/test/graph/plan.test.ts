@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
+import * as Binding from "../../src/binding.ts"
 import * as Chrome from "../../src/chrome/index.ts"
-import { Binding, Extension, Resource } from "../../src/index.ts"
+import { legacyScript } from "../../src/chrome/script.ts"
+import { Extension, Resource } from "../../src/index.ts"
 import { plan } from "../../src/plan.ts"
 import { Ambiguous, Bad, PrivateAction, Save } from "./actions.ts"
 
@@ -69,7 +71,7 @@ test("rejects invalid MV3 versions and commands before bundling", async () => {
 })
 
 test("host restrictions and duplicate capability owners fail before entry loading", async () => {
-  const host = Chrome.ContentScript("Article", {
+  const host = legacyScript("Article", {
     entry: import.meta.url,
     injection: "on-demand",
     world: "isolated",

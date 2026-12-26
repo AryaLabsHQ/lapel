@@ -12,17 +12,18 @@ export class BuildError extends Data.TaggedError("BuildError")<{
 }> {}
 
 function contentEntry(script: ScriptPlan) {
-  const exports = script.actions.map(({ exportName }, i) => `${exportName} as action${i}`)
-  const endpoints = script.actions.map(
-    ({ id, bindings }, i) =>
-      `endpoints.set(${JSON.stringify(id)}, action${i}.endpoint(${JSON.stringify(bindings)}, endpoints))`,
-  )
+  const endpoints = script.actions.map(({ exportName, id, bindings }) => {
+    const key = JSON.stringify(id)
+    const action =
+      exportName === "default" ? `content.default.actions[${key}]` : `content.${exportName}`
+    return `endpoints.set(${key}, ${action}.endpoint(${JSON.stringify(bindings)}, endpoints))`
+  })
   const receivers = script.actions
     .filter((a) => a.remote)
     .map(({ id }) => `endpoints.get(${JSON.stringify(id)})`)
   return `
     import { installContent } from "../browser/content.ts"
-    import { ${exports.join(",")} } from ${JSON.stringify(fileURLToPath(script.entry))}
+    import * as content from ${JSON.stringify(fileURLToPath(script.entry))}
     const endpoints = new Map()
     ${endpoints.join("\n")}
     installContent(${JSON.stringify(script.id)}, [${receivers.join(",")}])

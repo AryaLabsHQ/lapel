@@ -1,8 +1,11 @@
 import { afterEach, expect, mock, test } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
+import { Bindings, resolve } from "../../src/binding.ts"
 import { installContent } from "../../src/browser/content.ts"
 import { dispatchContent } from "../../src/browser/dispatch.ts"
 import { installWorker } from "../../src/browser/worker.ts"
+import * as Chrome from "../../src/chrome/index.ts"
+import { Action } from "../../src/index.ts"
 import type { Endpoint, Request } from "../../src/protocol.ts"
 
 const route = { name: "mark", action: "Page.Mark", file: "content/Page.js" }
@@ -108,11 +111,60 @@ test("absent tab, denied injection, or absent document cannot send a message", a
   expect(await failure(-1)).toMatchObject({ stage: "tab" })
   expect(executeScript).not.toHaveBeenCalled()
   expect(await failure(42)).toMatchObject({ stage: "inject" })
-  for (const results of [[], [{ frameId: 0 }], [{ ...document, frameId: 1 }]]) {
+  for (const results of [
+    undefined,
+    [],
+    [{ frameId: 0 }],
+    [{ ...document, frameId: 1 }],
+    [document, document],
+  ]) {
     executeScript.mockResolvedValueOnce(results)
     expect(await failure(42)).toMatchObject({ stage: "document" })
   }
   expect(sendMessage).not.toHaveBeenCalled()
+})
+
+test("a typed invocation rejects malformed inputs before injection and never replays a bad reply", async () => {
+  const { executeScript, sendMessage } = browser()
+  const data = Schema.Struct({ index: Schema.NumberFromString })
+  const Page = Chrome.ContentScript("Page", {
+    entry: "./page.ts",
+    world: "isolated",
+    injection: "on-demand",
+    actions: { Read: Action.make({ payload: data, success: data, error: data }) },
+  })
+  const { read } = Effect.runSync(
+    Effect.provideService(resolve({ read: Page.Read }, "popup"), Bindings, {
+      mode: "live",
+      host: "popup",
+      tab: Effect.succeed(42),
+      allowed: new Set(["Client/Page/Read"]),
+    }),
+  )
+  const invalid = { index: 4, extra: true }
+  expect(await Effect.runPromise(Effect.flip(read(invalid)))).toMatchObject({
+    _tag: "TransportError",
+    stage: "request",
+  })
+  expect(executeScript).not.toHaveBeenCalled()
+  const value = { index: "4", extra: true }
+  for (const reply of [
+    { _tag: "Success", value },
+    { _tag: "Failure", error: value },
+  ]) {
+    sendMessage.mockResolvedValueOnce(reply)
+    expect(await Effect.runPromise(Effect.flip(read({ index: 4 })))).toMatchObject({
+      _tag: "TransportError",
+      stage: "reply",
+    })
+  }
+  expect(executeScript).toHaveBeenCalledTimes(2)
+  expect(sendMessage).toHaveBeenCalledTimes(2)
+  expect(sendMessage).toHaveBeenCalledWith(
+    42,
+    { _tag: "lapel/Action", action: "Page/Read", payload: { index: "4" } },
+    { documentId: "original" },
+  )
 })
 
 test("JSON cannot turn an invalid numeric argument into a void invocation", async () => {

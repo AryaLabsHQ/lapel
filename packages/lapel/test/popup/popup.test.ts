@@ -3,9 +3,11 @@ import { mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path"
 import { createContext, Script } from "node:vm"
 import { Effect } from "effect"
+import * as Action from "../../src/action.ts"
 import { build, plan } from "../../src/build/index.ts"
-import * as Chrome from "../../src/chrome/index.ts"
-import { Action, Extension } from "../../src/index.ts"
+import { legacyScript } from "../../src/chrome/script.ts"
+
+import { Extension } from "../../src/index.ts"
 import { Local } from "./page.ts"
 import { Other, Panel } from "./panel.ts"
 
@@ -37,7 +39,7 @@ test("a popup root resolves its exact contract and nested local bindings without
 test("planning rejects a second popup, mismatched contracts, and cross-script local calls", async () => {
   expect((await failure(Effect.all([Panel, Other]))).message).toContain("Only one popup")
   expect((await failure(Other)).message).toContain("shared contract")
-  const different = Chrome.ContentScript("Other", {
+  const different = legacyScript("Other", {
     entry: import.meta.url,
     injection: "on-demand",
     world: "isolated",

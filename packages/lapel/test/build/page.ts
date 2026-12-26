@@ -1,9 +1,9 @@
 import { Effect } from "effect"
-import * as Chrome from "../../src/chrome/index.ts"
+import { legacyScript } from "../../src/chrome/script.ts"
 
 if (typeof document !== "undefined") document.title += "content module loaded"
 
-const Page = Chrome.ContentScript("Page", {
+const Page = legacyScript("Page", {
   entry: import.meta.url,
   injection: "on-demand",
   world: "isolated",

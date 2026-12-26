@@ -1,13 +1,14 @@
 import { Effect, Schema } from "effect"
-import * as Chrome from "../../src/chrome/index.ts"
+import { client as legacyclient, Popup as legacyPopup } from "../../src/chrome/popup.ts"
+
 import { Page, Read } from "./contracts.ts"
 import "./style.css"
 
-export const Panel = Chrome.Popup(
+export const Panel = legacyPopup(
   "Panel",
   { title: "A <title> & text", entry: import.meta.url },
   Effect.gen(function* () {
-    const read = yield* Chrome.client(Read)
+    const read = yield* legacyclient(Read)
     return (root) =>
       Effect.gen(function* () {
         root.textContent = `popup result ${yield* read(1)}`
@@ -16,11 +17,11 @@ export const Panel = Chrome.Popup(
 )
 
 const Mismatch = Page.contract("Read", { success: Schema.Boolean })
-export const Other = Chrome.Popup(
+export const Other = legacyPopup(
   "Other",
   { title: "Wrong contract", entry: import.meta.url },
   Effect.gen(function* () {
-    yield* Chrome.client(Mismatch)
+    yield* legacyclient(Mismatch)
     return () => Effect.void
   }),
 )

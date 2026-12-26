@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect"
+import * as Action from "../../src/action.ts"
 import * as Chrome from "../../src/chrome/index.ts"
-import { Action } from "../../src/index.ts"
+
 import { Page, Read } from "./contracts.ts"
 
 const Flag = Chrome.Storage("flag", { version: 1, schema: Schema.Boolean })

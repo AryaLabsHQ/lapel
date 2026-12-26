@@ -23,9 +23,10 @@ export type Request = typeof Request.Type
 
 /** Both same-document and popup clients consume the decoded side of the RPC. */
 export function clientCodec<P, S, E>(rpc: Action<P, S, E>["rpc"]) {
+  const strict = { onExcessProperty: "error" } as const
   return {
-    payload: Schema.encodeEffect(Schema.toCodecJson(rpc.payloadSchema)),
-    success: Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.successSchema)),
-    failure: Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.errorSchema)),
+    payload: Schema.encodeEffect(Schema.toCodecJson(rpc.payloadSchema), strict),
+    success: Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.successSchema), strict),
+    failure: Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.errorSchema), strict),
   }
 }

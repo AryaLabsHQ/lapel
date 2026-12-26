@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
 import { Effect, Schema } from "effect"
-import * as Chrome from "../../src/chrome/index.ts"
-import { Binding } from "../../src/index.ts"
+import * as Binding from "../../src/binding.ts"
+import { legacyScript } from "../../src/chrome/script.ts"
 
-const Page = Chrome.ContentScript("Page", {
+const Page = legacyScript("Page", {
   entry: import.meta.url,
   injection: "on-demand",
   world: "isolated",
