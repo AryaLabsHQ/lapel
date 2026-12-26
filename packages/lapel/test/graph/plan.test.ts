@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as Chrome from "../../src/chrome/index.ts"
-import { Extension, Resource } from "../../src/index.ts"
+import { Binding, Extension, Resource } from "../../src/index.ts"
 import { plan } from "../../src/plan.ts"
 import { Ambiguous, Bad, PrivateAction, Save } from "./actions.ts"
 
@@ -66,4 +66,61 @@ test("rejects invalid MV3 versions and commands before bundling", async () => {
     Chrome.Command(c, { description: c, shortcut: { default: `Alt+${c}` } }, Save),
   )
   expect((await failing(Effect.all(commands))).message).toContain("at most four")
+})
+
+test("host restrictions and duplicate capability owners fail before entry loading", async () => {
+  const host = Chrome.ContentScript("Article", {
+    entry: import.meta.url,
+    injection: "on-demand",
+    world: "isolated",
+  })
+  const popupOnly = Binding.define("Open", { hosts: ["popup"], run: () => Effect.void })
+  const forbidden = host.action(
+    "Open",
+    {},
+    Effect.gen(function* () {
+      const open = yield* popupOnly
+      return () => open()
+    }),
+  )
+  expect((await failing(forbidden)).message).toContain("cannot use Open in content")
+  expect(await Effect.runPromise(forbidden.endpoint(["Open"]).handle(null))).toMatchObject({
+    _tag: "Defect",
+  })
+
+  const read = () =>
+    Binding.define("Store/read", {
+      owner: Resource.make("Store", "Store", Effect.void),
+      run: () => Effect.void,
+    })
+  const duplicate = host.action(
+    "Duplicate",
+    {},
+    Effect.gen(function* () {
+      yield* read()
+      yield* read()
+      return () => Effect.void
+    }),
+  )
+  expect((await failing(duplicate)).message).toContain("Duplicate resource Graph/Store")
+})
+
+test("menu-only extensions charge permissions to each route without requiring commands", async () => {
+  const menu = Chrome.ContextMenu("copy", { title: "Copy", contexts: ["selection", "frame"] }, Save)
+  const graph = await Effect.runPromise(plan(extension(menu)))
+  expect(graph.manifest.commands).toBeUndefined()
+  expect(graph.manifest.background?.service_worker).toBe("worker.js")
+  expect(graph.manifest.permissions).toEqual(["activeTab", "contextMenus", "scripting", "storage"])
+  expect(graph.permissions.contextMenus).toEqual(["copy → invoke → Page/Save"])
+  expect(graph.menus).toEqual([
+    {
+      name: "copy",
+      title: "Copy",
+      contexts: ["selection", "frame"],
+      action: "Page/Save",
+      file: "content/Page.js",
+    },
+  ])
+  const invalid = Chrome.ContextMenu("bad", { title: "", contexts: ["frame"] }, Save)
+  expect((await failing(invalid)).message).toContain("Invalid context menu")
 })

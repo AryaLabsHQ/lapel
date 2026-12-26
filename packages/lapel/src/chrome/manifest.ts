@@ -8,10 +8,19 @@ export interface ScriptRegistration {
   readonly id: string
   readonly file: string
   readonly entry: string
+  readonly contracts: Map<string, object>
   readonly actions: Map<
     string,
     { readonly declaration: object; readonly bindings: readonly string[] }
   >
+}
+
+export interface PopupRegistration {
+  readonly id: string
+  readonly title: string
+  readonly entry: string
+  readonly declaration: object
+  readonly bindings: readonly string[]
 }
 
 export interface CommandProps {
@@ -68,15 +77,39 @@ export const manifestFor = Effect.fn("Lapel.manifest")(function* (
     }
     commands[name] = { description, ...(shortcut && { suggested_key: shortcut }) }
   }
+  const [popup] = graph.popups.values()
+  const worker = graph.commands.size > 0 || graph.menus.size > 0
+  if (metadata.icons) {
+    const entries = Object.entries(metadata.icons)
+    if (
+      !entries.length ||
+      entries.some(
+        ([size, path]) =>
+          !/^[1-9]\d*$/.test(size) ||
+          !Number.isSafeInteger(Number(size)) ||
+          !/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+$/.test(path) ||
+          path.endsWith(".") ||
+          path.includes(".."),
+      )
+    ) {
+      return yield* new PlanError({
+        message: "Icons need positive integer sizes and safe relative paths",
+      })
+    }
+  }
   return {
     manifest_version: 3,
     minimum_chrome_version: "106",
     name: metadata.name,
+    ...(metadata.icons && { icons: metadata.icons }),
     version: metadata.version,
     ...(metadata.description !== undefined && { description: metadata.description }),
-    ...(graph.commands.size > 0 && {
-      commands,
+    ...(graph.commands.size > 0 && { commands }),
+    ...(worker && {
       background: { service_worker: "worker.js", type: "module" },
+    }),
+    ...((worker || popup) && {
+      action: popup ? { default_popup: "popup.html", default_title: popup.title } : {},
     }),
     permissions: [...graph.permissions.keys()].sort(),
   } satisfies chrome.runtime.ManifestV3

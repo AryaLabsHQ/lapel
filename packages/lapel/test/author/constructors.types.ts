@@ -74,3 +74,8 @@ Page.action(
   // @ts-expect-error An executing handler must have all its services provided.
   Effect.succeed(() => Effect.service(Selection)),
 )
+
+// @ts-expect-error A menu cannot supply an argument to the action.
+Chrome.ContextMenu("select", { title: "Select", contexts: ["page"] }, Select)
+// @ts-expect-error A context menu must have at least one supported context.
+Chrome.ContextMenu("empty", { title: "Empty", contexts: [] }, Read)

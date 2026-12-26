@@ -5,6 +5,7 @@ export interface Metadata {
   readonly name: string
   readonly version: string
   readonly description?: string
+  readonly icons?: Readonly<Record<number, string>>
 }
 
 export interface Definition {
