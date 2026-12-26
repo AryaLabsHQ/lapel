@@ -69,7 +69,7 @@ describe(
     "Browser.Popup",
   ],
   ["Duplicate resource ids or asynchronous registration fail planning."],
-  ["Test.chrome", "BrowserTest.scenario"],
+  ["Test.toolbar", "BrowserTest.scenario"],
 )
 describe(
   "lapel",
@@ -198,7 +198,7 @@ describe(
     "The entry must default-export one implementation for every declared action.",
     "Actions cannot call siblings from another content script.",
   ],
-  ["BrowserTest.action", "Test.chrome", "BrowserTest.scenario"],
+  ["BrowserTest.action", "Test.toolbar", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -238,7 +238,7 @@ describe(
     "Only one popup can own the toolbar action.",
     "The component and its commands must share a message schema.",
   ],
-  ["Test.story", "Test.scene", "BrowserTest.popup", "Test.chrome", "BrowserTest.scenario"],
+  ["Test.story", "Test.scene", "BrowserTest.popup", "Test.toolbar", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -273,7 +273,7 @@ describe(
   'Browser.ContentUI("Notice", { uses: {}, run: (_, { ready }) => Effect.sync(ready).pipe(Effect.andThen(Effect.never)) })',
   ["Browser.ContentScript", "Browser.document"],
   ["Completing before ready is a defect."],
-  ["Test.chrome", "BrowserTest.scenario"],
+  ["Test.toolbar", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -284,7 +284,7 @@ describe(
   "{ doc: Browser.document }",
   ["Browser.ContentUI", "Browser.ContentScript"],
   ["A popup cannot bind the content document."],
-  ["Test.chrome", "BrowserTest.scenario"],
+  ["Test.toolbar", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -365,7 +365,7 @@ describe(
   [],
   "Run a case only on the listed targets. Shared cases need no selection.",
   'Test.forTargets(["firefox"], Test.play("Panel/Copy", import.meta.url, play))',
-  ["Test.story", "Test.scene", "Test.play", "Test.chrome"],
+  ["Test.story", "Test.scene", "Test.play", "Test.toolbar", "Test.chrome"],
   ["Select at least one distinct target. Test.chrome fixtures only support Chrome."],
 )
 describe(
@@ -395,8 +395,20 @@ describe(
   [],
   "Register a mounted popup test using BrowserTest.popup.",
   'Test.play("Panel/Copy", import.meta.url, play)',
-  ["Test.scene", "Test.chrome", "BrowserTest.popup"],
+  ["Test.scene", "Test.toolbar", "BrowserTest.popup"],
   ["Use the implementation returned by Panel.implement."],
+)
+describe(
+  "lapel/testing",
+  "Test.toolbar",
+  ["test"],
+  [],
+  "Open a fixture page and the installed toolbar popup on Chrome or Firefox. Click one control and assert visible text. The fixture intercepts clipboard writes.",
+  'Test.toolbar("Panel/Copy", import.meta.url, { html: "<h1>Notes</h1>", click: "button", expect: { selector: "output", text: "Notes" } })',
+  ["BrowserTest.scenario", "Test.chrome", "Test.forTargets"],
+  [
+    "Use a private Linux display for Firefox. Use a browser scenario for native input or clipboard content.",
+  ],
 )
 describe(
   "lapel/testing",

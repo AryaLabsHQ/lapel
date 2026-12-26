@@ -46,7 +46,7 @@ export default Extension.make(
 
 Choose a stable Firefox add-on ID for your project. Lapel accepts an email-style ID or a GUID in braces. The `dataCollection` declaration describes your extension’s data practices. The starter only draws a local outline. Review your own code before adopting its declaration. You can omit this option for inspection, checks and unpacked builds. A Firefox ZIP requires an explicit declaration.
 
-Choose one target per command. Omitting `--target` selects Chrome, even when the project declares only Firefox. These commands work in the updated starter or [Markdown It](../examples/markdown-it/extension.ts).
+Omitting `--target` selects Chrome, even when the project declares only Firefox. Use [`verify --all`](verification.md#verify-every-declared-target) to check every declared target. These commands work in the updated starter or [Markdown It](../examples/markdown-it/extension.ts).
 
 ```sh
 bun lapel inspect --target firefox --json
@@ -93,8 +93,8 @@ Run `bun lapel inspect --target firefox --json` on the modified starter. Look un
 - `LAPEL_TARGET_UNDECLARED` means the requested browser is missing from `targets`. Check the default if you left out `--target`.
 - `LAPEL_TARGET_UNSUPPORTED` identifies a requirement the browser cannot satisfy, such as an unconditional `shortcut.chromeos`. Check `target`, `capability`, `resource` and `field` when present.
 - `LAPEL_FIREFOX_ID` and `LAPEL_FIREFOX_DATA_COLLECTION` point to invalid Firefox options.
-
-Live development, registered tests, traces and clean verification currently use Chrome. Passing `--target firefox` to `dev`, `test`, `trace` or `verify` fails with `LAPEL_DRIVER_UNAVAILABLE`. Use `inspect`, `check`, `build` and `zip` for Firefox.
+- For `LAPEL_DRIVER_UNAVAILABLE` on Firefox, check the browser version and [executable path](dev.md#develop-in-desktop-firefox).
+- `LAPEL_FIREFOX_DISPLAY` means the operation needs the [isolated Firefox runner](browser-tests.md#keep-native-input-isolated). An ordinary desktop session supports manual interaction and traces.
 
 ## Inspect the plan
 
@@ -107,11 +107,11 @@ bun lapel inspect --json
 
 The text report explains which resources request permissions. For the starter, `activeTab` and `scripting` both come from `mark-page → invoke → Page/Mark`. The JSON report includes the manifest, project-relative script paths, bindings and permission reasons. Inspect writes no build files. See [Diagnose an extension edit](agent.md) for API lookup, focused inspection, change reports, test layers and traces.
 
-Pass an entry module after any of `inspect`, `build`, `dev` or `zip` to work from another directory. For example, from this repository run `bun lapel inspect examples/shortcut/extension.ts`. The defaults for source watching, `public/` and the output directory follow the directory containing the entry. For build, zip and development, `--outdir` selects an absolute path or a path relative to that directory. Machine development (`dev --json`) defaults to `.lapel/dev` to keep generated instrumentation separate from production output.
+Pass an entry module after any of `inspect`, `build`, `dev` or `zip` to work from another directory. For example, from this repository run `bun lapel inspect examples/shortcut/extension.ts`. The defaults for source watching, `public/` and the output directory follow the directory containing the entry. For build, zip and development, `--outdir` selects an absolute path or a path relative to that directory. Machine development (`dev --json`) defaults to `.lapel/dev` on Chrome and `.lapel/firefox/dev` on Firefox to keep generated instrumentation separate from production output.
 
 ## Develop in an isolated browser
 
-Install the matching Chrome for Testing binary once, then start development.
+For [desktop Firefox](dev.md#develop-in-desktop-firefox), use `bun lapel dev --target firefox` with Firefox 153 or later on `PATH`. For Chrome, install the matching Chrome for Testing binary once, then start development.
 
 ```sh
 bunx playwright@1.66.1 install --no-shell chromium
@@ -120,11 +120,11 @@ bun lapel dev
 
 Open a regular web page in the new browser window and try the shortcut. Edit the outline color in `page.ts` and save. After the reload message, refresh the page before trying the shortcut again. Existing tabs can still contain DOM changes made by the previous script.
 
-Each rebuild uses a fresh Bun process. If a build fails or Chrome rejects the extension, Lapel reports the error and watches for the next edit, even on the first load. Successful reloads preserve the extension ID and storage.
+Each rebuild uses a fresh Bun process. If a build fails or the browser rejects the extension, Lapel reports the error and watches for the next edit, even on the first load. Successful reloads preserve the extension ID and storage.
 
 Lapel checks source content, including public files and literal relative imports outside the entry directory. See [development sessions](dev.md) for the browser lifecycle and [source tracking](agent.md#read-the-change-report) for exclusions.
 
-Use `--headless` for an unattended browser. Development enables the Chromium sandbox in both modes. Closing the browser or pressing Ctrl+C ends the session and discards its temporary profile. Your normal Chrome profile stays separate.
+Use `--headless` for an unattended browser. Development enables the Chromium sandbox in both modes. Closing the browser or pressing Ctrl+C ends the session and discards its temporary profile. Your normal browser profile stays separate.
 
 ## Build and package
 

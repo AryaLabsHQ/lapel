@@ -1,56 +1,10 @@
-import { Schema } from "effect"
 import type { BrowserContext, Page } from "playwright"
-import type { ChromeFixture } from "../testing.ts"
+import type { ToolbarFixture } from "../testing.ts"
+import { exercisePopup } from "./test-fixture.ts"
 
-type Fixture = typeof ChromeFixture.Type
+type Fixture = typeof ToolbarFixture.Type
 export const clipboard = "fixture"
 
-// This function runs in the actual toolbar popup. Only fixed operations are
-// exposed, with selectors and expected values passed as JSON data.
-async function interact({ click, expect }: Omit<Fixture, "html">, revision: string | null) {
-  const deadline = performance.now() + 4000
-  const pause = () => new Promise((resolve) => setTimeout(resolve, 20))
-  let attempts = 0
-  let clicked = false
-  navigator.clipboard.writeText = async () => {
-    attempts++
-  }
-  while (performance.now() < deadline) {
-    const button = document.querySelector(click)
-    if (
-      document.readyState === "complete" &&
-      button instanceof HTMLElement &&
-      !button.matches(':disabled, [aria-disabled="true"]') &&
-      button.checkVisibility()
-    ) {
-      if (revision !== null && Reflect.get(globalThis, "__LAPEL_DEV_REVISION__") !== revision) {
-        return { passed: false, attempts, stale: true }
-      }
-      button.click()
-      clicked = true
-      break
-    }
-    await pause()
-  }
-  while (clicked && performance.now() < deadline) {
-    const target = document.querySelector(expect.selector)
-    if (target?.checkVisibility() && target.textContent?.includes(expect.text)) {
-      return {
-        passed: expect.clipboardAttempts === undefined || expect.clipboardAttempts === attempts,
-        attempts,
-        stale: false,
-      }
-    }
-    await pause()
-  }
-  return { passed: false, attempts, stale: false }
-}
-
-const Result = Schema.Struct({
-  passed: Schema.Boolean,
-  attempts: Schema.Int,
-  stale: Schema.Boolean,
-})
 export async function openToolbar(page: Page, id: string) {
   const context = page.context()
   const url = page.url()
@@ -154,7 +108,5 @@ export async function runFixture(
   )
   await page.goto(url)
   await using panel = await openToolbar(page, id)
-  const { click, expect } = fixture
-  const expression = `(${interact})(${JSON.stringify({ click, expect })},${JSON.stringify(revision)})`
-  return Schema.decodeUnknownSync(Result)(await panel.evaluate(expression))
+  return await exercisePopup(fixture, revision, panel.evaluate)
 }

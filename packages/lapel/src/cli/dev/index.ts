@@ -194,7 +194,15 @@ export function dev(
                   const installed = extensionId
                   const revision = loaded
                   testing = runFixtures(
-                    { entry, revision, id: command.id, layer: command.type,target },
+                    {
+                      entry,
+                      revision,
+                      outdir,
+                      id: command.id,
+                      layer: command.type,
+                      target,
+                      ...(graph && { tests: graph.tests }),
+                    },
                     (fixture) => active.run(installed, fixture, rebuild ? null : revision),
                   ).then((receipt) => ({ ...receipt, stale: receipt.stale || !current() }))
                 }

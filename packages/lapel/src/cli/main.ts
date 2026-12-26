@@ -4,7 +4,7 @@ import { Cause, Console, Effect, Option } from "effect"
 import { Argument, CliConfig, CliError, CliOutput, Command, Flag } from "effect/cli"
 import { version } from "../../package.json" with { type: "json" }
 import { BuildError, build, type Plan, plan } from "../build/index.ts"
-import type { TargetName } from "../target.ts"
+import { testLayers } from "../testing.ts"
 import { archive } from "./archive.ts"
 import { workdir } from "./cache.ts"
 import { create } from "./create.ts"
@@ -21,16 +21,6 @@ const target = Flag.Literals("target", targetNames).pipe(
   Flag.withDefault("chrome"),
   Flag.withDescription("Browser target, defaults to chrome"),
 )
-
-function unavailable(target: TargetName) {
-  return new Diagnostic({
-    code: "LAPEL_DRIVER_UNAVAILABLE",
-    phase: "driver",
-    target,
-    message: "Lapel cannot run a Firefox browser session yet.",
-    next: "Use inspect, check, build or zip with --target firefox.",
-  })
-}
 
 const output = {
   entry,
@@ -130,11 +120,10 @@ const test = Command.make(
     target,
     json,
     id,
-    layer: Flag.Literals("layer", ["story", "scene", "play", "chrome", "browser"]),
+    layer: Flag.Literals("layer", testLayers),
   },
   ({ entry, target, json, id, layer }) =>
     report("test", json, async () => {
-      if (target !== "chrome") throw unavailable(target)
       const { runTests } = await import("./tests.ts")
       const path = resolve(entry)
       const { revision, tests, menus } = await validatedCatalog(path, {
@@ -156,7 +145,10 @@ const test = Command.make(
         ...(receipt.scenarios?.some((scenario) => scenario.status === "blocked") && {
           code: "LAPEL_NATIVE_UNAVAILABLE",
           message: "Native browser input requires an isolated display.",
-          next: "Run on Linux with Xvfb, xdotool, xclip and Playwright Chromium installed.",
+          next:
+            target === "firefox"
+              ? "Use the disposable Linux runner with bun run test:firefox."
+              : "Run on Linux with Xvfb, xdotool, xclip and Playwright Chromium installed.",
         }),
         stale,
         ok:
@@ -181,10 +173,9 @@ const trace = Command.make(
   },
   ({ entry, target, json, last }) =>
     report("trace", json, async () => {
-      if (target !== "chrome") throw unavailable(target)
       if (!last) throw required("--last")
       const { lastTrace } = await import("./trace.ts")
-      return lastTrace(resolve(entry))
+      return { ...(await lastTrace(resolve(entry), target)), target }
     }),
 ).pipe(Command.withDescription("Read the most recent trace from the isolated dev session"))
 
@@ -192,25 +183,38 @@ const verify = Command.make(
   "verify",
   {
     entry,
-    target,
+    target: Flag.Literals("target", targetNames).pipe(Flag.optional),
+    all: Flag.Boolean("all").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Verify all declared browser targets sequentially"),
+    ),
     json,
     clean: Flag.Boolean("clean").pipe(Flag.withDefault(false)),
     changed: Flag.Boolean("changed").pipe(Flag.withDefault(false)),
     base: Flag.String("base").pipe(Flag.optional),
     plan: Flag.Boolean("plan").pipe(Flag.withDefault(false)),
   },
-  ({ entry, target, json, clean, changed, base, plan }) =>
+  ({ entry, target, all, json, clean, changed, base, plan }) =>
     report("verify", json, async () => {
-      if (target !== "chrome" && !plan) throw unavailable(target)
       if (
-        clean === changed ||
+        (clean && changed) ||
+        (!all && !clean && !changed) ||
         changed !== Option.isSome(base) ||
         (Option.isSome(base) && !base.value.trim())
       ) {
         throw required("either --clean or --changed --base <gitref>")
       }
+      const options = { base: Option.getOrUndefined(base), plan }
+      if (all) {
+        if (Option.isSome(target)) throw required("either --all or --target, never both")
+        const { verifyAll } = await import("./verify-all.ts")
+        return verifyAll(resolve(entry), options)
+      }
       const { verify } = await import("./verify.ts")
-      return verify(resolve(entry), { base: Option.getOrUndefined(base), plan, target })
+      return verify(resolve(entry), {
+        ...options,
+        target: Option.getOrElse(target, () => "chrome" as const),
+      })
     }),
 ).pipe(
   Command.withDescription(
@@ -255,12 +259,11 @@ const develop = Command.make(
     outdir: Flag.String("outdir").pipe(Flag.optional),
     headless: Flag.Boolean("headless").pipe(
       Flag.withDefault(false),
-      Flag.withDescription("Run Chrome without a window"),
+      Flag.withDescription("Run the isolated browser without a window"),
     ),
   },
   ({ entry, target, outdir, headless, json }) =>
     Effect.gen(function* () {
-      if (target !== "chrome") return yield* Effect.fail(unavailable(target))
       const { dev } = yield* Effect.promise(() => import("./dev/index.ts"))
       const path = resolve(entry)
       const dir = yield* Effect.try({
@@ -268,24 +271,28 @@ const develop = Command.make(
           Option.isSome(outdir)
             ? resolve(dirname(path), outdir.value)
             : json
-              ? join(workdir(path), "dev")
-              : join(dirname(path), "dist"),
+              ? join(workdir(path, target), "dev")
+              : join(dirname(path), target === "chrome" ? "dist" : "dist-firefox"),
         catch: diagnostic,
       })
-      yield* dev({ entry: path, outdir: dir, headless, json }).pipe(
+      yield* dev({ entry: path, outdir: dir, headless, json, target }).pipe(
         Effect.mapError((error) =>
           json
             ? new Diagnostic({
                 code: "LAPEL_DEV",
                 phase: "dev",
                 message: error.message,
-                next: "Check for an existing session and the isolated Chrome installation.",
+                target,
+                next:
+                  target === "firefox"
+                    ? "Check for an existing session and Firefox 153+ on PATH or set LAPEL_FIREFOX_EXECUTABLE_PATH."
+                    : "Check for an existing session and the isolated Chrome installation.",
               })
             : error,
         ),
       )
     }).pipe(Effect.mapError(diagnostic)),
-).pipe(Command.withDescription("Watch sources and reload a disposable Chrome profile"))
+).pipe(Command.withDescription("Watch sources and reload a disposable browser profile"))
 
 const cli = Command.make("lapel").pipe(
   Command.withSubcommands([

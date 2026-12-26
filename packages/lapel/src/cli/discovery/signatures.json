@@ -158,5 +158,9 @@
   "Test.story": {
     "source": "src/testing.ts",
     "signature": "Test.story(id: string, source: string, run: Effect.Effect<void, unknown, Scope>): { id: string; source: string; layer: \"story\"; run: Effect.Effect<void, unknown, Scope>; }"
+  },
+  "Test.toolbar": {
+    "signature": "Test.toolbar(id: string, source: string, fixture: { readonly html: string; readonly click: string; readonly expect: { readonly selector: string; readonly text: string; readonly clipboardAttempts?: number; }; })",
+    "source": "src/testing.ts"
   }
 }

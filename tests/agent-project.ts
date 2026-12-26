@@ -59,6 +59,7 @@ export function commitFixture(
       },
     })
     assert.equal(child.exitCode, 0, child.stderr.toString())
+    return child.stdout.toString().trim()
   }
   git("init", "--quiet", "--template=")
   git("add", "--", ...sources)
@@ -72,4 +73,5 @@ export function commitFixture(
     "-m",
     "test: record fixture baseline",
   )
+  return git("rev-parse", "HEAD")
 }

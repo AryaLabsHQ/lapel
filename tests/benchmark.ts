@@ -75,7 +75,7 @@ try {
     const primed = measure("inspectPrime", "inspect")
     assert.equal(primed.revision, revision)
     assert.deepEqual(measure("inspectRepeat", "inspect"), primed)
-    for (const layer of ["story", "scene", "play", "chrome"]) {
+    for (const layer of ["story", "scene", "play", "toolbar"]) {
       const result = measure(layer, "test", "--id", id, "--layer", layer)
       assert.equal(result.revision, revision)
       assert.equal(result.layer, layer)

@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, writeFileSync } from "node:fs"
 import { mkdtempDisposable } from "node:fs/promises"
-import { tmpdir,networkInterfaces } from "node:os"
+import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { Schema } from "effect"
 import { openDisplay } from "../native-display.ts"
@@ -21,7 +21,9 @@ export function nativeFirefox() {
     process.platform === "linux" &&
     process.env.LAPEL_FIREFOX_NATIVE === "1" &&
     existsSync("/.dockerenv") &&
-    Object.values(networkInterfaces()).flat().every(address=>address?.internal === true)
+    Object.values(networkInterfaces())
+      .flat()
+      .every((address) => address?.internal === true)
   )
 }
 
@@ -76,7 +78,7 @@ export async function launchFirefox(
       "browser.aboutwelcome.enabled": false,
       "browser.shell.checkDefaultBrowser": false,
       "browser.startup.page": 0,
-      ...(display && {"ui.prefersReducedMotion":1}),
+      ...(display && { "ui.prefersReducedMotion": 1 }),
       "extensions.webextensions.uuids": JSON.stringify({ [id]: uuid }),
       "devtools.console.stdout.content": !!trace,
     }

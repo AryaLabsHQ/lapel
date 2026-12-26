@@ -2,33 +2,42 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { assertNativeVerification } from "../../examples/markdown-it/test/native.ts"
+import { type agentProject, commitFixture } from "../agent-project.ts"
 
 // Run only on an agentProject copy in the offline dual-browser image. Its
 // private repository provides a real, immutable baseline with no Git remote.
-export function verifyBoth(cwd: string, cli: string) {
-  assert.equal(existsSync(join(cwd, ".git")), false)
-  function git(...args: string[]) {
-    const child = Bun.spawnSync(
-      ["git", "-c", "user.name=Lapel", "-c", "user.email=test@lapel.example", ...args],
-      {
-        cwd,
-        env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: "1" },
-      },
-    )
-    assert.equal(child.exitCode, 0, child.stderr.toString())
-    return child.stdout.toString().trim()
-  }
-  git("init", "-q")
-  git("add", "extension.ts", "lapel.tests.ts", "package.json", "src", "test", "public")
-  if (existsSync(join(cwd, "tsconfig.json"))) git("add", "tsconfig.json")
-  git("commit", "-qm", "test: seed Markdown It fixture")
-  const commit = git("rev-parse", "HEAD")
+export function verifyBoth(project: ReturnType<typeof agentProject>, cli: string) {
+  const cwd = project.path
+  const commit = commitFixture(
+    project,
+    "extension.ts",
+    "lapel.tests.ts",
+    "package.json",
+    "src",
+    "test",
+    "public",
+    ...(existsSync(join(cwd, "tsconfig.json")) ? ["tsconfig.json"] : []),
+  )
   function verify(...flags: string[]) {
     const child = Bun.spawnSync([process.execPath, cli, "verify", "--all", "--json", ...flags], {
       cwd,
     })
     const output = child.stdout.toString()
-    assert.equal(child.exitCode, 0, output + child.stderr.toString())
+    if (child.exitCode !== 0) {
+      const failure = JSON.parse(output)
+      assert.fail(
+        JSON.stringify({
+          diagnostics: failure.diagnostics,
+          results: failure.results?.map(
+            (item: { target: string; diagnostics: unknown; status: string }) => ({
+              target: item.target,
+              status: item.status,
+              diagnostics: item.diagnostics,
+            }),
+          ),
+        }) + child.stderr.toString(),
+      )
+    }
     const report = JSON.parse(output)
     assert.equal(report.ok, true)
     assert.equal(report.stale, false)
@@ -42,7 +51,8 @@ export function verifyBoth(cwd: string, cli: string) {
     }
     return report
   }
-  const clean = verify("--clean")
+  const clean = verify()
+  assert.equal(clean.clean, true)
   assertNativeVerification(clean.results[0], "chrome")
   assertNativeVerification(clean.results[1], "firefox")
   assert.notEqual(clean.results[0].artifact.sha256, clean.results[1].artifact.sha256)

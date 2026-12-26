@@ -100,7 +100,12 @@ export async function exchange(entry: string, command: Command, target: TargetNa
     } finally {
       socket.off("timeout", expire)
     }
-    const timeout = command.type === "chrome" ? 120000 : command.type === "test" ? 35000 : 5000
+    const timeout =
+      command.type === "chrome" || command.type === "toolbar"
+        ? 120000
+        : command.type === "test"
+          ? 35000
+          : 5000
     const response = readLine(socket, 256 * 1024, timeout)
     socket.write(`${JSON.stringify({ schemaVersion, project, command })}\n`)
     const value = await response

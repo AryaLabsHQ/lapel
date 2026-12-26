@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { cpSync, existsSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { runTests, testRefs } from "../../src/cli/tests.ts"
+import { runFixtures, runTests, testRefs } from "../../src/cli/tests.ts"
 
 function project() {
   const scratch = join(import.meta.dir, "../../../../.lapel")
@@ -61,6 +61,37 @@ test("discovery doesn't run cases and dispatch reports only attempts in the sele
   })
   expect(JSON.stringify(play)).not.toContain("private")
   await expect(p.run("chrome")).rejects.toMatchObject({ fields: { phase: "dev" } })
+})
+
+test("portable toolbar fixtures respect target selectors and legacy Chrome fixtures stay separate", async () => {
+  using p = project()
+  p.register(`
+    import {chrome,toolbar,forTargets} from "lapel/testing"
+    const id="Panel/Copy"
+    const fixture = html => ({html,click:"button",expect:{selector:"pre",text:"ok"}})
+    export default [
+      toolbar(id,import.meta.url,fixture("shared")),
+      forTargets(["firefox"],toolbar(id,import.meta.url,fixture("firefox"))),
+      chrome(id,import.meta.url,fixture("legacy")),
+    ]
+  `)
+  const run = async (target: "chrome" | "firefox", layer: string) => {
+    const selected: string[] = []
+    await runFixtures(
+      { entry: p.entry, revision: "current", id: "Panel/Copy", target, layer },
+      async (fixture) => {
+        selected.push(fixture.html)
+        return { passed: true, stale: false, attempts: 0 }
+      },
+    )
+    return selected
+  }
+  expect(await run("chrome", "toolbar")).toEqual(["shared"])
+  expect(await run("firefox", "toolbar")).toEqual(["shared", "firefox"])
+  expect(await run("chrome", "chrome")).toEqual(["legacy"])
+  await expect(run("firefox", "chrome")).rejects.toMatchObject({
+    fields: { code: "NoMatchingTests" },
+  })
 })
 
 test("no matches, malformed fixtures, and non-Effect cases fail closed", async () => {

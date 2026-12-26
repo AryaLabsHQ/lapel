@@ -21,7 +21,11 @@ const Request = Schema.Struct({
       id: Schema.String,
       layer: Schema.Literals(["story", "scene", "play"]),
     }),
-    Schema.Struct({ type: Schema.Literal("chrome"), revision: Revision, id: Schema.String }),
+    Schema.Struct({
+      type: Schema.Literals(["chrome", "toolbar"]),
+      revision: Revision,
+      id: Schema.String,
+    }),
   ]),
 })
 export type Command = typeof Request.Type.command

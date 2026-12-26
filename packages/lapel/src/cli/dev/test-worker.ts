@@ -48,6 +48,7 @@ export class TestWorkers {
   prime(graph: Inspection | null) {
     const layers = new Set(graph?.tests.map(({ layer }) => layer))
     layers.delete("chrome")
+    layers.delete("toolbar")
     layers.delete("browser")
     try {
       while (this.idle.length < Math.min(2, layers.size)) this.idle.push(spawn())

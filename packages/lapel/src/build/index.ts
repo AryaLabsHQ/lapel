@@ -38,6 +38,7 @@ async function bundle(
   file: string,
   source: string,
   revision?: string,
+  nonce?: string,
   scriptId?: string,
   commands: readonly string[] = [],
 ) {
@@ -51,7 +52,7 @@ async function bundle(
       import {installTrace} from "../browser/trace.ts"
       ${host === "popup" ? 'import { MessageLog } from "effect/ui"' : ""}
       globalThis.__LAPEL_DEV_REVISION__=${JSON.stringify(revision)}
-      globalThis.__LAPEL_TRACE__=installTrace(${JSON.stringify({ host, revision })},${JSON.stringify(commands)}${host === "popup" ? ",MessageLog.MessageLog" : ""})
+      globalThis.__LAPEL_TRACE__=installTrace(${JSON.stringify({ host, revision })},${JSON.stringify(commands)},${host === "popup" ? "MessageLog.MessageLog" : "undefined"},${JSON.stringify(nonce)})
       ${source}
     `
   }
@@ -90,7 +91,7 @@ async function bundle(
   if (css) files.set("popup.css", await css.text())
 }
 
-async function compile(graph: Plan, revision?: string) {
+async function compile(graph: Plan, revision?: string, nonce?: string) {
   const files = new Map<string, string>()
   files.set("manifest.json", `${JSON.stringify(graph.manifest, null, 2)}\n`)
   const target = graph.target.name
@@ -101,10 +102,10 @@ async function compile(graph: Plan, revision?: string) {
       import { installWorker } from "../browser/worker.ts"
       installWorker(${JSON.stringify(graph.commands)}, ${JSON.stringify(graph.menus)})
     `
-    await bundle(files, target, workerFile, worker, revision)
+    await bundle(files, target, workerFile, worker, revision, nonce)
   }
   for (const script of graph.scripts) {
-    await bundle(files, target, script.file, contentEntry(script), revision, script.id)
+    await bundle(files, target, script.file, contentEntry(script), revision, nonce, script.id)
   }
   if (graph.popup) {
     const { entry, exportName, title, bindings, styles } = graph.popup
@@ -124,6 +125,7 @@ async function compile(graph: Plan, revision?: string) {
       installPopup(${setup}, ${JSON.stringify(bindings)}${native ? `, ${captureTab}` : ""})
     `,
       revision,
+      nonce,
       undefined,
       graph.bindings.filter((edge) => edge.operation === "command").map((edge) => edge.to),
     )
@@ -152,12 +154,14 @@ export const build = Effect.fn("Lapel.build")(function* (
     outdir,
     publicDir,
     devRevision,
+    devTraceNonce,
     target,
     package: packaging,
   }: {
     readonly outdir: string
     readonly publicDir?: string
     readonly devRevision?: string
+    readonly devTraceNonce?: string
     readonly target?: TargetName
     /** Enforce submission metadata before replacing an existing build for packaging. */
     readonly package?: boolean
@@ -179,7 +183,10 @@ export const build = Effect.fn("Lapel.build")(function* (
     })
   }
   const onError = (cause: unknown) => new BuildError({ outdir, cause, message: String(cause) })
-  const files = yield* Effect.tryPromise({ try: () => compile(graph, devRevision), catch: onError })
+  const files = yield* Effect.tryPromise({
+    try: () => compile(graph, devRevision, devTraceNonce),
+    catch: onError,
+  })
   yield* Effect.try({
     try: () => writeOutput(outdir, withAssets(files, graph, publicDir, outdir)),
     catch: onError,

@@ -1,5 +1,6 @@
 import { lstatSync } from "node:fs"
 import { resolve } from "node:path"
+import type { TargetName } from "../target.ts"
 import { endpoint, exchange, InactiveSession, recovery } from "./dev/channel.ts"
 import type { Command } from "./dev/ipc.ts"
 import { schemaVersion } from "./version.ts"
@@ -16,19 +17,24 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function success(
   value: unknown,
+  target: TargetName = "chrome",
 ): value is Record<string, unknown> & { ok: true; revision: string } {
   return (
     record(value) &&
     value.ok === true &&
-    value.target === "chrome" &&
+    value.target === target &&
     typeof value.revision === "string" &&
     /^[a-f0-9]{64}$/.test(value.revision)
   )
 }
 
-function matches(value: unknown, id?: string): value is { ok: true; revision: string } {
+function matches(
+  value: unknown,
+  id?: string,
+  target: TargetName = "chrome",
+): value is { ok: true; revision: string } {
   return (
-    success(value) &&
+    success(value, target) &&
     Array.isArray(value.tests) &&
     (id === undefined
       ? Array.isArray(value.nodes) &&
@@ -40,7 +46,12 @@ function matches(value: unknown, id?: string): value is { ok: true; revision: st
 
 // Cache only inside the dev session. A graph belongs to one accepted build. The first
 // lookup of a specific resource still uses the isolated planner for its detailed view.
-export function inspectionCache(entry: string, status: () => Status, accepted: () => unknown) {
+export function inspectionCache(
+  entry: string,
+  status: () => Status,
+  accepted: () => unknown,
+  target: TargetName = "chrome",
+) {
   const results = new Map<string | undefined, object>()
   let revision: string | null = null
   let graph: unknown
@@ -53,14 +64,15 @@ export function inspectionCache(entry: string, status: () => Status, accepted: (
       graph = latest
     }
     if (current.stale || current.loaded !== current.source) return null
-    if (id === undefined && matches(graph) && graph.revision === current.source) return graph
+    if (id === undefined && matches(graph, undefined, target) && graph.revision === current.source)
+      return graph
     const hit = results.get(id)
     if (hit) return hit
     const { projectReport } = await import("./report.ts")
-    const data = await projectReport("inspect", entry, id)
+    const data = await projectReport("inspect", entry, id, target)
     const after = status()
     if (
-      !matches(data, id) ||
+      !matches(data, id, target) ||
       after.stale ||
       data.revision !== current.source ||
       after.loaded !== data.revision ||
@@ -74,10 +86,10 @@ export function inspectionCache(entry: string, status: () => Status, accepted: (
   }
 }
 
-export async function warmGraph(entry: string, id?: string) {
+export async function warmGraph(entry: string, id?: string, target: TargetName = "chrome") {
   try {
-    const reply = await exchange(entry, { type: "inspect", ...(id && { id }) })
-    if ("result" in reply && matches(reply.result, id)) return reply.result
+    const reply = await exchange(entry, { type: "inspect", ...(id && { id }) }, target)
+    if ("result" in reply && matches(reply.result, id, target)) return reply.result
   } catch {
     // Inspection is read-only. Fall back to a fresh plan if dev isn't available.
   }
@@ -125,14 +137,14 @@ function testResult(command: Extract<SessionTask, { type: "test" }>, value: unkn
   }
 }
 
-async function runTask(entry: string, task: SessionTask) {
+async function runTask(entry: string, task: SessionTask, target: TargetName) {
   try {
-    if (!lstatSync(endpoint(entry).root, { throwIfNoEntry: false })) return
+    if (!lstatSync(endpoint(entry, target).root, { throwIfNoEntry: false })) return
   } catch {
     return
   }
   try {
-    const reply = await exchange(entry, task)
+    const reply = await exchange(entry, task, target)
     if ("error" in reply) {
       const { DiagnosticFields } = await import("./protocol.ts")
       const Schema = await import("effect/Schema")
@@ -147,7 +159,7 @@ async function runTask(entry: string, task: SessionTask) {
       const receipt = testResult(task, value)
       if (receipt) return receipt
     } else if (
-      success(value) &&
+      success(value, target) &&
       value.stale === false &&
       value.planOrigin === "dev" &&
       record(value.session) &&
@@ -171,7 +183,7 @@ async function runTask(entry: string, task: SessionTask) {
         phase: "dev",
         message:
           "The development session is not available. Run bun lapel check --json for a full report.",
-        next: recovery(entry),
+        next: recovery(entry, "connect", target),
       }
     }
     // A lost reply may hide an executed test or an advanced baseline. Never retry.
@@ -192,7 +204,7 @@ async function runTask(entry: string, task: SessionTask) {
 }
 
 // Recognize only the documented JSON forms. All other options and diagnostics stay
-// with the normal Effect CLI. These paths never start Chrome or load project modules.
+// with the normal Effect CLI. These paths never start a browser or load project modules.
 export async function warmReport(args: readonly string[]) {
   const command = args[0]
   if (
@@ -201,6 +213,10 @@ export async function warmReport(args: readonly string[]) {
   )
     return
   const query = args.slice(1, -1)
+  const targetFlag = query.indexOf("--target")
+  const target = targetFlag === -1 ? "chrome" : query[targetFlag + 1]
+  if (target !== "chrome" && target !== "firefox") return
+  if (targetFlag !== -1) query.splice(targetFlag, 2)
   const file = query[0] && !query[0].startsWith("-") ? query.shift() : "extension.ts"
   if (!file) return
   const entry = resolve(file)
@@ -215,19 +231,19 @@ export async function warmReport(args: readonly string[]) {
       (layer !== "story" && layer !== "scene" && layer !== "play")
     )
       return
-    const receipt = await runTask(entry, { type: "test", id, layer })
-    return receipt && { ...receipt, schemaVersion, command }
+    const receipt = await runTask(entry, { type: "test", id, layer }, target)
+    return receipt && { ...receipt, target, schemaVersion, command }
   }
   if (command === "check") {
     if (query.length !== 1 || query[0] !== "--changed") return
-    const report = await runTask(entry, { type: "check" })
-    return report && { ...report, schemaVersion, command }
+    const report = await runTask(entry, { type: "check" }, target)
+    return report && { ...report, target, schemaVersion, command }
   }
   if (
     query.length &&
     (query.length !== 2 || query[0] !== "--id" || !query[1] || query[1].startsWith("-"))
   )
     return
-  const graph = await warmGraph(entry, query[1])
+  const graph = await warmGraph(entry, query[1], target)
   return graph && { ...graph, schemaVersion, command }
 }

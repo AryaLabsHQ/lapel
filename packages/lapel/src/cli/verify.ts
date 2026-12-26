@@ -32,7 +32,8 @@ const nextStep = {
   build: "Run lapel zip with a fresh --outdir to inspect the production build.",
   archive: "Check that the ZIP contains the complete build and a root manifest.",
   catalog: "Check the registrations in lapel.tests.ts.",
-  firefox: "Install a compatible Firefox desktop driver and check the production manifest.",
+  firefox:
+    "Check the production manifest and Firefox 153+ on PATH or set LAPEL_FIREFOX_EXECUTABLE_PATH.",
   chrome: "Install the Playwright Chromium binary and check the production manifest.",
   scenarios: "Run the affected id and layer with lapel test.",
 }
@@ -144,10 +145,14 @@ interface VerifiedReceipt extends TestReceipt {
   }
 }
 
-const nativeSetup =
+const chromeSetup =
   "Run lapel verify --clean --json on isolated Linux with Xvfb, xauth, xdotool, xclip and Playwright Chromium installed."
 
 export async function verify(entry: string, { base, target, plan: planOnly }: VerifyOptions) {
+  const nativeSetup =
+    target === "firefox"
+      ? "Run the disposable Linux Firefox checks with bun run test:firefox."
+      : chromeSetup
   const root = dirname(entry)
   const revision = sourceRevision(entry)
   const checks: Partial<Record<Check, Outcome>> = {
@@ -338,7 +343,10 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
     const code = error instanceof Diagnostic ? error.fields.code : undefined
     stale ||= code === "VerifyStale" || code === "LAPEL_SOURCE_CHANGED"
     status =
-      code === "LAPEL_DRIVER_UNAVAILABLE" || code === "VerifyBase" || code === "VerifyBasePath"
+      code === "LAPEL_FIREFOX_DISPLAY" ||
+      code === "LAPEL_DRIVER_UNAVAILABLE" ||
+      code === "VerifyBase" ||
+      code === "VerifyBasePath"
         ? "blocked"
         : "failed"
     checks[phase] = stale ? "stale" : status

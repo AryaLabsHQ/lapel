@@ -1,4 +1,4 @@
-import { chrome, play, scene, story } from "lapel/testing"
+import { play, scene, story, toolbar } from "lapel/testing"
 import browser from "./test/Browser.cases.ts"
 import * as cases from "./test/Panel.cases.ts"
 
@@ -13,7 +13,7 @@ export default [
   play(id, source, cases.storageDefect),
   play(id, source, cases.failedCopy),
   play(id, source, cases.unreachable),
-  chrome(id, import.meta.url, {
+  toolbar(id, import.meta.url, {
     html: "<title>Field notes</title><h2>Morning</h2><p>Bring water.</p>",
     click: "#convert button",
     expect: { selector: "pre", text: "## Morning", clipboardAttempts: 1 },

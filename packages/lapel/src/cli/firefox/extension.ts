@@ -30,17 +30,15 @@ export async function openFirefox(
   native: boolean,
   trace?: (line: string) => void,
 ) {
-  const firefox = await launchFirefox(id, headless, native && nativeFirefox(), trace).catch(
-    () => {
-      throw new Diagnostic({
-        code: "LAPEL_DRIVER_UNAVAILABLE",
-        phase: "firefox",
-        target: "firefox",
-        message: "Could not start an isolated Firefox 153+ WebDriver BiDi session.",
-        next: "Check Firefox on PATH or set LAPEL_FIREFOX_EXECUTABLE_PATH. For native tests use the disposable Linux runner.",
-      })
-    },
-  )
+  const firefox = await launchFirefox(id, headless, native && nativeFirefox(), trace).catch(() => {
+    throw new Diagnostic({
+      code: "LAPEL_DRIVER_UNAVAILABLE",
+      phase: "firefox",
+      target: "firefox",
+      message: "Could not start an isolated Firefox 153+ WebDriver BiDi session.",
+      next: "Check Firefox on PATH or set LAPEL_FIREFOX_EXECUTABLE_PATH. For native tests use the disposable Linux runner.",
+    })
+  })
   let installed = false
   let disconnected = false
   firefox.closed.then(() => {

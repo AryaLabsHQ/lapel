@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { Schema } from "effect"
 import { resolveBase } from "./baseline.ts"
-import { Diagnostic, DiagnosticFields, TargetName } from "./protocol.ts"
+import { Diagnostic, DiagnosticFields, TestTargets } from "./protocol.ts"
 import { projectReport } from "./report.ts"
 import { Revision } from "./trace-protocol.ts"
 import { verify } from "./verify.ts"
@@ -9,21 +9,13 @@ import { verify } from "./verify.ts"
 const Matrix = Schema.Struct({
   revision: Revision,
   declarations: Revision,
-  targets: Schema.NonEmptyArray(TargetName),
+  targets: TestTargets,
 })
 
 async function matrix(entry: string) {
   const result = await projectReport("targets", entry)
   if (!result.ok) throw new Diagnostic(Schema.decodeUnknownSync(DiagnosticFields)(result))
-  const snapshot = Schema.decodeUnknownSync(Matrix)(result)
-  if (new Set(snapshot.targets).size !== snapshot.targets.length)
-    throw new Diagnostic({
-      code: "LAPEL_TARGET",
-      phase: "plan",
-      message: "Duplicate browser target.",
-      next: "Declare each target only once.",
-    })
-  return snapshot
+  return Schema.decodeUnknownSync(Matrix)(result)
 }
 
 // Keep the browser processes sequential. Each target retains its own archive,
@@ -50,7 +42,11 @@ export async function verifyAll(
     for (const target of targets) {
       const result = await verify(entry, { ...options, target })
       results.push(result)
-      stale = result.stale || result.target !== target || result.revision !== revision
+      stale =
+        result.stale ||
+        result.target !== target ||
+        result.revision !== revision ||
+        (!!result.plan && result.plan.base?.commit !== commit)
       try {
         stale ||=
           !isDeepStrictEqual(first, await matrix(entry)) ||

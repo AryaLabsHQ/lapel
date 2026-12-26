@@ -48,7 +48,7 @@ test("api reports the installed versions, examples and public test tools", () =>
     module: "lapel/browser",
     hosts: ["content"],
     permissions: ["activeTab", "scripting"],
-    testTools: ["BrowserTest.action", "Test.chrome", "BrowserTest.scenario"],
+    testTools: ["BrowserTest.action", "Test.toolbar", "BrowserTest.scenario"],
   })
   const command = run(["api", "Browser.Command"])
   expect(command.testTools).toEqual(["BrowserTest.shortcut", "BrowserTest.scenario"])
@@ -192,7 +192,7 @@ test("Markdown It reports the real popup command, action schemas and incoming me
   expect(panel.missingLayers).toEqual(["browser"])
   expect(panel.tests).toContainEqual({
     id: "Panel/CopyPage",
-    layer: "chrome",
+    layer: "toolbar",
     file: "lapel.tests.ts",
   })
   expect(panel.tests).toContainEqual({
@@ -250,7 +250,7 @@ test("a planned shortcut reaches the content action with relative paths and its 
     host: "worker",
     permissions: ["activeTab", "scripting"],
     tests: [],
-    missingLayers: ["story", "scene", "play", "chrome", "browser"],
+    missingLayers: ["story", "scene", "play", "toolbar", "browser"],
   })
   expect(selected.uses[0]).toMatchObject({
     id: "Page/Mark",
@@ -330,7 +330,7 @@ test("inspect follows the shared binding in its caller's host and reports only r
   const panel = inspect(graph, import.meta.path, tests, "Panel/Copy")
   if (!("dependencies" in panel)) throw new Error("Missing dependencies")
   expect(panel.tests).toEqual(tests.slice(0, 1))
-  expect(panel.missingLayers).toEqual(["story", "scene", "chrome", "browser"])
+  expect(panel.missingLayers).toEqual(["story", "scene", "toolbar", "browser"])
   expect(panel.consumers).toEqual(["Panel"])
   expect(panel.permissions).toEqual(["activeTab", "clipboardWrite", "scripting"])
   expect(panel.uses[0]).toMatchObject({

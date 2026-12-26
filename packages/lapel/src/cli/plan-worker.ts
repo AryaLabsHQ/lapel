@@ -1,14 +1,14 @@
 import { basename, dirname, isAbsolute, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Cause, Effect, Exit, Schema } from "effect"
-import { PlanError, plan } from "../plan.ts"
+import { declaredTargets, PlanError, plan } from "../plan.ts"
 import type { TargetName } from "../target.ts"
 import { check } from "./check.ts"
 import { sessionStatus } from "./dev/client.ts"
 import { inspect } from "./discovery.ts"
 import { load } from "./load.ts"
 import { Diagnostic, DiagnosticFields, TargetName as TargetSchema } from "./protocol.ts"
-import { assertInputs, snapshot, sourceRevision } from "./revision.ts"
+import { assertInputs, digest, snapshot, sourceRevision } from "./revision.ts"
 import { testRefs } from "./tests.ts"
 import { watchParent } from "./worker.ts"
 
@@ -91,6 +91,29 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
 
 async function report(command: string, entry: string, target: TargetName, arg?: string) {
   const source = snapshot(entry)
+  if (command === "targets") {
+    const listed = await Effect.runPromiseExit(Effect.flatMap(load(entry), declaredTargets))
+    if (Exit.isFailure(listed))
+      return {
+        ok: false,
+        ...planDiagnostic(entry, Cause.squash(listed.cause), target),
+        revision: source.revision,
+      }
+    const { targets: declarations, seen } = listed.value
+    if (sourceRevision(entry) !== source.revision)
+      throw new Diagnostic({
+        code: "LAPEL_SOURCE_CHANGED",
+        phase: "plan",
+        message: "The source changed while listing targets.",
+        next: "Run the command on a stable revision.",
+      })
+    return {
+      ok: true,
+      revision: source.revision,
+      targets: [...seen],
+      declarations: digest(JSON.stringify(declarations)),
+    }
+  }
   const result = await Effect.runPromiseExit(
     Effect.flatMap(load(entry), (extension) => plan(extension, target)),
   )

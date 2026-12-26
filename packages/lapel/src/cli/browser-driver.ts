@@ -1,6 +1,6 @@
 import type { BrowserContext } from "playwright"
 import type { BrowserStep } from "../testing/protocol.ts"
-import type { ChromeFixture } from "../testing.ts"
+import type { ToolbarFixture } from "../testing.ts"
 import { chromeScenario } from "./browser-chrome.ts"
 import type { NativeDisplay } from "./chrome-native.ts"
 import { launchBrowser } from "./dev/browser.ts"
@@ -19,7 +19,7 @@ export interface BrowserSession extends AsyncDisposable {
   readonly native: boolean
   scenario(): Promise<ScenarioDriver>
   runFixture(
-    fixture: typeof ChromeFixture.Type,
+    fixture: typeof ToolbarFixture.Type,
     revision: string | null,
   ): Promise<{ passed: boolean; stale: boolean; attempts: number }>
 }
@@ -43,13 +43,10 @@ export async function openBrowser(
   native: boolean,
   menus: Menus,
 ): Promise<BrowserSession> {
-  if (target !== "chrome")
-    throw new Diagnostic({
-      code: "LAPEL_DRIVER_UNAVAILABLE",
-      phase: "test",
-      message: "No browser driver for this target.",
-      next: "Run the browser tests with --target chrome.",
-    })
+  if (target === "firefox") {
+    const { firefoxSession } = await import("./browser-firefox.ts")
+    return firefoxSession(unpacked)
+  }
   let display: NativeDisplay | undefined
   let context: BrowserContext | undefined
   async function close() {

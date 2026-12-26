@@ -8,7 +8,7 @@ async function interact({ click, expect }: Omit<Fixture, "html">, revision: stri
   const deadline = performance.now() + 4000
   const pause = () => new Promise((resolve) => setTimeout(resolve, 20))
   let attempts = 0
-  let clicked=false
+  let clicked = false
   navigator.clipboard.writeText = async () => {
     attempts++
   }
@@ -24,7 +24,7 @@ async function interact({ click, expect }: Omit<Fixture, "html">, revision: stri
         return { passed: false, attempts, stale: true }
       }
       button.click()
-      clicked=true
+      clicked = true
       break
     }
     await pause()

@@ -10,6 +10,20 @@ bun lapel verify --clean --json
 
 Use a local Git ref or commit that exists in this checkout. For work on top of a local commit, `--base HEAD` includes edits and untracked project sources. Run from the entry directory or pass the definition after `verify`. A running `lapel dev` session can stay open. See [browser scenarios](browser-tests.md) for native input requirements and the Docker command for Markdown It.
 
+## Verify every declared target
+
+Verification defaults to Chrome. Use `--target firefox` for Firefox or `--all` for every declared target. In a project such as [Markdown It](../examples/markdown-it/extension.ts), these commands check both browsers. The plan runs without installed browsers. Execution needs both browsers and the [isolated Firefox runner](browser-tests.md#keep-native-input-isolated) for toolbar and native scenarios.
+
+```sh
+bun lapel verify --all --changed --base HEAD --plan --json
+bun lapel verify --all --changed --base HEAD --json
+bun lapel verify --all --clean --json
+```
+
+Running `bun lapel verify --all` is shorthand for `bun lapel verify --all --clean`. Choose either `--all` or `--target`. Lapel runs the targets in sequence. Start with the overall `status`, `revision` and `targets`. Read each entry in `results` as a separate verification report, including its own diagnostics, browser version, archive digest and receipts. A change to the source, target declarations or Git base during the run invalidates the set. Only a passed result for every declared browser completes the check.
+
+To exercise these commands on a disposable Markdown It copy, run `bun run test:firefox` at the repository root. The dual-browser run uses a temporary Git baseline and a real source edit.
+
 ## Read a result
 
 Read `status` before treating any result as proof. A successful plan exits zero with `ok: true` and `status: "planned"`. Planning evaluates your current project and its test declarations. It does not typecheck, package, start a browser or run the cases.
@@ -29,7 +43,7 @@ For example, adding a keyboard command that calls an existing action creates a n
 
 Each entry under `receipts` records a test group. Its `proof` links the run to the target, browser version, source revision, catalog digest, ZIP digest and Git base. Read individual scenario steps to distinguish an OS key from browser automation or a simulated interaction. The `evidence` array records which required trigger and subsequent outcome matched. A popup can have working toolbar evidence alongside individual commands that still lack browser registrations. Check `plan.coverage.missingBrowser` before claiming command coverage.
 
-A changed run also requires a matching `Test.chrome` fixture for each command in `plan.coverage.directPopupCommands`. A change to a file that defines several commands may leave the specific command unknown. A known base can identify a command whose graph entry changed. On an unknown base, review the missing list for every command you edited.
+A changed run also requires a matching `Test.toolbar` fixture for each command in `plan.coverage.directPopupCommands`. Chrome also accepts its legacy `Test.chrome` fixture. A change to a file that defines several commands may leave the specific command unknown. A known base can identify a command whose graph entry changed. On an unknown base, review the missing list for every command you edited.
 
 ## Compare with a Git base
 
@@ -51,6 +65,6 @@ Use `--clean` for external project inputs or a Git base containing a tracked sym
 
 ## Measure the agent loop
 
-From the Lapel repository root, run `bun run bench:agent` with the pinned Bun version. Pass a positive count such as `bun run bench:agent 5` to replace the default three trials. Each trial edits a disposable Markdown It copy, waits for the same browser profile to reload and measures inspection, change detection, Story, Scene, Play, a Chrome popup fixture and tracing. CLI timings include process startup.
+From the Lapel repository root, run `bun run bench:agent` with the pinned Bun version. Pass a positive count such as `bun run bench:agent 5` to replace the default three trials. Each trial edits a disposable Markdown It copy, waits for the same browser profile to reload and measures inspection, change detection, Story, Scene, Play, a toolbar fixture in Chrome and tracing. CLI timings include process startup.
 
 The final steps measure a verification plan and a clean check. On a non-Linux host the benchmark checks that native input is reported as `blocked`. Use `bun run test:native` for the real isolated run. Compare timings only across equivalent hosts, browser versions and verification states.

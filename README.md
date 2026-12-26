@@ -15,7 +15,7 @@ bun lapel inspect
 bun lapel build
 ```
 
-The starter targets Chrome by default. See [Choose a browser](docs/tooling.md#choose-a-browser) to declare desktop Firefox and compare builds. Live development and installed-extension tests currently use Chrome.
+The starter targets Chrome by default. See [Choose a browser](docs/tooling.md#choose-a-browser) to declare desktop Firefox and compare builds. Both targets support [live development](docs/dev.md) and [installed-extension tests](docs/browser-tests.md).
 
 ## Check an edit
 
@@ -27,7 +27,7 @@ bun lapel inspect --json
 bun lapel check --changed --json
 ```
 
-The first check establishes a baseline. Run it again after editing. With [development mode](docs/dev.md) running, Lapel can reuse the plan for the revision Chrome accepted. Finish with [clean verification](docs/verification.md) in a separate browser profile.
+The first check establishes a baseline. Run it again after editing. With [development mode](docs/dev.md) running, Lapel can reuse the plan for the revision the browser accepted. Finish with [clean verification](docs/verification.md) in a separate browser profile.
 
 ## Try the shortcut
 
@@ -64,16 +64,17 @@ See the [runtime guide](docs/runtime.md) to share actions between a popup and pa
 
 ## Try Markdown It
 
-[Markdown It](examples/markdown-it/extension.ts) declares both targets. Build a Firefox ZIP or run the same popup and content actions in a disposable Chrome profile. From the repository root run
+[Markdown It](examples/markdown-it/extension.ts) declares both targets. From the repository root, start a disposable Chrome profile with
 
 ```sh
 bun install --frozen-lockfile
-bun lapel zip examples/markdown-it/extension.ts --target firefox
 bunx playwright@1.66.1 install --no-shell chromium
 bun lapel dev examples/markdown-it/extension.ts
 ```
 
-Open an HTTPS article in the disposable Chrome profile. Use **Copy page** to preview Markdown, right-click selected text to copy a passage, or choose **Pick element** to capture a heading, link or code block. The popup keeps the latest clip for copying again or downloading as a Markdown file.
+For [desktop Firefox](docs/dev.md#develop-in-desktop-firefox), install the workspace dependencies and Firefox 153 or later, then run `bun lapel dev examples/markdown-it/extension.ts --target firefox`.
+
+Open an HTTPS article in the disposable profile. Use **Copy page** to preview Markdown, right-click selected text to copy a passage, or choose **Pick element** to capture a heading, link or code block. The popup keeps the latest clip for copying again or downloading as a Markdown file.
 
 The [popup component](examples/markdown-it/src/Panel.ts) runs on Effect UI. Its [command table](examples/markdown-it/src/PanelCommands.ts) declares each browser binding and turns results into messages. See the [popup guide](docs/runtime.md#render-a-popup-with-effect-ui) for a complete example, including how to test commands with isolated bindings.
 
@@ -96,11 +97,15 @@ bun run test:browser
 bun run test:runtime
 bun run test:markdown
 bun run test:dev
+bun run test:native
+bun run test:firefox
 ```
 
-Install Chrome for Testing with `bunx playwright install --with-deps --no-shell chromium`. The browser checks use disposable profiles. Native input runs in a fresh Linux display. On macOS these checks use Docker. On Linux install Xvfb, xauth and xdotool.
+Install Chrome for Testing with `bunx playwright install --with-deps --no-shell chromium`. The browser checks use disposable profiles. Native input runs in a fresh Linux display. Install Docker for `test:native` and `test:firefox` on all hosts. The other native checks use Docker on macOS. On Linux install Xvfb, xauth, xclip and xdotool.
 
 - `test:browser` restarts the extension worker, exercises cold and warm shortcuts and checks which actions accept messages.
 - `test:runtime` covers popup and overlay lifetimes, storage upgrades, frame targeting and navigation during delivery.
 - `test:markdown` extracts a fresh ZIP and exercises the installed popup, menus, picker, clipboard, storage and download.
-- `test:dev` exercises development reload and the generated starter in Chrome. It also builds the runtime guide outside the workspace, traces a failed save and verifies a fresh Markdown It ZIP and its registered tests.
+- `test:dev` exercises development reload and the generated starter in Chrome. It also builds the runtime guide outside the workspace, traces a failed save and checks the verification workflow.
+- `test:native` exercises the [Markdown It scenarios](examples/markdown-it/test/Browser.cases.ts) in Chrome with an isolated system clipboard.
+- `test:firefox` runs those scenarios on Firefox 153 and on a newer pinned release. It also checks live reload, popup traces and [verification across both targets](docs/verification.md#verify-every-declared-target).

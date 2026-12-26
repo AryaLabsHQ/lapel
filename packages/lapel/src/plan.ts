@@ -394,10 +394,10 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
   return result
 })
 
-const resolveGraph = /* @__PURE__ */ Effect.fn("Lapel.plan")(function* (
+/** Read and validate the declared targets before loading any target's resources. */
+export const declaredTargets = Effect.fn("Lapel.declaredTargets")(function* (
   definition: Definition,
-  selected?: TargetName,
-): Effect.fn.Return<Graph, PlanError> {
+) {
   if (!validId(definition.id))
     return yield* new PlanError({ message: `Invalid extension id: ${definition.id}` })
   const { targets = [chromeTarget()], ...metadata } = definition.metadata
@@ -415,6 +415,14 @@ const resolveGraph = /* @__PURE__ */ Effect.fn("Lapel.plan")(function* (
     if (seen.has(target.name)) return yield* invalid(`Duplicate browser target: ${target.name}`)
     seen.add(target.name)
   }
+  return { targets, metadata, seen }
+})
+
+const resolveGraph = /* @__PURE__ */ Effect.fn("Lapel.plan")(function* (
+  definition: Definition,
+  selected?: TargetName,
+): Effect.fn.Return<Graph, PlanError> {
+  const { targets, metadata, seen } = yield* declaredTargets(definition)
   if (selected !== undefined && !seen.has(selected))
     return yield* undeclaredTarget(definition.id, selected, [...seen])
   const views: TargetGraph[] = []

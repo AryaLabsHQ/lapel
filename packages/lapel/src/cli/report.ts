@@ -11,7 +11,7 @@ const isReport = Schema.is(Schema.Struct({ ok: Schema.Boolean }))
 
 // App modules run in a fresh process. Their logs and errors must not enter the machine stream.
 export async function projectReport(
-  command: "inspect" | "check",
+  command: "inspect" | "check" | "targets",
   entry: string,
   filter?: string,
   target: TargetName = "chrome",
@@ -110,7 +110,7 @@ export async function validatedCatalog(
   entry: string,
   { dev, target }: { dev: boolean; target: TargetName },
 ) {
-  const cached = dev && target === "chrome" ? await warmGraph(entry) : undefined
+  const cached = dev ? await warmGraph(entry, undefined, target) : undefined
   const result =
     cached &&
     Schema.is(Catalog)(cached) &&

@@ -59,7 +59,7 @@ export function receiptStatus(
 }
 
 export function receiptGrade(receipt: TestReceipt): Grade {
-  if (receipt.layer === "chrome") return "browser-triggered"
+  if (receipt.layer === "chrome" || receipt.layer === "toolbar") return "browser-triggered"
   if (receipt.layer !== "browser") return "simulated"
   const steps = receipt.scenarios?.flatMap(({ steps }) => steps)
   if (!steps?.length) return "not-run"
@@ -132,7 +132,8 @@ export function evaluate(
   const candidates = receipts.filter(
     (receipt) =>
       registrations.includes(receipt.id) &&
-      (receipt.layer === "browser" || (required === "popup.open" && receipt.layer === "chrome")),
+      (receipt.layer === "browser" ||
+        (required === "popup.open" && (receipt.layer === "chrome" || receipt.layer === "toolbar"))),
   )
   for (const receipt of candidates) {
     if (receipt.status !== "passed") continue
@@ -142,7 +143,11 @@ export function evaluate(
         return { id, required, status: "passed", scenario: scenario.name, ...observed } as const
     }
   }
-  if (candidates.some(({ layer, status }) => layer === "chrome" && status === "passed"))
+  if (
+    candidates.some(
+      ({ layer, status }) => (layer === "chrome" || layer === "toolbar") && status === "passed",
+    )
+  )
     return {
       id,
       required,
@@ -194,7 +199,7 @@ export function assess(
       phase,
       resource: id,
       message: "The changed popup command has no matching browser registration.",
-      next: "Register a Test.chrome fixture for this command ID in lapel.tests.ts and run lapel verify --changed again.",
+      next: "Register Test.toolbar for this command in lapel.tests.ts, then rerun verification.",
     })
   }
   if (!receipts.length)

@@ -173,7 +173,7 @@ test("a directly changed popup command needs its own registration, even with ano
       {
         code: "VerifyMissingPopupCommand",
         resource: "Panel/Copy",
-        next: expect.stringContaining("Test.chrome"),
+        next: expect.stringContaining("Test.toolbar"),
       },
     ],
   })

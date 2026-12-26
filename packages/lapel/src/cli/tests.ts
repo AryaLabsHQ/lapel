@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path"
 import { Schema } from "effect"
 import type { BrowserContext } from "playwright"
 import { BrowserOperation, BrowserStep } from "../testing/protocol.ts"
-import { ChromeFixture, testLayers } from "../testing.ts"
+import { ToolbarFixture, testLayers } from "../testing.ts"
 import type { BrowserSession, Menus } from "./browser-driver.ts"
 import { Diagnostic, TestRef } from "./protocol.ts"
 import { clipboard, runFixture } from "./test-chrome.ts"
@@ -39,6 +39,7 @@ export const TestReceipt = Schema.Struct({
 export type TestReceipt = typeof TestReceipt.Type
 
 interface Selection {
+  readonly outdir?: string
   readonly session?: BrowserSession
   readonly menus?: Menus
   readonly target?: BrowserSession["target"]
@@ -98,6 +99,7 @@ async function catalog(
             target,
             entry,
             tests,
+            ...(selection.outdir && { outdir: selection.outdir }),
             revision,
             id,
             layer,
@@ -171,7 +173,11 @@ export function receipt(selection: Selection, results: readonly boolean[]): Test
   }
 }
 
-function observed(step: BrowserStep, probe: number | undefined): typeof Observation.Type {
+function observed(
+  step: BrowserStep,
+  probe: number | undefined,
+  target: BrowserSession["target"],
+): typeof Observation.Type {
   const { op } = step
   switch (step.op) {
     case "page.expectAttached":
@@ -188,11 +194,12 @@ function observed(step: BrowserStep, probe: number | undefined): typeof Observat
     case "storage.expectFields":
       return { op, resource: `Storage/${step.key}`, mode: "browser" }
     case "popup.open":
-      return { op, resource: step.popup, mode: "browser" }
+      return { op, resource: step.popup, mode: target === "firefox" ? "native" : "browser" }
+    case "popup.click":
+      return { op, mode: target === "firefox" ? "browser" : "fixture" }
     case "page.open":
     case "page.navigate":
     case "page.selectText":
-    case "popup.click":
       return { op, mode: "fixture" }
     default:
       return { op, mode: "browser" }
@@ -208,7 +215,7 @@ async function runScenario(
   const { name, uses } = ref
   if (!name || !uses) throw invalidCatalog()
   const steps: (typeof Observation.Type)[] = []
-  if (needsNative(ref) && !session.native)
+  if ((session.target === "firefox" || needsNative(ref)) && !session.native)
     return { name, status: "blocked", steps, failedStep: "display" }
   let failedStep: string | undefined
   try {
@@ -233,7 +240,7 @@ async function runScenario(
         }
         try {
           const probe = await driver.step(step)
-          steps.push(observed(step, probe))
+          steps.push(observed(step, probe, session.target))
           return true
         } catch {
           failedStep = step.op
@@ -310,11 +317,13 @@ async function browserTests(selection: Selection): Promise<TestReceipt> {
 
 export async function runTests(selection: Selection): Promise<TestReceipt> {
   const { entry, id, layer, revision, session } = selection
+  if (selection.tests && !selection.tests.some((test) => test.id === id && test.layer === layer))
+    return receipt(selection, [])
   if (layer === "browser") return browserTests(selection)
-  if (layer === "chrome") {
-    if (session) return fixtures(selection, (fixture) => session.runFixture(fixture, null))
+  if (layer === "chrome" || layer === "toolbar") {
+    if (session) return runFixtures(selection, (fixture) => session.runFixture(fixture, null))
     const { requestChrome } = await import("./dev/client.ts")
-    return requestChrome(entry, revision, id)
+    return requestChrome(entry, revision, id, selection.target, layer)
   }
   const results = Schema.decodeUnknownSync(Schema.Array(Schema.Boolean))(
     await catalog(entry, selection),
@@ -323,6 +332,7 @@ export async function runTests(selection: Selection): Promise<TestReceipt> {
 }
 
 export async function runChrome({
+  layer = "chrome",
   entry,
   revision,
   id,
@@ -331,29 +341,35 @@ export async function runChrome({
   dev = false,
 }: Omit<Selection, "layer"> & {
   context: BrowserContext
+  layer?: "toolbar" | "chrome"
   extensionId: string
   dev?: boolean
 }): Promise<TestReceipt> {
-  return fixtures({ entry, revision, id, layer: "chrome" }, (fixture) =>
+  return runFixtures({ entry, revision, id, layer }, (fixture) =>
     runFixture(context, extensionId, fixture, dev ? revision : null),
   )
 }
 
-async function fixtures(
+export async function runFixtures(
   selection: Selection,
-  run: (fixture: typeof ChromeFixture.Type) => ReturnType<BrowserSession["runFixture"]>,
+  run: (fixture: typeof ToolbarFixture.Type) => ReturnType<BrowserSession["runFixture"]>,
 ): Promise<TestReceipt> {
-  const { entry, id, revision } = selection
-  const fixtures = Schema.decodeUnknownSync(Schema.Array(ChromeFixture))(
+  const { entry } = selection
+  const fixtures = Schema.decodeUnknownSync(Schema.Array(ToolbarFixture))(
     await catalog(entry, selection),
   )
   const results = []
   for (const fixture of fixtures) {
-    results.push(await run(fixture).catch(() => null))
+    results.push(
+      await run(fixture).catch((error) => {
+        if (error instanceof Diagnostic) throw error
+        return null
+      }),
+    )
   }
   return {
     ...receipt(
-      { entry, id, revision, layer: "chrome" },
+      selection,
       results.map((result) => result?.passed === true),
     ),
     stale: results.some((result) => result?.stale),
