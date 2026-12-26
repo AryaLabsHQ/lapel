@@ -14,6 +14,9 @@ const transpilers = new Map<string, Bun.Transpiler>(
   (["ts", "tsx", "js", "jsx"] as const).map((loader) => [loader, new Bun.Transpiler({ loader })]),
 )
 const ignored = new Set(["node_modules", "coverage", "test-results", "dist", "dist-firefox"])
+export const generatedDirectory = (name: string) => ignored.has(name)
+export const generatedFile = (name: string) =>
+  /-[a-f0-9]{12}\.zip$/.test(name) || name.endsWith(".tsbuildinfo")
 const local = (root: string, path: string) => relative(root, path).split(sep).join("/")
 
 function styleImports(file: string, bytes: Buffer) {
@@ -66,6 +69,14 @@ function imports(file: string, bytes: Buffer, root: string) {
   return targets
 }
 
+export function inventory(entry: string, files: ReadonlyMap<string, string>) {
+  const sorted = [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return {
+    revision: digest(JSON.stringify([basename(entry), sorted])),
+    files: Object.fromEntries(sorted),
+  }
+}
+
 // Track even files the last successful plan didn't reach. Edits can change reachability,
 // including when an incomplete edit temporarily prevents the entry from loading.
 export function snapshot(entry: string, outdir?: string) {
@@ -100,12 +111,11 @@ export function snapshot(entry: string, outdir?: string) {
       const path = join(dir, item.name)
       const asset = assets || path === join(root, "public")
       if (item.isDirectory()) {
-        if (!asset && (path === output || ignored.has(item.name))) continue
+        if (!asset && (path === output || generatedDirectory(item.name))) continue
         if (!asset && lstatSync(join(path, ".lapel"), { throwIfNoEntry: false })?.isFile()) continue
         visit(path, asset)
       } else if (item.isFile()) {
-        if (!asset && (/-[a-f0-9]{12}\.zip$/.test(item.name) || item.name.endsWith(".tsbuildinfo")))
-          continue
+        if (!asset && generatedFile(item.name)) continue
         add(path, asset)
       } else if (asset) {
         // New invalid public assets must trigger a failed rebuild, even on symlink creation.
@@ -115,12 +125,11 @@ export function snapshot(entry: string, outdir?: string) {
   }
 
   visit(root, false)
-  const sorted = [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const source = inventory(entry, files)
   return {
-    revision: digest(JSON.stringify([basename(entry), sorted])),
-    files: Object.fromEntries(sorted),
+    ...source,
     importers: Object.fromEntries(
-      sorted.flatMap(([file]) => {
+      Object.keys(source.files).flatMap((file) => {
         const parents = importers.get(file)
         return parents ? [[file, [...parents].sort()] as const] : []
       }),

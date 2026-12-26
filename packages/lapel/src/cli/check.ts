@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { Schema } from "effect"
 import { workdir } from "./cache.ts"
 import type { Status } from "./dev/ipc.ts"
@@ -27,7 +28,7 @@ export const Inspection = Schema.Struct({
 })
 export type Inspection = typeof Inspection.Type
 
-const Baseline = Schema.Struct({
+export const Baseline = Schema.Struct({
   version: Schema.Literal(schemaVersion),
   target: TargetName,
   revision: Schema.String,
@@ -38,7 +39,7 @@ const Baseline = Schema.Struct({
   tests: Schema.Array(TestRef),
 })
 
-type Baseline = typeof Baseline.Type
+export type Baseline = typeof Baseline.Type
 const decode = Schema.decodeUnknownSync(Baseline)
 
 function previous(path: string) {
@@ -55,7 +56,7 @@ function unique(items: readonly string[]) {
   return [...new Set(items)].sort()
 }
 
-function impact(before: Baseline | null, after: Baseline, entry: string) {
+export function impact(before: Baseline | null, after: Baseline, entry: string) {
   const files = before?.files ?? {}
   const changed = unique([...Object.keys(files), ...Object.keys(after.files)]).filter(
     (path) => files[path] !== after.files[path],
@@ -81,16 +82,14 @@ function impact(before: Baseline | null, after: Baseline, entry: string) {
       if (!node.definition && node.type !== "Capability") ids.add(node.id)
     }
   }
-  if (
-    paths.has("lapel.tests.ts") ||
-    JSON.stringify(before?.tests) !== JSON.stringify(after.tests)
-  ) {
+  // Editing a case imported by the catalog does not rewrite every other
+  // registration. Only select all groups for a catalog edit or changed refs.
+  if (changed.includes("lapel.tests.ts") || !isDeepStrictEqual(before?.tests, after.tests)) {
     for (const test of tests) ids.add(test.id)
   }
   const unknown =
     !before ||
     [...paths].some((path) => {
-      if (path === "lapel.tests.ts") return false
       const owners = nodes.filter(
         (node) => node.definition === path || node.implementation === path,
       )
@@ -99,13 +98,16 @@ function impact(before: Baseline | null, after: Baseline, entry: string) {
       // A standalone test may import the popup without being part of the plan
       // or catalog. Keep walking past ownerless importers to find actual consumers.
       // Fall back only when the edit itself or the root entry has no owner.
-      return owners.length + suites.length === 0 && (path === entry || changed.includes(path))
+      return (
+        path !== "lapel.tests.ts" &&
+        owners.length + suites.length === 0 &&
+        (path === entry || changed.includes(path))
+      )
     })
   const old = new Map(before?.nodes.map((node) => [node.id, node]))
   const current = new Map(after.nodes.map((node) => [node.id, node]))
   for (const node of nodes) {
-    if (unknown || JSON.stringify(old.get(node.id)) !== JSON.stringify(current.get(node.id)))
-      ids.add(node.id)
+    if (unknown || !isDeepStrictEqual(old.get(node.id), current.get(node.id))) ids.add(node.id)
   }
   // Reverse edges transitively, including cycles from a previous tool version.
   const callers = new Map<string, Set<string>>()
@@ -204,19 +206,12 @@ export function fastCheck(
   return check({ entry, incremental: true, source, inspection, session, origin: "dev" })
 }
 
-export function check({ entry, incremental, source, inspection, session, origin }: CheckOptions) {
+export function projectBaseline(
+  source: ReturnType<typeof snapshot>,
+  inspection: Inspection,
+): Baseline {
   const { target, nodes: graph, tests } = inspection
-  validateResources(graph, tests, target)
-  const stale =
-    session !== null &&
-    (session.stale ||
-      session.source !== source.revision ||
-      session.loaded !== source.revision ||
-      session.built !== source.revision)
-  const path = join(workdir(entry, target), `check-${digest(basename(entry))}.json`)
-  const cached = incremental ? previous(path) : null
-  const before = cached?.target === target ? cached : null
-  const after: Baseline = {
+  return {
     version: schemaVersion,
     target,
     ...source,
@@ -231,8 +226,23 @@ export function check({ entry, incremental, source, inspection, session, origin 
     permissions: Object.keys(inspection.permissions).sort(),
     tests,
   }
+}
+
+export function check({ entry, incremental, source, inspection, session, origin }: CheckOptions) {
+  const { target, nodes: graph, tests } = inspection
+  validateResources(graph, tests, target)
+  const stale =
+    session !== null &&
+    (session.stale ||
+      session.source !== source.revision ||
+      session.loaded !== source.revision ||
+      session.built !== source.revision)
+  const path = join(workdir(entry, target), `check-${digest(basename(entry))}.json`)
+  const cached = incremental ? previous(path) : null
+  const before = cached?.target === target ? cached : null
+  const after = projectBaseline(source, inspection)
   const changes = impact(before, after, basename(entry))
-  if (!stale && (!before || JSON.stringify(before) !== JSON.stringify(after))) {
+  if (!stale && (!before || !isDeepStrictEqual(before, after))) {
     const stage = `${path}.${crypto.randomUUID()}`
     writeFileSync(stage, JSON.stringify(after), { flag: "wx", mode: 0o600 })
     renameSync(stage, path)

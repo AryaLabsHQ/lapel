@@ -49,6 +49,7 @@ function scaffold(directory: string) {
   for (const file of ["css.d.ts", "extension.ts", "page.ts", "resources.ts", "tsconfig.json"]) {
     copyFileSync(join(import.meta.dir, "starter", file), join(project, file))
   }
+  copyFileSync(join(import.meta.dir, "starter/scenario.ts"), join(project, "lapel.tests.ts"))
   if (current) {
     // Preserve the caller's working directory when creating a project in ".".
     for (const file of readdirSync(project)) {

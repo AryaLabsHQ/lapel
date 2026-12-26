@@ -2,7 +2,7 @@ import { Extension } from "lapel"
 import * as Browser from "lapel/browser"
 import { Page } from "./resources.ts"
 
-const shortcut = Browser.Command(
+export const shortcut = Browser.Command(
   "mark-page",
   {
     description: "Toggle the page outline",

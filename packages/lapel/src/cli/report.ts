@@ -2,13 +2,8 @@ import { join } from "node:path"
 import { Console, Effect, Schema } from "effect"
 import { CliError } from "effect/cli"
 import type { TargetName } from "../target.ts"
-import {
-  Diagnostic,
-  DiagnosticFields,
-  schemaVersion,
-  TestRef,
-  validateResources,
-} from "./protocol.ts"
+import { Inspection } from "./check.ts"
+import { Diagnostic, DiagnosticFields, schemaVersion, validateResources } from "./protocol.ts"
 import { sourceRevision } from "./revision.ts"
 import { warmGraph } from "./warm.ts"
 
@@ -101,25 +96,30 @@ export function required(flag: string) {
 }
 
 const BrowserEntry = Schema.Struct({ entry: Schema.NonEmptyString })
-const Catalog = Schema.Struct({
-  target: Schema.Literal("chrome"),
+export const Catalog = Schema.Struct({
+  ...Inspection.fields,
   scripts: Schema.Array(BrowserEntry),
+  menus: Schema.Array(
+    Schema.Struct({ name: Schema.String, contexts: Schema.Array(Schema.String) }),
+  ),
   popup: Schema.optionalKey(BrowserEntry),
-  nodes: Schema.Array(Schema.Struct({ id: Schema.String })),
-  tests: Schema.Array(TestRef),
-  revision: Schema.String,
+  manifest: Schema.JsonObject,
 })
 
-export async function validatedCatalog(entry: string, options?: { dev: boolean }) {
-  const cached = options?.dev ? await warmGraph(entry) : undefined
+export async function validatedCatalog(
+  entry: string,
+  { dev, target }: { dev: boolean; target: TargetName },
+) {
+  const cached = dev && target === "chrome" ? await warmGraph(entry) : undefined
   const result =
-    cached && Schema.is(Catalog)(cached) && cached.revision === sourceRevision(entry)
+    cached &&
+    Schema.is(Catalog)(cached) &&
+    cached.target === target &&
+    cached.revision === sourceRevision(entry)
       ? cached
-      : await projectReport("inspect", entry)
+      : await projectReport("inspect", entry, undefined, target)
   if (!result.ok) throw new Diagnostic(Schema.decodeUnknownSync(DiagnosticFields)(result))
-  const { nodes, tests, revision, scripts, popup } = Schema.decodeUnknownSync(Catalog)(result)
-  validateResources(nodes, tests, "chrome")
-  const browserEntries = scripts.map((script) => script.entry)
-  if (popup) browserEntries.push(popup.entry)
-  return { tests, revision, browserEntries }
+  const catalog = Schema.decodeUnknownSync(Catalog)(result)
+  validateResources(catalog.nodes, catalog.tests, target)
+  return catalog
 }

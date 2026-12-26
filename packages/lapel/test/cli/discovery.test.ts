@@ -48,10 +48,10 @@ test("api reports the installed versions, examples and public test tools", () =>
     module: "lapel/browser",
     hosts: ["content"],
     permissions: ["activeTab", "scripting"],
-    testTools: ["BrowserTest.action", "Test.chrome"],
+    testTools: ["BrowserTest.action", "Test.chrome", "BrowserTest.scenario"],
   })
   const command = run(["api", "Browser.Command"])
-  expect(command.testTools).toEqual(["BrowserTest.shortcut"])
+  expect(command.testTools).toEqual(["BrowserTest.shortcut", "BrowserTest.scenario"])
   expect(command).toMatchObject({
     source: "src/browser/index.ts",
     signature: "Browser.Command(name: string, props: Browser.CommandProps, action: CommandAction)",
@@ -65,7 +65,17 @@ test("api reports the installed versions, examples and public test tools", () =>
   expect(api("Firefox.Target")).toMatchObject({ module: "lapel/firefox" })
   const menu = api("Browser.ContextMenu")
   if (!("testTools" in menu)) throw new Error("Missing context menu reference")
-  expect(menu.testTools).toEqual([])
+  expect(menu.testTools).toEqual(["BrowserTest.scenario"])
+  expect(api("BrowserTest.scenario")).toMatchObject({
+    module: "lapel/browser/testing",
+    source: "src/testing/browser.ts",
+    example: expect.stringContaining("yield* keyboard.press(Shortcut)"),
+    related: expect.arrayContaining([
+      "BrowserTest.Page",
+      "BrowserTest.Keyboard",
+      "BrowserTest.Clipboard",
+    ]),
+  })
   expect(menu.description).toContain("choose the menu item")
   expect(api("Browser.closePopup")).toMatchObject({ hosts: ["popup"], permissions: [] })
   expect(run(["api", "not-a-symbol"], 1)).toMatchObject({ code: "UnknownSymbol", expected: names })
@@ -179,7 +189,7 @@ test("Markdown It reports the real popup command, action schemas and incoming me
     definition: "src/PanelCommands.ts",
     implementation: "src/Panel.ts",
   })
-  expect(panel.missingLayers).toEqual([])
+  expect(panel.missingLayers).toEqual(["browser"])
   expect(panel.tests).toContainEqual({
     id: "Panel/CopyPage",
     layer: "chrome",
@@ -211,6 +221,15 @@ test("Markdown It reports the real popup command, action schemas and incoming me
       permissions: ["clipboardWrite", "storage"],
     }),
   )
+  const menu = run(["inspect", path, "--id", "copy-selection-as-markdown"])
+  expect(menu.tests).toContainEqual({
+    id: "copy-selection-as-markdown",
+    name: "CopySelection",
+    file: "test/Browser.cases.ts",
+    layer: "browser",
+    uses: ["clipboard", "menu", "page", "storage"],
+  })
+  expect(menu.missingLayers).not.toContain("browser")
   const selection = run(["inspect", path, "--id", "Page/CopySelection"])
   expect(selection.permissions).toEqual(["clipboardWrite", "storage"])
   expect(selection.callers).toContainEqual(
@@ -231,7 +250,7 @@ test("a planned shortcut reaches the content action with relative paths and its 
     host: "worker",
     permissions: ["activeTab", "scripting"],
     tests: [],
-    missingLayers: ["story", "scene", "play", "chrome"],
+    missingLayers: ["story", "scene", "play", "chrome", "browser"],
   })
   expect(selected.uses[0]).toMatchObject({
     id: "Page/Mark",
@@ -311,7 +330,7 @@ test("inspect follows the shared binding in its caller's host and reports only r
   const panel = inspect(graph, import.meta.path, tests, "Panel/Copy")
   if (!("dependencies" in panel)) throw new Error("Missing dependencies")
   expect(panel.tests).toEqual(tests.slice(0, 1))
-  expect(panel.missingLayers).toEqual(["story", "scene", "chrome"])
+  expect(panel.missingLayers).toEqual(["story", "scene", "chrome", "browser"])
   expect(panel.consumers).toEqual(["Panel"])
   expect(panel.permissions).toEqual(["activeTab", "clipboardWrite", "scripting"])
   expect(panel.uses[0]).toMatchObject({

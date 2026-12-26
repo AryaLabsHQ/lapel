@@ -1,8 +1,10 @@
 import { realpathSync } from "node:fs"
 import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { isDeepStrictEqual } from "node:util"
 import { Effect, Exit, Schema, type Scope } from "effect"
 import { validId } from "../resource.ts"
+import { BrowserScenario, runScenario } from "../testing/session.ts"
 import { ChromeFixture } from "../testing.ts"
 import { appliesTo, TargetName, TestRef, TestTargets } from "./protocol.ts"
 import { sourceRevision } from "./revision.ts"
@@ -11,21 +13,23 @@ import { watchParent } from "./worker.ts"
 const Task = Schema.Struct({
   entry: Schema.String,
   target: TargetName,
-  outdir: Schema.String,
+  outdir: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.String),
   revision: Schema.String,
   tests: Schema.Array(TestRef),
   id: Schema.String,
-  layer: Schema.Literals(["story", "scene", "play"]),
+  layer: Schema.Literals(["story", "scene", "play", "chrome", "browser"]),
 })
 
 async function waitForTask() {
   const request = new Promise<unknown>((resolve) => process.once("message", resolve))
-  await Promise.all([
-    import("effect/ui/html/testing"),
-    import("effect/ui/testing"),
-    import("../chrome/index.ts"),
-    import("../index.ts"),
-  ])
+  if (process.argv[2] === "--standby")
+    await Promise.all([
+      import("effect/ui/html/testing"),
+      import("effect/ui/testing"),
+      import("../chrome/index.ts"),
+      import("../index.ts"),
+    ])
   process.send?.("ready")
   return Schema.decodeUnknownSync(Task)(await request)
 }
@@ -47,11 +51,13 @@ const Catalog = Schema.Array(
       targets: Schema.optionalKey(Schema.Tuple([Schema.Literal("chrome")])),
       fixture: ChromeFixture,
     }),
+    Schema.Struct({ ...BrowserScenario.fields, targets: Schema.optionalKey(TestTargets) }),
   ]),
 )
 
 using _parent = watchParent()
-const task = process.argv[2] === "--standby" ? await waitForTask() : null
+const task =
+  process.argv[2] === "--standby" || process.argv[2] === "--suite" ? await waitForTask() : null
 const path = task ? join(dirname(task.entry), "lapel.tests.ts") : process.argv[2]
 const id = task?.id ?? process.argv[3]
 const layer = task?.layer ?? process.argv[4]
@@ -65,29 +71,33 @@ const catalog = Schema.decodeUnknownSync(Catalog)(module.default)
 // and before a runner executes cases that share an ID and layer.
 const target = task?.target ?? Schema.decodeUnknownSync(TargetName)(process.argv[5] ?? "chrome")
 const cases = layer ? catalog.filter((item) => appliesTo(item, target)) : catalog
+const names = new Set<string>()
 const refs = cases.map((item) => {
-  const file = relative(root, realpathSync(fileURLToPath(item.source)))
+  const file = relative(root, realpathSync(fileURLToPath(item.source ?? pathToFileURL(path))))
     .split(sep)
     .join("/")
   if (!file || file.startsWith("../") || !item.id.split("/").every(validId)) {
     throw new Error("Invalid registration")
   }
-  return { file, id: item.id, layer: item.layer, ...(item.targets && { targets: item.targets }) }
+  const ref = {
+    file,
+    id: item.id,
+    layer: item.layer,
+    ...(item.targets && { targets: item.targets }),
+  }
+  if (item.layer !== "browser") return ref
+  for (const target of item.targets ?? ["chrome", "firefox"]) {
+    const key = JSON.stringify([target, item.id, item.name])
+    if (names.has(key)) throw new Error("Duplicate scenario")
+    names.add(key)
+  }
+  return { ...ref, name: item.name, uses: item.uses }
 })
 
 if (
   task &&
   (sourceRevision(task.entry, task.outdir) !== task.revision ||
-    refs.length !== task.tests.length ||
-    refs.some(({ file, id, layer, targets }, i) => {
-      const expected = task.tests[i]
-      return (
-        file !== expected?.file ||
-        id !== expected.id ||
-        layer !== expected.layer ||
-        JSON.stringify(targets) !== JSON.stringify(expected.targets)
-      )
-    }))
+    !isDeepStrictEqual(refs, task.tests))
 ) {
   process.send("stale")
 } else if (!layer) process.send(refs)
@@ -96,7 +106,26 @@ else {
   for (const item of cases) {
     if (item.id !== id || item.layer !== layer) continue
     if (item.layer === "chrome") results.push(item.fixture)
-    else {
+    else if (item.layer === "browser") {
+      if (item.name !== task?.name) continue
+      let pending = false
+      const exit = await Effect.runPromiseExit(
+        runScenario(item, (step) =>
+          Effect.tryPromise(async () => {
+            if (pending) throw new Error("Overlapping browser operations")
+            pending = true
+            try {
+              const reply = new Promise<unknown>((resolve) => process.once("message", resolve))
+              process.send?.({ step })
+              if ((await reply) !== true) throw new Error("Browser operation failed")
+            } finally {
+              pending = false
+            }
+          }),
+        ),
+      )
+      results.push(Exit.isSuccess(exit))
+    } else {
       const exit = await Effect.runPromiseExit(Effect.scoped(item.run))
       results.push(Exit.isSuccess(exit))
     }

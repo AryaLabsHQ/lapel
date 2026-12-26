@@ -116,5 +116,5 @@ export const Storage = <A>(
         })
       }),
   })
-  return Object.assign(owner, { read, write, [storageCodec]: { key, encode, decode } })
+  return Object.assign(owner, { read, write, [storageCodec]: { key, version, encode, decode } })
 }

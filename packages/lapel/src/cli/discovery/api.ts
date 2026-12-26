@@ -69,7 +69,7 @@ describe(
     "Browser.Popup",
   ],
   ["Duplicate resource ids or asynchronous registration fail planning."],
-  ["Test.chrome"],
+  ["Test.chrome", "BrowserTest.scenario"],
 )
 describe(
   "lapel",
@@ -198,7 +198,7 @@ describe(
     "The entry must default-export one implementation for every declared action.",
     "Actions cannot call siblings from another content script.",
   ],
-  ["BrowserTest.action", "Test.chrome"],
+  ["BrowserTest.action", "Test.chrome", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -213,7 +213,7 @@ describe(
     "A shortcut needs a default key combination. Ctrl and Alt cannot be combined.",
     "Chrome allows at most four suggested shortcuts per extension.",
   ],
-  ["BrowserTest.shortcut"],
+  ["BrowserTest.shortcut", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -224,6 +224,7 @@ describe(
   'Browser.ContextMenu("copy-title", { title: "Copy title", contexts: ["page"] }, Page.Copy)',
   ["Browser.Command", "Browser.ContentScript"],
   ["Use a nonempty, unique list of page, frame or selection contexts."],
+  ["BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -237,7 +238,7 @@ describe(
     "Only one popup can own the toolbar action.",
     "The component and its commands must share a message schema.",
   ],
-  ["Test.story", "Test.scene", "BrowserTest.popup", "Test.chrome"],
+  ["Test.story", "Test.scene", "BrowserTest.popup", "Test.chrome", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -250,7 +251,7 @@ describe(
   [
     "Use a positive integer version. Missing records and unsupported versions are typed StorageError failures.",
   ],
-  ["BrowserTest.storage"],
+  ["BrowserTest.storage", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -261,7 +262,7 @@ describe(
   "{ write: Browser.Clipboard.write }",
   ["Binding.make", "Browser.document"],
   ["An insecure or unfocused document cannot write to the clipboard."],
-  ["BrowserTest.clipboard"],
+  ["BrowserTest.clipboard", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -272,7 +273,7 @@ describe(
   'Browser.ContentUI("Notice", { uses: {}, run: (_, { ready }) => Effect.sync(ready).pipe(Effect.andThen(Effect.never)) })',
   ["Browser.ContentScript", "Browser.document"],
   ["Completing before ready is a defect."],
-  ["Test.chrome"],
+  ["Test.chrome", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -283,7 +284,7 @@ describe(
   "{ doc: Browser.document }",
   ["Browser.ContentUI", "Browser.ContentScript"],
   ["A popup cannot bind the content document."],
-  ["Test.chrome"],
+  ["Test.chrome", "BrowserTest.scenario"],
 )
 describe(
   browser,
@@ -406,6 +407,76 @@ describe(
   'Test.chrome("Panel/Copy", import.meta.url, { html: "<h1>Notes</h1>", click: "button", expect: { selector: "output", text: "Notes" } })',
   ["Test.play"],
   ["The active development session must have loaded the current revision."],
+)
+
+const services = [
+  [
+    "BrowserTest.Page",
+    "page",
+    "Open or navigate a local HTML fixture. Select text, click and check attached or absent elements in the current document or a srcdoc frame.",
+    "Navigation invalidates earlier document handles.",
+  ],
+  [
+    "BrowserTest.Keyboard",
+    "keyboard",
+    "Press the shortcut assigned to a command in the isolated browser. Pass keys to require a specific assignment.",
+    "The command must have an assigned shortcut and a private display.",
+  ],
+  [
+    "BrowserTest.Menu",
+    "menu",
+    "Choose a declared context menu item on a page, selection or frame.",
+    "Use a matching menu context and identify the frame with its CSS selector.",
+  ],
+  [
+    "BrowserTest.Popup",
+    "popup",
+    "Open the toolbar popup, click a control, check text and close the popup.",
+    "Open the declared popup before addressing its controls.",
+  ],
+  [
+    "BrowserTest.Clipboard",
+    "clipboard",
+    "Check the isolated clipboard for exact text or a substring.",
+    "A native clipboard check requires a private display and nonempty expected text.",
+  ],
+  [
+    "BrowserTest.Storage",
+    "storage",
+    "Compare the encoded value and version with expect, or check selected primitive JSON fields with expectFields.",
+    "For dynamic records, select stable fields and use contains only for string fields.",
+  ],
+  [
+    "BrowserTest.Background",
+    "background",
+    "Terminate the background process and check that a subsequent trigger wakes it.",
+    "Trigger the extension before checking that the background is running.",
+  ],
+] as const
+for (const [symbol, alias, description, error] of services) {
+  describe(
+    harness,
+    symbol,
+    ["test"],
+    [],
+    description,
+    `{ ${alias}: ${symbol} }`,
+    ["BrowserTest.scenario"],
+    [error],
+  )
+}
+describe(
+  harness,
+  "BrowserTest.scenario",
+  ["test"],
+  [],
+  "Register a scoped Effect for the browser layer in lapel.tests.ts. Declare the services it uses and check an observable result after triggering its target.",
+  'BrowserTest.scenario("CopyTitle", { target: Shortcut, source: import.meta.url, uses: { page: BrowserTest.Page, keyboard: BrowserTest.Keyboard, clipboard: BrowserTest.Clipboard }, run: ({ page, keyboard, clipboard }) => Effect.gen(function* () { yield* page.open({ html: "<title>Notes</title>" }); yield* keyboard.press(Shortcut); yield* clipboard.expectText("Notes") }) })',
+  services.map(([symbol]) => symbol),
+  [
+    "Choose a reachable command, context menu or popup and a unique scenario name for that target.",
+    "An isolated display is required for system keyboard, menu and clipboard checks.",
+  ],
 )
 
 catalog.sort((a, b) => (a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0))

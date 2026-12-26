@@ -1,13 +1,28 @@
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempDisposableSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { Schema } from "effect"
 import type { BrowserContext } from "playwright"
+import { BrowserOperation, BrowserStep } from "../testing/protocol.ts"
 import { ChromeFixture, testLayers } from "../testing.ts"
+import type { BrowserSession, Menus } from "./browser-driver.ts"
 import { Diagnostic, TestRef } from "./protocol.ts"
 import { clipboard, runFixture } from "./test-chrome.ts"
 
 const Layer = Schema.Literals(testLayers)
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const Observation = Schema.Struct({
+  op: BrowserOperation,
+  probe: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  resource: Schema.optionalKey(Schema.String),
+  mode: Schema.Literals(["browser", "native", "fixture"]),
+})
+const ScenarioResult = Schema.Struct({
+  name: Schema.String,
+  status: Schema.Literals(["passed", "blocked", "failed"]),
+  failedStep: Schema.optionalKey(Schema.String),
+  steps: Schema.Array(Observation),
+})
 export const TestReceipt = Schema.Struct({
   id: Schema.String,
   layer: Layer,
@@ -17,12 +32,17 @@ export const TestReceipt = Schema.Struct({
   failed: Count,
   failedCases: Schema.Array(Schema.Int.check(Schema.isGreaterThan(0))),
   stale: Schema.Boolean,
+  scenarios: Schema.optionalKey(Schema.Array(ScenarioResult)),
   clipboard: Schema.optionalKey(Schema.Literals(["fixture", "system"])),
   clipboardAttempts: Schema.optionalKey(Schema.NullOr(Count)),
 })
 export type TestReceipt = typeof TestReceipt.Type
 
 interface Selection {
+  readonly session?: BrowserSession
+  readonly menus?: Menus
+  readonly target?: BrowserSession["target"]
+  readonly tests?: readonly TestRef[]
   readonly entry: string
   readonly revision: string
   readonly layer: string
@@ -41,23 +61,85 @@ export function invalidCatalog() {
 
 // Fresh imports on every invocation, including when the long-lived dev process
 // runs a new fixture. Only the typed IPC result can enter the response.
-async function catalog(entry: string, ...args: string[]) {
+const decodeRequest = Schema.decodeUnknownOption(Schema.Struct({ step: BrowserStep }), {
+  onExcessProperty: "error",
+})
+async function catalog(
+  entry: string,
+  selection?: Selection,
+  scenario?: {
+    name: string
+    execute: (step: BrowserStep) => Promise<boolean>
+  },
+) {
   const path = resolve(dirname(entry), "lapel.tests.ts")
   if (!existsSync(path)) return []
   const messages: unknown[] = []
+  const target = selection?.target ?? selection?.session?.target ?? "chrome"
+  const args = selection?.tests
+    ? ["--suite"]
+    : [path, ...(selection ? [selection.id, selection.layer, target] : [])]
+  let ready = false
+  let pending: Promise<void> | undefined
+  let invalid = false
   const child = Bun.spawn(
-    [process.execPath, "--no-env-file", join(import.meta.dir, "test-worker.ts"), path, ...args],
+    [process.execPath, "--no-env-file", join(import.meta.dir, "test-worker.ts"), ...args],
     {
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
       timeout: 30_000,
-      ipc: (message) => messages.push(message),
+      killSignal: "SIGKILL",
+      ipc(message, child) {
+        if (selection?.tests && !ready && message === "ready") {
+          ready = true
+          const { entry, tests, revision, id, layer } = selection
+          child.send({
+            target,
+            entry,
+            tests,
+            revision,
+            id,
+            layer,
+            ...(scenario && { name: scenario.name }),
+          })
+        } else if (scenario && ready && !Array.isArray(message) && message !== "stale") {
+          const request = decodeRequest(message)
+          // Never queue a second input while a previous effect may still be in flight.
+          if (request._tag === "None" || pending || messages.length || invalid) {
+            invalid = true
+            child.kill()
+            return
+          }
+          pending = scenario
+            .execute(request.value.step)
+            .then((success) => {
+              pending = undefined
+              if (!invalid) child.send(success)
+            })
+            .catch(() => {
+              invalid = true
+              child.kill()
+            })
+        } else {
+          if (pending) invalid = true
+          messages.push(message)
+        }
+      },
     },
   )
-  if ((await child.exited) !== 0 || messages.length !== 1) {
+  const code = await child.exited
+  await pending
+  if (code !== 0 || invalid || messages.length !== 1) {
     throw invalidCatalog()
   }
+  if (messages[0] === "stale")
+    throw new Diagnostic({
+      code: "VerifyStale",
+      phase: "test",
+      message: "Test catalog or sources changed before execution.",
+      next: "Inspect the current registrations and rerun against a stable revision.",
+    })
   return messages[0]
 }
 
@@ -89,14 +171,152 @@ export function receipt(selection: Selection, results: readonly boolean[]): Test
   }
 }
 
+function observed(step: BrowserStep, probe: number | undefined): typeof Observation.Type {
+  const { op } = step
+  switch (step.op) {
+    case "page.expectAttached":
+    case "page.expectAbsent":
+      if (!probe || !Number.isSafeInteger(probe) || probe < 1) throw new Error("Missing DOM probe")
+      return { op, probe, mode: "browser" }
+    case "keyboard.press":
+      return { op, resource: step.command, mode: "native" }
+    case "menu.choose":
+      return { op, resource: step.menu, mode: "native" }
+    case "clipboard.expectText":
+      return { op, mode: "native" }
+    case "storage.expect":
+    case "storage.expectFields":
+      return { op, resource: `Storage/${step.key}`, mode: "browser" }
+    case "popup.open":
+      return { op, resource: step.popup, mode: "browser" }
+    case "page.open":
+    case "page.navigate":
+    case "page.selectText":
+    case "popup.click":
+      return { op, mode: "fixture" }
+    default:
+      return { op, mode: "browser" }
+  }
+}
+
+async function runScenario(
+  selection: Selection,
+  session: BrowserSession,
+  ref: TestRef,
+): Promise<typeof ScenarioResult.Type> {
+  const { needsNative } = await import("./browser-driver.ts")
+  const { name, uses } = ref
+  if (!name || !uses) throw invalidCatalog()
+  const steps: (typeof Observation.Type)[] = []
+  if (needsNative(ref) && !session.native)
+    return { name, status: "blocked", steps, failedStep: "display" }
+  let failedStep: string | undefined
+  try {
+    await using driver = await session.scenario()
+    const result = await catalog(selection.entry, selection, {
+      name,
+      async execute(step) {
+        if (failedStep) return false
+        // A successful effect from a different native input cannot prove this
+        // registration. The browser starts each scenario with fresh storage.
+        if (
+          (step.op === "keyboard.press" && step.command !== ref.id) ||
+          (step.op === "menu.choose" && step.menu !== ref.id) ||
+          (step.op === "popup.open" && step.popup !== ref.id)
+        ) {
+          failedStep = step.op
+          return false
+        }
+        if (!uses.includes(step.op.split(".")[0] ?? "") || steps.length >= 256) {
+          failedStep = step.op
+          return false
+        }
+        try {
+          const probe = await driver.step(step)
+          steps.push(observed(step, probe))
+          return true
+        } catch {
+          failedStep = step.op
+          return false
+        }
+      },
+    })
+    const [ok] = Schema.decodeUnknownSync(Schema.Tuple([Schema.Boolean]))(result)
+    if (!ok || failedStep)
+      return { name, status: "failed", steps, failedStep: failedStep ?? "effect" }
+    const trigger = steps.findIndex(
+      (step) =>
+        step.resource === ref.id &&
+        (step.op === "keyboard.press" || step.op === "menu.choose" || step.op === "popup.open"),
+    )
+    const asserted = steps.some((step, i) => i > trigger && step.op.includes(".expect"))
+    if (trigger === -1 || !asserted)
+      return { name, status: "failed", steps, failedStep: trigger === -1 ? "trigger" : "assertion" }
+    return { name, status: "passed", steps }
+  } catch (error) {
+    if (error instanceof Diagnostic) throw error
+    return { name, status: "failed", steps, failedStep: "session" }
+  }
+}
+
+async function browserTests(selection: Selection): Promise<TestReceipt> {
+  const { entry, id, tests, session, menus = [], target = "chrome" } = selection
+  const refs = tests?.filter((ref) => ref.layer === "browser" && ref.id === id)
+  if (!refs?.length) return receipt(selection, [])
+  if (session) {
+    const scenarios = []
+    for (const ref of refs) scenarios.push(await runScenario(selection, session, ref))
+    return {
+      ...receipt(
+        selection,
+        scenarios.map((test) => test.status === "passed"),
+      ),
+      scenarios,
+    }
+  }
+  // The standalone browser layer must not reuse or instrument a dev session.
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "lapel-test-"))
+  const bundle = join(tmp.path, "bundle")
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      join(import.meta.dir, "lapel.ts"),
+      "build",
+      entry,
+      "--target",
+      target,
+      "--outdir",
+      bundle,
+    ],
+    {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+      timeout: 30_000,
+    },
+  )
+  if ((await child.exited) !== 0)
+    throw new Diagnostic({
+      code: "BrowserTestBuild",
+      phase: "build",
+      message: "Could not prepare the test extension.",
+      next: "Run lapel build to inspect the production build.",
+    })
+  const { openBrowser, needsNative } = await import("./browser-driver.ts")
+  await using browser = await openBrowser(target, bundle, refs.some(needsNative), menus)
+  return browserTests({ ...selection, session: browser })
+}
+
 export async function runTests(selection: Selection): Promise<TestReceipt> {
-  const { entry, id, layer, revision } = selection
+  const { entry, id, layer, revision, session } = selection
+  if (layer === "browser") return browserTests(selection)
   if (layer === "chrome") {
+    if (session) return fixtures(selection, (fixture) => session.runFixture(fixture, null))
     const { requestChrome } = await import("./dev/client.ts")
     return requestChrome(entry, revision, id)
   }
   const results = Schema.decodeUnknownSync(Schema.Array(Schema.Boolean))(
-    await catalog(entry, id, layer),
+    await catalog(entry, selection),
   )
   return receipt(selection, results)
 }
@@ -113,14 +333,22 @@ export async function runChrome({
   extensionId: string
   dev?: boolean
 }): Promise<TestReceipt> {
+  return fixtures({ entry, revision, id, layer: "chrome" }, (fixture) =>
+    runFixture(context, extensionId, fixture, dev ? revision : null),
+  )
+}
+
+async function fixtures(
+  selection: Selection,
+  run: (fixture: typeof ChromeFixture.Type) => ReturnType<BrowserSession["runFixture"]>,
+): Promise<TestReceipt> {
+  const { entry, id, revision } = selection
   const fixtures = Schema.decodeUnknownSync(Schema.Array(ChromeFixture))(
-    await catalog(entry, id, "chrome"),
+    await catalog(entry, selection),
   )
   const results = []
   for (const fixture of fixtures) {
-    results.push(
-      await runFixture(context, extensionId, fixture, dev ? revision : null).catch(() => null),
-    )
+    results.push(await run(fixture).catch(() => null))
   }
   return {
     ...receipt(

@@ -56,13 +56,19 @@ Revisions hash project files including tests and distributable public assets. Th
 
 ### Register tests
 
-Export an array of cases from `lapel.tests.ts` in the entry directory. Reference a project file with `import.meta.url` and supply a scoped Effect for a story, scene or play. For Chrome, describe a local fixture, popup control and expected visible text. See the [Markdown It registrations](../examples/markdown-it/lapel.tests.ts) for examples of all four layers.
+Export an array of cases from `lapel.tests.ts` in the entry directory. Reference a project file with `import.meta.url` and supply a scoped Effect for a story, scene or play. For Chrome, describe a local fixture, popup control and expected visible text. See the [Markdown It registrations](../examples/markdown-it/lapel.tests.ts) for examples of all five layers.
 
-Stories, scenes and plays apply to all targets by default. For a case that needs a resource declared only on Firefox, use `Test.forTargets(["firefox"], Test.play("Panel/Copy", import.meta.url, play))` with `import * as Test from "lapel/testing"`. Inspection and checks count only applicable cases. An unknown resource ID still fails validation on a target the case names. Chrome scenarios always require Chrome.
+Stories, scenes, plays and browser scenarios apply to all targets by default. For a case that needs a resource declared only on Firefox, use `Test.forTargets(["firefox"], Test.play("Panel/Copy", import.meta.url, play))` with `import * as Test from "lapel/testing"`. Inspection and checks count only applicable cases. An unknown resource ID still fails validation on a target the case names. The legacy Test.chrome fixture applies only to Chrome.
 
-A Story checks model transitions and issued commands. An HTML Scene checks how controls respond and what they render. An HTML Play runs the commands with test services and checks their effects. The author supplies those Effects and chooses the layer. Chrome tests drive the installed popup in the development browser, with fresh fixture documents and cleared extension storage. They replace the popup clipboard writer with a counting fixture by default. Only use `LAPEL_TEST_SYSTEM_CLIPBOARD=1` on a disposable, isolated Linux display when the test should write to the system clipboard.
+A Story checks model transitions and issued commands. An HTML Scene checks how controls respond and what they render. An HTML Play runs the commands with test services and checks their effects. The author supplies those Effects and chooses the layer. Chrome tests drive the installed popup in the development browser, with fresh fixture documents and cleared extension storage. They use a counting clipboard fixture.
 
-Read `layer`, `id`, `revision`, `attempted`, `passed`, `failed` and `stale` together. A missing selection, failed case or stale run exits nonzero. A successful play covers the mounted UI. Run the Chrome layer separately for the installed extension.
+A [browser scenario](browser-tests.md) runs a scoped Effect against a fresh installation. Ask for the services the scenario needs. For a keyboard command, press its assigned shortcut and assert what changed. From a configured Linux host, run the relevant cases by ID.
+
+```sh
+bun lapel test --id copy-as-markdown --layer browser --json
+```
+
+Read `layer`, `id`, `revision`, `attempted`, `passed`, `failed` and `stale` together. Check individual steps for the input method. A missing selection, blocked operation, failed case or stale run exits nonzero.
 
 ## Consume the result
 
@@ -70,8 +76,10 @@ With `--json`, read one JSON object from stdout, or one object per line for the 
 
 Keep secrets out of declared names, source filenames and manifest metadata. Inspection includes public extension metadata. The machine reports omit project console output and exception causes. For details available only on the local machine, run `bun lapel inspect` without JSON.
 
-Finish with [clean verification](verification.md), which builds and extracts a fresh production ZIP and launches a separate browser.
+Use [verification](verification.md) to compare with a pinned Git base. Review the affected registrations and required browser observations first. Run the changed cases, then verify the complete production package.
 
 ```sh
+bun lapel verify --changed --base origin/main --plan --json
+bun lapel verify --changed --base origin/main --json
 bun lapel verify --clean --json
 ```

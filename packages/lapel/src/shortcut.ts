@@ -40,7 +40,10 @@ function validChromeKey(key: string, parts: readonly string[], platform: string)
   )
 }
 
-function shortcutProblem(shortcut: NonNullable<CommandProps["shortcut"]>, target: TargetName) {
+export function shortcutProblem(
+  shortcut: NonNullable<CommandProps["shortcut"]>,
+  target: TargetName,
+) {
   if (!shortcut?.default) return "Missing default shortcut"
   for (const [platform, value] of Object.entries(shortcut)) {
     if (!["default", "windows", "mac", "chromeos", "linux"].includes(platform)) {

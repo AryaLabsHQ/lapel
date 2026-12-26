@@ -1,10 +1,14 @@
 import { type Effect, Schema, type Scope } from "effect"
 import type { TargetName } from "./target.ts"
 
-export const testLayers = ["story", "scene", "play", "chrome"] as const
+export * as BrowserTest from "./testing/browser.ts"
+
+export const testLayers = ["story", "scene", "play", "chrome", "browser"] as const
 
 /** Register a scoped Effect, without evaluating it during discovery. */
-function register<const L extends Exclude<(typeof testLayers)[number], "chrome">>(layer: L) {
+function register<const L extends Exclude<(typeof testLayers)[number], "chrome" | "browser">>(
+  layer: L,
+) {
   return (id: string, source: string, run: Effect.Effect<void, unknown, Scope.Scope>) => ({
     id,
     source,

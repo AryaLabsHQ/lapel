@@ -1,4 +1,5 @@
 import { chrome, play, scene, story } from "lapel/testing"
+import browser from "./test/Browser.cases.ts"
 import * as cases from "./test/Panel.cases.ts"
 
 const id = "Panel/CopyPage"
@@ -18,4 +19,5 @@ export default [
     expect: { selector: "pre", text: "## Morning", clipboardAttempts: 1 },
   }),
   play("Panel/StartPicker", source, cases.pickerReady),
+  ...browser,
 ]

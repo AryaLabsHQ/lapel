@@ -11,6 +11,8 @@ export const TestRef = Schema.Struct({
   layer: Schema.String,
   file: Schema.String,
   targets: Schema.optionalKey(TestTargets),
+  name: Schema.optionalKey(Schema.String),
+  uses: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type TestRef = typeof TestRef.Type
 
@@ -48,13 +50,14 @@ export class Diagnostic extends Error {
 }
 
 export function validateResources(
-  nodes: readonly { readonly id: string }[],
+  nodes: readonly { readonly id: string; readonly type: string }[],
   tests: readonly TestRef[],
   target: typeof TargetName.Type,
 ) {
-  const ids = new Set(nodes.map(({ id }) => id))
-  for (const { id } of tests)
-    if (!ids.has(id))
+  const types = new Map(nodes.map(({ id, type }) => [id, type]))
+  for (const { id, layer, uses } of tests) {
+    const type = types.get(id)
+    if (!type)
       throw new Diagnostic({
         code: "LAPEL_TEST_RESOURCE",
         phase: "test",
@@ -64,4 +67,24 @@ export function validateResources(
         message: "A test references an unreachable resource.",
         next: `Run bun lapel inspect --target ${target} --json and select a reachable nodes[].id, or restrict this registration with Test.forTargets.`,
       })
+    if (layer !== "browser") continue
+    const service =
+      type === "Browser.Command"
+        ? "keyboard"
+        : type === "Browser.ContextMenu"
+          ? "menu"
+          : type === "Browser.Popup"
+            ? "popup"
+            : null
+    if (!service || !uses?.includes(service))
+      throw new Diagnostic({
+        code: "LAPEL_TEST_TRIGGER",
+        target,
+        phase: "test",
+        source: "lapel.tests.ts",
+        resource: id,
+        message: "A browser scenario must declare the service for its target trigger.",
+        next: "Register a command with Keyboard, context menu with Menu or panel with Popup.",
+      })
+  }
 }

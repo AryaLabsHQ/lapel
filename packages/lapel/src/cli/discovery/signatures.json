@@ -59,6 +59,34 @@
     "source": "src/browser/index.ts",
     "signature": "Browser.whenSupported<A>(capability: Browser.Capability, declaration: Declare<A>): Declare<A | undefined>\nBrowser.whenSupported<H extends Host, A, P>(capability: Browser.Capability, binding: Handle<H, A, P>): Handle<H, A | undefined, P | undefined>"
   },
+  "BrowserTest.Background": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Background: \"background\""
+  },
+  "BrowserTest.Clipboard": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Clipboard: \"clipboard\""
+  },
+  "BrowserTest.Keyboard": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Keyboard: \"keyboard\""
+  },
+  "BrowserTest.Menu": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Menu: \"menu\""
+  },
+  "BrowserTest.Page": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Page: \"page\""
+  },
+  "BrowserTest.Popup": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Popup: \"popup\""
+  },
+  "BrowserTest.Storage": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Storage: \"storage\""
+  },
   "BrowserTest.action": {
     "source": "src/chrome/testing.ts",
     "signature": "BrowserTest.action<P, S, E>(reference: Pick<Contract<P, S, E>, \"id\" | \"rpc\"> & Handle<\"popup\", unknown>, handler: ((input: NoInfer<P>) => Effect.Effect<NoInfer<S>, NoInfer<E>>) | { readonly transportFailure: \"inject\" | \"document\" | \"send\"; }): Fixture"
@@ -71,13 +99,17 @@
     "source": "src/chrome/testing.ts",
     "signature": "BrowserTest.popup<Name extends string, Model, Message, Events, R, V extends Elements, L>(implementation: Browser.PanelImplementation<Members<Name, Record<never, never>, Model, Message, Events, R | Host, V, L, never>, R>, options: { readonly bindings: readonly Fixture[]; readonly target?: Extension.Target; })"
   },
+  "BrowserTest.scenario": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.scenario<const U extends Readonly<Record<string, \"background\" | \"clipboard\" | \"keyboard\" | \"menu\" | \"page\" | \"popup\" | \"storage\">>>(name: string, spec: { readonly target: (Resource<{ name: string; }> & { shortcut: Effect.Effect<() => Effect.Effect<string | undefined, Browser.PopupError, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<string | undefined, Browser.PopupError, never>, () => Effect.Effect<string | undefined, Browser.PopupError, never>>; }) | MenuItem | Panel; readonly source?: string; readonly uses: U; readonly run: (api: Resolved<U>) => Effect.Effect<void, unknown, Scope>; }): BrowserScenario"
+  },
   "BrowserTest.shortcut": {
     "source": "src/chrome/testing.ts",
     "signature": "BrowserTest.shortcut(command: ReturnType<typeof Browser.Command>, value: string | undefined): Fixture"
   },
   "BrowserTest.storage": {
     "source": "src/chrome/testing.ts",
-    "signature": "BrowserTest.storage<A>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", () => Effect.Effect<A, Browser.StorageError, never>, () => Effect.Effect<A, Browser.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", (input: A) => Effect.Effect<void, Browser.StorageError, never>, (input: A) => Effect.Effect<void, Browser.StorageError, never>>; [storageCodec]: { key: string; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Browser.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Browser.StorageError, never>; }; }, options?: { readonly initial?: NoInfer<A>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): Fixture"
+    "signature": "BrowserTest.storage<A>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", () => Effect.Effect<A, Browser.StorageError, never>, () => Effect.Effect<A, Browser.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", (input: A) => Effect.Effect<void, Browser.StorageError, never>, (input: A) => Effect.Effect<void, Browser.StorageError, never>>; [storageCodec]: { key: string; version: number; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Browser.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Browser.StorageError, never>; }; }, options?: { readonly initial?: NoInfer<A>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): Fixture"
   },
   "Chrome.Target": {
     "source": "src/target.ts",
