@@ -37,9 +37,11 @@ function imports(file: string, bytes: Buffer, root: string) {
   const targets: string[] = []
   try {
     for (const { path } of transpiler.scanImports(bytes)) {
-      if (!path.startsWith(".")) continue
       try {
-        targets.push(Bun.resolveSync(path, dirname(file)))
+        const target = Bun.resolveSync(path, dirname(file))
+        // Keep aliases that Bun resolves into this project. Bare package imports
+        // can point to sibling workspaces, which are dependencies of the toolchain.
+        if (path.startsWith(".") || target.startsWith(root + sep)) targets.push(target)
       } catch {
         // Deleted imports drop out of the digest. Plan loading diagnoses missing modules.
       }

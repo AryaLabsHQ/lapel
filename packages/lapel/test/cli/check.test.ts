@@ -80,6 +80,40 @@ test("reports edits, affected callers and registered tests from the last good ch
   ])
 })
 
+test("standalone test imports cannot widen a popup edit to unrelated native triggers", () => {
+  using project = agentProject()
+  const check = () => run(project.path, ["check", "--changed"])
+  check()
+  appendFileSync(join(project.path, "src/Panel.ts"), "\n// Update the popup\n")
+  const edit = check()
+  expect(edit.changed).toEqual(["src/Panel.ts"])
+  expect(edit.affected.ids).toContain("Panel/CopyPage")
+  expect(edit.affected.ids).toContain("Panel/Recopy")
+  expect(edit.affected.ids).not.toContain("Page/CopySelection")
+  expect(edit.affected.permissions).not.toContain("contextMenus")
+  expect(edit.coverage.unverifiedTriggers).toEqual([])
+  expect(edit.affected.tests.length).toBeGreaterThan(0)
+}, 20_000)
+
+test("Bun-resolved aliases link local helpers to callers without pulling in installed packages", () => {
+  using project = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  const root = project.path
+  const entry = join(root, "extension.ts")
+  mkdirSync(join(root, "src"))
+  writeFileSync(
+    join(root, "tsconfig.json"),
+    JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }),
+  )
+  writeFileSync(
+    entry,
+    'import { Effect } from "effect"\nimport { helper } from "@/copy.ts"\nexport default Effect.succeed(helper)',
+  )
+  writeFileSync(join(root, "src/copy.ts"), "export const helper = 1")
+  const report = snapshot(entry)
+  expect(report.importers["src/copy.ts"]).toEqual(["extension.ts"])
+  expect(Object.keys(report.files)).toEqual(["extension.ts", "src/copy.ts", "tsconfig.json"])
+})
+
 test("an edit to another export of a binding module reaches its importers and tests", () => {
   using temp = agentProject()
   const check = () => run(temp.path, ["check", "--changed"])

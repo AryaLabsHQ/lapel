@@ -53,7 +53,7 @@ function unique(items: readonly string[]) {
   return [...new Set(items)].sort()
 }
 
-function impact(before: Baseline | null, after: Baseline) {
+function impact(before: Baseline | null, after: Baseline, entry: string) {
   const files = before?.files ?? {}
   const changed = unique([...Object.keys(files), ...Object.keys(after.files)]).filter(
     (path) => files[path] !== after.files[path],
@@ -86,7 +86,10 @@ function impact(before: Baseline | null, after: Baseline) {
       )
       const suites = tests.filter((test) => test.file === path)
       for (const owner of [...owners, ...suites]) ids.add(owner.id)
-      return owners.length + suites.length === 0
+      // A standalone test may import the popup without being part of the plan
+      // or catalog. Keep walking past ownerless importers to find actual consumers.
+      // Fall back only when the edit itself or the root entry has no owner.
+      return owners.length + suites.length === 0 && (path === entry || changed.includes(path))
     })
   const old = new Map(before?.nodes.map((node) => [node.id, node]))
   const current = new Map(after.nodes.map((node) => [node.id, node]))
@@ -216,7 +219,7 @@ export function check({ entry, incremental, source, inspection, session, origin 
     permissions: Object.keys(inspection.permissions).sort(),
     tests,
   }
-  const changes = impact(before, after)
+  const changes = impact(before, after, basename(entry))
   if (!stale && (!before || JSON.stringify(before) !== JSON.stringify(after))) {
     const stage = `${path}.${crypto.randomUUID()}`
     writeFileSync(stage, JSON.stringify(after), { flag: "wx", mode: 0o600 })
