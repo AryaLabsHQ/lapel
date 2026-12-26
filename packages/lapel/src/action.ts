@@ -32,7 +32,11 @@ function endpointFor<P, S, E>(
   // Only a valid invocation can initialize the host. Cache setup, never a handler's result.
   const acquire = Effect.runSync(
     Effect.cached(
-      Effect.provideService(setup, Bindings, { mode: "live", allowed: new Set(allowed) }),
+      Effect.provideService(setup, Bindings, {
+        mode: "live",
+        host: "content",
+        allowed: new Set(allowed),
+      }),
     ),
   )
   return {
@@ -77,7 +81,7 @@ export const on =
       id,
       Effect.gen(function* () {
         const script = yield* host
-        const bindings = yield* discover(id, setup)
+        const bindings = yield* discover(id, "content", setup)
         script.actions.set(id, { declaration: node, bindings })
         return { id, file: script.file }
       }),

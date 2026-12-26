@@ -1,34 +1,41 @@
 import { Context, Effect } from "effect"
-import { Registry } from "./resource.ts"
+import { PlanError, Registry, type Resource } from "./resource.ts"
 
-interface Capability {
+type Host = "content" | "popup"
+
+interface Constraints {
+  readonly owner?: Resource<unknown>
+  readonly hosts?: readonly Host[]
+}
+
+interface Capability extends Constraints {
   readonly id: string
   readonly permissions: readonly chrome.runtime.ManifestPermission[]
 }
 
 type Access =
   | { readonly mode: "plan"; readonly record: (capability: Capability) => void }
-  | { readonly mode: "live"; readonly allowed: ReadonlySet<string> }
+  | { readonly mode: "live"; readonly host: Host; readonly allowed: ReadonlySet<string> }
 
 /** Only setup has this service. Event handlers close over the resulting clients. */
 export class Bindings extends Context.Service<Bindings, Access>()("lapel/Bindings") {}
 
 export const define = <Args extends readonly unknown[], A, E>(
   id: string,
-  spec: {
+  spec: Constraints & {
     readonly permissions?: readonly chrome.runtime.ManifestPermission[]
     readonly run: (...args: Args) => Effect.Effect<A, E>
   },
 ) =>
   Bindings.use((access) => {
     if (access.mode === "plan") {
-      access.record({ id, permissions: spec.permissions ?? [] })
+      access.record({ ...spec, id, permissions: spec.permissions ?? [] })
       return Effect.succeed(
         (..._args: Args): Effect.Effect<A, E> =>
           Effect.die(new Error(`Binding ${id} cannot be called while planning`)),
       )
     }
-    if (!access.allowed.has(id)) {
+    if (!access.allowed.has(id) || (spec.hosts && !spec.hosts.includes(access.host))) {
       return Effect.die(new Error(`Unplanned binding: ${id}`))
     }
     return Effect.succeed(spec.run)
@@ -53,17 +60,21 @@ export const link = (
     }),
   )
 
-export const discover = (id: string, setup: Effect.Effect<unknown, never, Bindings>) =>
+export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, never, Bindings>) =>
   Effect.gen(function* () {
-    const capabilities = new Map<string, Capability>()
+    const capabilities: Capability[] = []
     yield* setup.pipe(
       Effect.provideService(Bindings, {
         mode: "plan",
-        record: (capability) => capabilities.set(capability.id, capability),
+        record: (capability) => capabilities.push(capability),
       }),
     )
-    for (const capability of capabilities.values()) {
+    for (const capability of capabilities) {
+      if (capability.hosts && !capability.hosts.includes(host)) {
+        return yield* new PlanError({ message: `${id} cannot use ${capability.id} in ${host}` })
+      }
+      if (capability.owner) yield* capability.owner
       yield* link(id, "use", capability.id, capability.permissions)
     }
-    return [...capabilities.keys()].sort()
+    return [...new Set(capabilities.map((capability) => capability.id))].sort()
   })
