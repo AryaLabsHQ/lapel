@@ -7,6 +7,7 @@ export const Preview = Schema.Redacted(Clip)
 export const PanelModel = Schema.Struct({
   clip: Schema.NullOr(Preview),
   shortcut: Schema.String,
+  showShortcutHelp: Schema.Boolean,
   busy: Schema.Boolean,
   copied: Schema.Boolean,
   unsaved: Schema.Boolean,
@@ -30,6 +31,7 @@ export const PanelMessage = UiSchema.TaggedEnum({
   Downloaded: {},
   StartedPicker: {},
   OpenedShortcuts: {},
+  ShowShortcutHelp: {},
   Failed: { reason: Schema.String },
   ExpiredConfirmation: {},
 })

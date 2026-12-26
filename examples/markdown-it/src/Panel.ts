@@ -6,7 +6,7 @@ import { Commands as C, Download, Expire } from "./PanelCommands.ts"
 import { PanelMessage as M, PanelModel, restoreWarning } from "./PanelModel.ts"
 import { Panel } from "./Resources.ts"
 
-const begin = { busy: true, copied: false, problem: null } as const
+const begin = { busy: true, copied: false, problem: null, showShortcutHelp: false } as const
 
 export const PanelView = Html.component({
   name: "MarkdownItPanel",
@@ -46,6 +46,7 @@ export const PanelView = Html.component({
     StartedPicker: ($) => $.evolve({ busy: false }),
     Downloaded: ($) => $.evolve({ busy: false }),
     OpenedShortcuts: ($) => $.evolve({ busy: false }),
+    ShowShortcutHelp: ($) => $.evolve({ busy: false, showShortcutHelp: true }),
     Failed: ($, { reason }) => $.evolve({ busy: false, copied: false, problem: reason }),
   },
 
@@ -196,7 +197,12 @@ function feedback(h: Html.H<typeof M.Type>, model: typeof PanelModel.Type) {
   if (model.problem)
     return [model.problem === restoreWarning ? "warning" : "error", model.problem] as const
   if (model.copied) return ["success", "Copied as Markdown."] as const
-  if (model.unsaved) return ["warning", "Copied, but couldn’t save the preview."] as const
+  const help = "In Safari, open Settings → Extensions → Markdown It to edit the shortcut."
+  if (model.unsaved) {
+    const warning = "Copied, but couldn’t save the preview."
+    return ["warning", model.showShortcutHelp ? `${warning} ${help}` : warning] as const
+  }
+  if (model.showShortcutHelp) return ["hint", help] as const
   return ["hint", "Right-click selected text to copy it as Markdown."] as const
 }
 

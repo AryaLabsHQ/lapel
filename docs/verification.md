@@ -8,13 +8,13 @@ bun lapel verify --changed --base origin/main --json
 bun lapel verify --clean --json
 ```
 
-Use a local Git ref or commit that exists in this checkout. For work on top of a local commit, `--base HEAD` includes edits and untracked project sources. Run from the entry directory or pass the definition after `verify`. A running `lapel dev` session can stay open. See [browser scenarios](browser-tests.md) for native input requirements and the Docker command for Markdown It.
+Use a local Git ref or commit that exists in this checkout. For work on top of a local commit, `--base HEAD` includes edits and untracked project sources. Run from the entry directory or pass the definition after `verify`. A Chrome or Firefox development session can stay open. Stop Safari development before verifying Safari. See [browser scenarios](browser-tests.md) for native input requirements and the Docker command for Markdown It.
 
 ## Verify every declared target
 
-Verification defaults to Chrome. Use `--target` to select one browser or `--all` for every declared target. In [Markdown It](../examples/markdown-it/extension.ts), these commands check Chrome and Firefox. The plan runs without installed browsers. Execution needs both browsers and the [isolated Firefox runner](browser-tests.md#keep-native-input-isolated) for toolbar and native scenarios.
+Verification defaults to Chrome. Use `--target` for one browser or `--all` for every declared target. In [Markdown It](../examples/markdown-it/extension.ts), `--all --plan` covers Chrome, Firefox and Safari without starting a browser. Execution runs each check on the current host.
 
-If the project declares [Safari](tooling.md#build-for-safari-on-macos), `--all --plan` includes it. When verification reaches the browser step, the Safari result reports `status: "blocked"` and `LAPEL_DRIVER_UNAVAILABLE`. A passing archive check cannot establish that a shortcut works in Safari.
+On Linux, Chrome and Firefox can pass while Safari reports `blocked` with `LAPEL_DRIVER_UNAVAILABLE`. On a [prepared Mac](dev.md#safari), `checks.safari: "passed"` means SafariDriver accepted the extracted production package. Story, Scene and Play receipts count as simulated. Toolbar and browser scenarios remain blocked with no native input evidence. Read each target’s result even when the aggregate exits nonzero.
 
 ```sh
 bun lapel verify --all --changed --base HEAD --plan --json
@@ -24,7 +24,7 @@ bun lapel verify --all --clean --json
 
 Running `bun lapel verify --all` is shorthand for `bun lapel verify --all --clean`. Choose either `--all` or `--target`. Lapel runs the targets in sequence. Start with the overall `status`, `revision` and `targets`. Read each entry in `results` as a separate verification report, including its own diagnostics, browser version, archive digest and receipts. A change to the source, target declarations or Git base during the run invalidates the set. Only a passed result for every declared browser completes the check.
 
-To exercise these commands on a disposable Markdown It copy, run `bun run test:firefox` at the repository root. The dual-browser run uses a temporary Git baseline and a real source edit.
+To exercise these commands on a disposable Markdown It copy, run `bun run test:firefox` at the repository root. The Linux runner checks that Safari is blocked alongside two passing browsers. It then limits the disposable copy to Chrome and Firefox to verify a clean run and a real source edit against a temporary Git baseline.
 
 ## Read a result
 

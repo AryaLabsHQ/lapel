@@ -54,18 +54,7 @@ export class Diagnostic extends Error {
 }
 
 export const safariSetup =
-  "Use lapel verify --target safari --clean --plan --json to inspect the planned tests without launching a browser."
-
-export function safariUnavailable(phase: "dev" | "test" | "trace" | "safari") {
-  return new Diagnostic({
-    code: "LAPEL_DRIVER_UNAVAILABLE",
-    status: "blocked",
-    phase,
-    target: "safari",
-    message: "This version of Lapel cannot launch or control an isolated Safari session.",
-    next: safariSetup,
-  })
-}
+  "Use macOS with Safari 27+ and Remote Automation already enabled. Finish any other Safari WebDriver session first. See docs/dev.md#safari."
 
 export function validateResources(
   nodes: readonly { readonly id: string; readonly type: string }[],

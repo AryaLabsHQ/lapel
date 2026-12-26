@@ -7,7 +7,8 @@ import type { TargetName } from "../target.ts"
 import { BrowserOperation, BrowserStep } from "../testing/protocol.ts"
 import { ToolbarFixture, testLayers } from "../testing.ts"
 import type { BrowserSession, Menus } from "./browser-driver.ts"
-import { Diagnostic, safariUnavailable, TestRef } from "./protocol.ts"
+import { Diagnostic, TestRef } from "./protocol.ts"
+import { safariFixture } from "./safari/fixture.ts"
 import { clipboard, runFixture } from "./test-chrome.ts"
 
 const Layer = Schema.Literals(testLayers)
@@ -177,7 +178,7 @@ export function receipt(selection: Selection, results: readonly boolean[]): Test
 function observed(
   step: BrowserStep,
   probe: number | undefined,
-  target: BrowserSession["target"],
+  target: Exclude<TargetName, "safari">,
 ): typeof Observation.Type {
   const { op } = step
   switch (step.op) {
@@ -216,7 +217,11 @@ async function runScenario(
   const { name, uses } = ref
   if (!name || !uses) throw invalidCatalog()
   const steps: (typeof Observation.Type)[] = []
-  if ((session.target === "firefox" || needsNative(ref)) && !session.native)
+  // WebDriver in Safari can install the build, but it cannot trigger an
+  // extension action. Never grade its page commands as native input.
+  const { target } = session
+  if (target === "safari") return { name, status: "blocked", steps, failedStep: "native" }
+  if ((target === "firefox" || needsNative(ref)) && !session.native)
     return { name, status: "blocked", steps, failedStep: "display" }
   let failedStep: string | undefined
   try {
@@ -241,7 +246,7 @@ async function runScenario(
         }
         try {
           const probe = await driver.step(step)
-          steps.push(observed(step, probe, session.target))
+          steps.push(observed(step, probe, target))
           return true
         } catch {
           failedStep = step.op
@@ -318,13 +323,13 @@ async function browserTests(selection: Selection): Promise<TestReceipt> {
 
 export async function runTests(selection: Selection): Promise<TestReceipt> {
   const { entry, id, layer, revision, session } = selection
-  if (selection.target === "safari" && (layer === "browser" || layer === "toolbar"))
-    throw safariUnavailable("test")
+  if (session && selection.target && selection.target !== session.target) throw invalidCatalog()
   if (selection.tests && !selection.tests.some((test) => test.id === id && test.layer === layer))
     return receipt(selection, [])
   if (layer === "browser") return browserTests(selection)
   if (layer === "chrome" || layer === "toolbar") {
     if (session) return runFixtures(selection, (fixture) => session.runFixture(fixture, null))
+    if (selection.target === "safari") return safariFixture()
     const { requestChrome } = await import("./dev/client.ts")
     return requestChrome(entry, revision, id, selection.target, layer)
   }

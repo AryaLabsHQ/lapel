@@ -15,7 +15,7 @@ bun lapel inspect
 bun lapel build
 ```
 
-The starter targets Chrome by default. See [Choose a browser](docs/tooling.md#choose-a-browser) to add targets and compare builds. Chrome and Firefox support [live development](docs/dev.md) and [installed-extension tests](docs/browser-tests.md). For Safari 27 or later on macOS, [build a folder or ZIP for temporary installation](docs/tooling.md#build-for-safari-on-macos).
+The starter targets Chrome by default. See [Choose a browser](docs/tooling.md#choose-a-browser) to add targets and compare builds. Chrome and Firefox support [live development](docs/dev.md) and [installed-extension tests](docs/browser-tests.md). On macOS, [SafariDriver](docs/dev.md#safari) can install and reload an extension in Safari 27 or later. Toolbar and native input tests remain blocked in that session.
 
 ## Check an edit
 
@@ -64,7 +64,7 @@ See the [runtime guide](docs/runtime.md) to share actions between a popup and pa
 
 ## Try Markdown It
 
-[Markdown It](examples/markdown-it/extension.ts) declares Chrome and Firefox. From the repository root, start a disposable Chrome profile with
+[Markdown It](examples/markdown-it/extension.ts) declares Chrome, Firefox and Safari. From the repository root, start a disposable Chrome profile with
 
 ```sh
 bun install --frozen-lockfile
@@ -75,6 +75,8 @@ bun lapel dev examples/markdown-it/extension.ts
 For [desktop Firefox](docs/dev.md#develop-in-desktop-firefox), install the workspace dependencies and Firefox 153 or later, then run `bun lapel dev examples/markdown-it/extension.ts --target firefox`.
 
 Open an HTTPS article in the disposable profile. Use **Copy page** to preview Markdown, right-click selected text to copy a passage, or choose **Pick element** to capture a heading, link or code block. The popup keeps the latest clip for copying again or downloading as a Markdown file.
+
+For [Safari](docs/dev.md#safari), use `bun lapel dev examples/markdown-it/extension.ts --target safari` on a prepared Mac. To try the interactions above yourself, use [temporary installation](docs/tooling.md#build-for-safari-on-macos) in an isolated environment.
 
 The [popup component](examples/markdown-it/src/Panel.ts) runs on Effect UI. Its [command table](examples/markdown-it/src/PanelCommands.ts) declares each browser binding and turns results into messages. See the [popup guide](docs/runtime.md#render-a-popup-with-effect-ui) for a complete example, including how to test commands with isolated bindings.
 
@@ -108,4 +110,4 @@ Install Chrome for Testing with `bunx playwright install --with-deps --no-shell 
 - `test:markdown` extracts a fresh ZIP and exercises the installed popup, menus, picker, clipboard, storage and download.
 - `test:dev` exercises development reload and the generated starter in Chrome. It also builds the runtime guide outside the workspace, traces a failed save and checks the verification workflow.
 - `test:native` exercises the [Markdown It scenarios](examples/markdown-it/test/Browser.cases.ts) in Chrome with an isolated system clipboard.
-- `test:firefox` runs those scenarios on Firefox 153 and on a newer pinned release. It also checks live reload, popup traces and [verification across both targets](docs/verification.md#verify-every-declared-target).
+- `test:firefox` runs those scenarios on Firefox 153 and on a newer pinned release. It also checks live reload, popup traces and [verification across declared targets](docs/verification.md#verify-every-declared-target).

@@ -71,9 +71,13 @@ export const Commands = Panel.commands(
     },
 
     OpenShortcuts: {
-      uses: { open: Browser.openShortcuts },
+      uses: {
+        open: Browser.whenSupported(Browser.Capability.openShortcuts, Browser.openShortcuts),
+      },
       run: ({ open }) =>
-        open().pipe(Effect.match({ onSuccess: () => M.OpenedShortcuts(), onFailure: failed })),
+        open
+          ? open().pipe(Effect.match({ onSuccess: () => M.OpenedShortcuts(), onFailure: failed }))
+          : Effect.succeed(M.ShowShortcutHelp()),
     },
   },
   {

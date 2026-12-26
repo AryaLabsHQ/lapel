@@ -9,6 +9,8 @@ bun lapel trace --last --json
 
 In [desktop Firefox](dev.md#develop-in-desktop-firefox), use the popup manually, then run `bun lapel trace --target firefox --last --json`. Automated Firefox toolbar tests require the [isolated runner](browser-tests.md#keep-native-input-isolated).
 
+In a [Safari development session](dev.md#safari), run `bun lapel trace --target safari --last --json`. Until an authenticated extension context reports to the listener, the command returns `LAPEL_SAFARI_TRACE_UNAVAILABLE`. A session can load successfully even if Safari blocks loopback requests.
+
 Reading the trace does not repeat the action. The CLI returns the most recently **started** operation, even if an older one finished later. A command, a standalone binding or a worker request can start a trace. An empty session returns `LAPEL_TRACE_EMPTY`.
 
 ## Read the events
@@ -24,4 +26,6 @@ On Chrome the collector attaches a debugger to the extension service worker. Tha
 
 ## Privacy
 
-Development builds emit selected metadata through Chrome’s private debugging pipe or Firefox’s console output. Lapel accepts Firefox trace events only with the private prefix generated for that session. Keep secrets out of declared IDs and tags. The projection excludes page contents, URLs, arguments, storage values, shortcut labels, exception details and full UI logs. It does not sanitize other logs written by extension code. Production builds omit the collector hooks and the development request envelope.
+Safari development builds send encrypted, authenticated metadata to a session-specific loopback port. Content scripts relay observations through the extension runtime. Only extension pages hold the key. Keep the development output private and use a production build for distribution. The relay adds no manifest permissions.
+
+Other development builds emit selected metadata through Chrome’s private debugging pipe or Firefox’s console output. Lapel accepts Firefox trace events only with the private prefix generated for that session. Keep secrets out of declared IDs and tags. The projection excludes page contents, URLs, arguments, storage values, shortcut labels, exception details and full UI logs. It does not sanitize other logs written by extension code. Production builds omit the collector hooks and the development request envelope.

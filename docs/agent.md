@@ -21,7 +21,7 @@ For [Safari](tooling.md#build-for-safari-on-macos), use `--target safari` with `
 
 ## Edit with one browser
 
-Start a disposable browser and leave the process running. Use `--headless` to run without a window.
+Start a disposable browser and leave the process running. Chrome and Firefox accept `--headless` to run without a window.
 
 ```sh
 bun lapel dev --json
@@ -39,6 +39,8 @@ bun lapel trace --last --json
 ```
 
 Use `--target firefox` throughout for a [Firefox session](dev.md#develop-in-desktop-firefox). Firefox toolbar automation requires the [isolated runner](browser-tests.md#keep-native-input-isolated). You can also trigger a command by hand and [read the trace](trace.md).
+
+For [Safari development](dev.md#safari), use `--target safari` throughout. In Markdown It, run `bun lapel test --target safari --id Panel/OpenShortcuts --layer play --json` to check the settings fallback. Verify that `session.loaded` matches the current revision after each reload. Stop dev before a clean verification. A successful Safari installation does not establish toolbar, shortcut, menu or clipboard behavior. Keep blocked scenarios visible in the report.
 
 Each command except `api` also accepts an entry path, for example `bun lapel check examples/markdown-it/extension.ts --changed --json` from the repository root. Select the same entry for the [development session](dev.md). Use Ctrl+C to stop it.
 

@@ -16,7 +16,9 @@ function missingImport(cause: unknown) {
 }
 
 using _parent = watchParent()
-const [entry, outdir, devRevision, target, devTraceNonce] = process.argv.slice(2)
+const [entry, outdir, devRevision, target] = process.argv.slice(2)
+const devTraceNonce = process.env.LAPEL_DEV_TRACE_NONCE
+delete process.env.LAPEL_DEV_TRACE_NONCE
 if (!entry || !outdir || !devRevision || !isTargetName(target))
   throw new Error("Missing development build arguments")
 await Effect.runPromise(

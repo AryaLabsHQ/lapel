@@ -4,6 +4,7 @@ import { type TargetName, targetLabels } from "../../target.ts"
 import { fastCheck, Inspection } from "../check.ts"
 import { schemaVersion } from "../protocol.ts"
 import { sourceRevision } from "../revision.ts"
+import { safariTraces } from "../safari/trace.ts"
 import { runFixtures, type TestReceipt } from "../tests.ts"
 import { inspectionCache } from "../warm.ts"
 import { launchBrowser } from "./browser.ts"
@@ -40,8 +41,14 @@ async function compile(
 ) {
   const outputs: unknown[] = []
   const child = Bun.spawn(
-    [process.execPath, join(import.meta.dir, "build.ts"), entry, outdir, revision, target, nonce],
-    { stdout: "ignore", stderr: "pipe", signal, ipc: (message) => outputs.push(message) },
+    [process.execPath, join(import.meta.dir, "build.ts"), entry, outdir, revision, target],
+    {
+      env: { ...process.env, LAPEL_DEV_TRACE_NONCE: nonce },
+      stdout: "ignore",
+      stderr: "pipe",
+      signal,
+      ipc: (message) => outputs.push(message),
+    },
   )
   const [status, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
   const [result] = outputs
@@ -87,7 +94,17 @@ export function dev(
 ): Effect.Effect<void, DevError> {
   const run = Effect.scoped(
     Effect.gen(function* () {
-      const nonce = target === "firefox" ? crypto.randomUUID() : ""
+      const safari =
+        target === "safari"
+          ? yield* Effect.acquireRelease(
+              Effect.try({
+                try: safariTraces,
+                catch: failure("Cannot start Safari trace listener"),
+              }),
+              (traces) => Effect.promise(() => traces[Symbol.asyncDispose]()),
+            )
+          : undefined
+      const nonce = safari?.nonce ?? (target === "firefox" ? crypto.randomUUID() : "")
       let observed: string | null = null
       let built: string | null = null
       let loaded: string | null = null
@@ -307,7 +324,8 @@ export function dev(
       const browserName = target === "chrome" ? "Chrome for Testing" : targetLabels[target]
       const active = yield* Effect.acquireRelease(
         Effect.tryPromise({
-          try: () => openSession(target, headless, first.files.get("manifest.json"), nonce, launch),
+          try: () =>
+            openSession(target, headless, first.files.get("manifest.json"), nonce, launch, safari),
           catch: failure(`Cannot start ${browserName}`),
         }),
         (browser) => Effect.promise(() => browser[Symbol.asyncDispose]()),
@@ -322,7 +340,11 @@ export function dev(
             catch: failure(`Cannot load extension in ${browserName}`),
           }).pipe(
             Effect.uninterruptible,
-            Effect.catch((error) => report("rejected")(error).pipe(Effect.as(null))),
+            Effect.catch((error) =>
+              target === "safari"
+                ? Effect.fail(error)
+                : report("rejected")(error).pipe(Effect.as(null)),
+            ),
           )
           if (accepted) {
             const { id } = accepted

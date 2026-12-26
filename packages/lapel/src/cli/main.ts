@@ -10,9 +10,10 @@ import { archive } from "./archive.ts"
 import { defaultOutdir, workdir } from "./cache.ts"
 import { create } from "./create.ts"
 import { load } from "./load.ts"
-import { Diagnostic, firefoxNativeSetup, safariUnavailable } from "./protocol.ts"
+import { Diagnostic, firefoxNativeSetup, safariSetup } from "./protocol.ts"
 import { emit, failure, projectReport, report, required, validatedCatalog } from "./report.ts"
 import { sourceRevision } from "./revision.ts"
+import { safariNativeSetup } from "./safari/fixture.ts"
 
 const entry = Argument.String("entry").pipe(
   Argument.withDefault("extension.ts"),
@@ -155,11 +156,16 @@ const test = Command.make(
         target,
         ...(receipt.scenarios?.some((scenario) => scenario.status === "blocked") && {
           code: "LAPEL_NATIVE_UNAVAILABLE",
-          message: "Native browser input requires an isolated display.",
-          next:
-            target === "firefox"
-              ? firefoxNativeSetup
-              : "Run on Linux with Xvfb, xdotool, xclip and Playwright Chromium installed.",
+          ...(target === "safari" && { status: "blocked" }),
+          message:
+            target === "safari"
+              ? "SafariDriver cannot trigger extension actions."
+              : "Native browser input requires an isolated display.",
+          next: {
+            chrome: "Run on Linux with Xvfb, xdotool, xclip and Playwright Chromium installed.",
+            firefox: firefoxNativeSetup,
+            safari: safariNativeSetup,
+          }[target],
         }),
         stale,
         ok:
@@ -185,7 +191,6 @@ const trace = Command.make(
   ({ entry, target, json, last }) =>
     report("trace", json, async () => {
       if (!last) throw required("--last")
-      if (target === "safari") throw safariUnavailable("trace")
       const { lastTrace } = await import("./trace.ts")
       return { ...(await lastTrace(resolve(entry), target)), target }
     }),
@@ -276,7 +281,17 @@ const develop = Command.make(
   },
   ({ entry, target, outdir, headless, json }) =>
     Effect.gen(function* () {
-      if (target === "safari") return yield* Effect.fail(safariUnavailable("dev"))
+      if (target === "safari" && headless)
+        return yield* Effect.fail(
+          new Diagnostic({
+            code: "LAPEL_SAFARI_HEADLESS",
+            status: "blocked",
+            target,
+            phase: "dev",
+            message: "SafariDriver requires a visible automation window.",
+            next: "Run bun lapel dev --target safari --json without --headless on a prepared Mac.",
+          }),
+        )
       const { dev } = yield* Effect.promise(() => import("./dev/index.ts"))
       const path = resolve(entry)
       const dir = yield* Effect.try({
@@ -289,20 +304,22 @@ const develop = Command.make(
         catch: diagnostic,
       })
       yield* dev({ entry: path, outdir: dir, headless, json, target }).pipe(
-        Effect.mapError((error) =>
-          json
-            ? new Diagnostic({
-                code: "LAPEL_DEV",
-                phase: "dev",
-                message: error.message,
-                target,
-                next:
-                  target === "firefox"
-                    ? "Check for an existing session and Firefox 153+ on PATH or set LAPEL_FIREFOX_EXECUTABLE_PATH."
-                    : "Check for an existing session and the isolated Chrome installation.",
-              })
-            : error,
-        ),
+        Effect.mapError((error) => {
+          if (target === "safari" && error.cause instanceof Diagnostic) return error.cause
+          if (!json) return error
+          return new Diagnostic({
+            code: "LAPEL_DEV",
+            phase: "dev",
+            message: error.message,
+            target,
+            next: {
+              chrome: "Check for an existing session and the isolated Chrome installation.",
+              firefox:
+                "Check for an existing session and Firefox 153+ on PATH or set LAPEL_FIREFOX_EXECUTABLE_PATH.",
+              safari: safariSetup,
+            }[target],
+          })
+        }),
       )
     }).pipe(Effect.mapError(diagnostic)),
 ).pipe(Command.withDescription("Watch sources and reload a disposable browser profile"))

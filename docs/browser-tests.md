@@ -11,6 +11,10 @@ bun run test:firefox
 
 `test:native` runs Chrome. `test:firefox` checks Firefox at the minimum version, then runs [both targets](verification.md#verify-every-declared-target) with a newer Firefox release. Docker builds Linux images with the pinned browsers and dependencies. The test container runs offline as a separate user. It receives a copy of the workspace with no host profile, display, clipboard or source mount. The browser driver opens its own Xvfb display for native input. This lets a Mac developer run the same keyboard and menu tests as Linux.
 
+## Check Safari installation
+
+In a disposable macOS virtual machine with [SafariDriver configured](dev.md#safari), run `LAPEL_TEST_SAFARI=1 bun tests/browser/safari.ts` from the repository root. This checks production installation, development reload and the reported limits on toolbar and native input testing. It sends no keystrokes and leaves the clipboard alone.
+
 ## Add a shortcut test
 
 For example, add this case to the array in [Markdown It's browser suite](../examples/markdown-it/test/Browser.cases.ts). The suite already imports `BrowserTest` from `lapel/testing`, `Effect` from `effect` and `Shortcut` and `LastClip` from its resources.

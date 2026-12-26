@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { Deferred, Effect, Redacted } from "effect"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Story } from "effect/ui/testing"
+import type { Extension } from "lapel"
 import * as BrowserTest from "lapel/browser/testing"
 import { type Clip, ConversionError } from "../src/Clip.ts"
 import Panel, { PanelView } from "../src/Panel.ts"
@@ -24,6 +25,46 @@ const warning = "Copied, but couldn’t save the preview."
 const button = (name: string) => HtmlLocator.role("button", { name })
 const preview = HtmlLocator.role("region", { name: "Markdown preview" })
 const alert = HtmlLocator.role("alert")
+
+export function shortcutSettings(target: Extension.Target) {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      for (const assigned of [shortcut, undefined]) {
+        const { play, openedShortcuts, clipboard } = yield* BrowserTest.popup(Panel, {
+          target,
+          bindings: [
+            BrowserTest.action(Page.ReadPage, () => Effect.succeed(draft)),
+            BrowserTest.action(Page.StartPicker, () => Effect.die("Unexpected picker")),
+            BrowserTest.shortcut(Shortcut, assigned),
+            BrowserTest.storage(LastClip, { initial: saved, failWrites: "WriteFailed" }),
+            BrowserTest.clipboard(),
+          ],
+        })
+        const configure = button(assigned ? `Configure shortcut ${assigned}` : "Configure shortcut")
+        yield* play.click(configure)
+        const help = "In Safari, open Settings → Extensions → Markdown It to edit the shortcut."
+        if (target.name === "safari") {
+          yield* play.expect(HtmlLocator.role("status")).toHaveText(help)
+          assert.equal(yield* openedShortcuts, 0)
+        } else {
+          assert.equal(yield* openedShortcuts, 1)
+        }
+        yield* play.expect(alert).toBeAbsent()
+        yield* play.expect(preview).toHaveText("# Saved")
+        yield* play.expect(button("Copy page")).toBeEnabled()
+        assert.equal(yield* clipboard.attempts, 0)
+        if (target.name === "safari") {
+          yield* play.click(button("Copy page"))
+          yield* play.expect(alert).toHaveText(warning)
+          yield* play.click(configure)
+          yield* play.expect(alert).toHaveText(`${warning} ${help}`)
+          yield* play.expect(preview).toHaveText("# Draft")
+          assert.equal(yield* clipboard.attempts, 1)
+        }
+      }
+    }),
+  )
+}
 
 export const story = Effect.scoped(
   Effect.gen(function* () {

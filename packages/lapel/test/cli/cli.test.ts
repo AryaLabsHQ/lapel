@@ -387,51 +387,61 @@ test("Safari has independent output, cache, registrations and a matching product
   })
 }, 20000)
 
-test("Safari reports blocked installed testing without attributing another browser's proof", () => {
+test("Safari rejects headless dev before startup and needs a live trace session", () => {
   using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
   const project = temp.path
   declareSafari(project)
-  for (const args of [
-    ["dev"],
-    ["trace", "--last"],
-    ["test", "--layer", "browser", "--id", "mark-page"],
-    ["test", "--layer", "toolbar", "--id", "mark-page"],
-  ]) {
-    expect(
-      JSON.parse(run(project, [cli, ...args, "--target", "safari", "--json"], 1)),
-    ).toMatchObject({
-      command: args[0],
-      ok: false,
-      target: "safari",
-      status: "blocked",
-      code: "LAPEL_DRIVER_UNAVAILABLE",
-      next: expect.stringContaining("--target safari"),
-    })
-  }
-  expect(existsSync(join(project, ".lapel"))).toBe(false)
-  const result = JSON.parse(run(project, [cli, "verify", "--all", "--json"], 1))
-  expect(result).toMatchObject({
-    status: "blocked",
+  const failed = (...args: string[]) =>
+    JSON.parse(run(project, [cli, ...args, "--target", "safari", "--json"], 1))
+  expect(failed("dev", "--headless")).toMatchObject({
+    command: "dev",
     ok: false,
-    targets: ["safari"],
-    results: [
-      {
-        target: "safari",
-        status: "blocked",
-        ok: false,
-        browser: null,
-        receipts: [],
-        evidence: [],
-        checks: {
-          typecheck: "passed",
-          build: "passed",
-          archive: "passed",
-          catalog: "passed",
-          safari: "blocked",
-          scenarios: "not-run",
-        },
-        diagnostics: [{ code: "LAPEL_DRIVER_UNAVAILABLE", target: "safari", phase: "safari" }],
-      },
-    ],
+    target: "safari",
+    status: "blocked",
+    code: "LAPEL_SAFARI_HEADLESS",
+    next: expect.stringContaining("--target safari"),
   })
-}, 20000)
+  expect(failed("trace", "--last")).toMatchObject({
+    command: "trace",
+    ok: false,
+    target: "safari",
+    code: "LAPEL_SESSION_UNAVAILABLE",
+    next: expect.stringContaining("--target safari"),
+  })
+  expect(existsSync(join(project, ".lapel"))).toBe(false)
+})
+
+test.if(process.platform !== "darwin")(
+  "Safari reports blocked installation outside macOS",
+  () => {
+    using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
+    const project = temp.path
+    declareSafari(project)
+    const result = JSON.parse(run(project, [cli, "verify", "--all", "--json"], 1))
+    expect(result).toMatchObject({
+      status: "blocked",
+      ok: false,
+      targets: ["safari"],
+      results: [
+        {
+          target: "safari",
+          status: "blocked",
+          ok: false,
+          browser: null,
+          receipts: [],
+          evidence: [],
+          checks: {
+            typecheck: "passed",
+            build: "passed",
+            archive: "passed",
+            catalog: "passed",
+            safari: "blocked",
+            scenarios: "not-run",
+          },
+          diagnostics: [{ code: "LAPEL_DRIVER_UNAVAILABLE", target: "safari", phase: "safari" }],
+        },
+      ],
+    })
+  },
+  20000,
+)
