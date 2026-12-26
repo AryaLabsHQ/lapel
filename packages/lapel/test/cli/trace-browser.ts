@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { appendFileSync } from "node:fs"
 import { join } from "node:path"
-import { pathToFileURL } from "node:url"
 import { Effect } from "effect"
 import { agentProject } from "../../../../tests/agent-project.ts"
 import { build } from "../../src/build/index.ts"
@@ -25,7 +24,7 @@ if(typeof chrome !== "undefined" && chrome.storage?.local){
 }
 `,
 )
-const extension = { ...(await Effect.runPromise(load(entry))), source: pathToFileURL(entry).href }
+const extension = await Effect.runPromise(load(entry))
 const revision = sourceRevision(entry, outdir)
 await Effect.runPromise(
   build(extension, { outdir, publicDir: join(root, "public"), devRevision: revision }),
@@ -55,14 +54,23 @@ const expect = (event: string, id: string) => {
   assert.equal(matching.length, 1, JSON.stringify(observed))
   return matching[0]
 }
-expect("started", id)
+expect("input", "ClickedCopy")
+assert.equal(expect("started", id)?.root, true)
+const action = report.events.filter((e) => e.event === "ok" && e.id === "Page/ReadPage")
+assert.deepEqual(
+  action.map((e) => [e.host, e.kind]),
+  [
+    ["content", "action"],
+    ["popup", "rpc"],
+    ["popup", "binding"],
+  ],
+)
+expect("started", "Binding/CopyAndSave")
+assert.equal(expect("failed", "Binding/CopyAndSave")?.reason, "WriteFailed")
 assert.equal(expect("attempt", "Clipboard/write")?.host, "popup")
 expect("ok", "Clipboard/write")
 assert.equal(expect("failed", "Storage/lastClip/write")?.reason, "WriteFailed")
 assert.equal(expect("message", "Copied")?.saved, false)
-assert.ok(
-  report.events.some((e) => e.host === "content" && e.id === "Page/ReadPage" && e.event === "ok"),
-)
 expect("settled", id)
 assert.doesNotMatch(
   JSON.stringify(report),

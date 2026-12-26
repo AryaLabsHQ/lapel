@@ -222,14 +222,11 @@ export function make<const U extends Uses<never>, Args extends readonly unknown[
   },
 ): Handle<Allowed<U>, (...args: Args) => Effect.Effect<A, E>> {
   // A composite is available exactly where all its dependencies resolve.
-  return composite(
-    `Binding/${id}`,
-    ["popup", "content"],
-    spec.uses,
-    (resolved) =>
-      (...args: Args) =>
-        spec.run(resolved, ...args),
-  )
+  const name = `Binding/${id}`
+  return composite(name, ["popup", "content"], spec.uses, (resolved) => {
+    const run = (...args: Args) => spec.run(resolved, ...args)
+    return globalThis.__LAPEL_TRACE__?.binding(name, run) ?? run
+  })
 }
 
 /** Keep the reason even when another route already requested the permission. */

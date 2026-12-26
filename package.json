@@ -8,7 +8,7 @@
     "examples/*"
   ],
   "scripts": {
-    "test:dev": "bun packages/lapel/test/cli/dev/browser.ts && bun packages/lapel/test/cli/browser.ts && bun packages/lapel/test/cli/tests-browser.ts",
+    "test:dev": "bun packages/lapel/test/cli/dev/browser.ts && bun packages/lapel/test/cli/browser.ts && bun packages/lapel/test/cli/tests-browser.ts && bun packages/lapel/test/cli/trace-browser.ts && bun packages/lapel/test/cli/verify-browser.ts && bun tests/benchmark.ts 1",
     "bench:agent": "bun tests/benchmark.ts",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun run lint && bun run test",

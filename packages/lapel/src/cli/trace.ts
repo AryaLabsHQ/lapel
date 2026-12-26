@@ -2,7 +2,13 @@ import { Option, Schema } from "effect"
 import type { BrowserContext } from "playwright"
 import { requestTrace, sessionStatus } from "./dev/client.ts"
 import { Diagnostic } from "./protocol.ts"
-import { TraceContext, TraceEvent, type TraceReport, tracePrefix } from "./trace-protocol.ts"
+import {
+  maxTraceEvents,
+  TraceContext,
+  TraceEvent,
+  type TraceReport,
+  tracePrefix,
+} from "./trace-protocol.ts"
 
 const decode = Schema.decodeUnknownOption(Schema.Union([TraceEvent, TraceContext]), {
   onExcessProperty: "error",
@@ -29,18 +35,26 @@ export function traceBuffer() {
       run = { events: [], truncated: false }
       runs.set(event.trace, run)
     }
-    if (event.root) run.started = time
-    if (run.events.length < 256) run.events.push({ time, event })
-    else run.truncated = true
+    if (event.root) {
+      if (run.started !== undefined) return
+      run.started = time
+    }
+    if (run.events.length === maxTraceEvents) {
+      run.truncated = true
+      // The root can arrive after events buffered by a different Chrome target.
+      if (!event.root) return
+      run.events.pop()
+    }
+    run.events.push({ time, event })
   }
   function last(): TraceReport | null {
     // A long-running command finishing after a newer one must not steal --last.
     const [run] = [...runs.values()].sort((a, b) => (b.started ?? 0) - (a.started ?? 0))
     if (run?.started === undefined) return null
     const events = run.events.sort((a, b) => a.time - b.time).map(({ event }) => event)
-    const [first] = events
-    if (!first) return null
-    return { trace: first.trace, revision: first.revision, events, truncated: run.truncated }
+    const root = events.find((e) => e.root)
+    if (!root) return null
+    return { trace: root.trace, revision: root.revision, events, truncated: run.truncated }
   }
   return { record, last, contexts: () => [...contexts.values()] }
 }

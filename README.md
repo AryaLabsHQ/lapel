@@ -17,6 +17,18 @@ bun lapel build
 
 See the [tooling guide](docs/tooling.md) for live reload in an isolated Chrome profile, public assets and reproducible ZIPs.
 
+## Check an edit
+
+Use the [agent guide](docs/agent.md) to find a resource, see which tests and permissions an edit affects, and follow a command across the popup and page. From the extension directory run
+
+```sh
+bun lapel api Chrome.ContentScript --json
+bun lapel inspect --json
+bun lapel check --changed --json
+```
+
+The first check establishes a baseline. Run it again after editing. With [development mode](docs/dev.md) running, Lapel can reuse the plan for the revision Chrome accepted. Finish with [clean verification](docs/verification.md) in a separate browser profile.
+
 ## Try the shortcut
 
 Use Bun 1.5.0 from `.bun-version`. From the repository root run
@@ -90,4 +102,4 @@ Install Chrome for Testing with `bunx playwright install --with-deps --no-shell 
 - `test:browser` restarts the extension worker, exercises cold and warm shortcuts and checks which actions accept messages.
 - `test:runtime` covers popup and overlay lifetimes, storage upgrades, frame targeting and navigation during delivery.
 - `test:markdown` extracts a fresh ZIP and exercises the installed popup, menus, picker, clipboard, storage and download.
-- `test:dev` exercises development reload and the generated starter in Chrome. It also typechecks and builds the runtime guide outside the workspace.
+- `test:dev` exercises development reload and the generated starter in Chrome. It also builds the runtime guide outside the workspace, traces a failed save and verifies a fresh Markdown It ZIP and its registered tests.

@@ -4,14 +4,17 @@ import { join } from "node:path"
 import { Effect, Option, Schema } from "effect"
 import { Command, Component, MessageLog, UiSchema } from "effect/ui"
 import { TestHost } from "effect/ui/testing"
+import { agentProject } from "../../../../tests/agent-project.ts"
+import { invokeLocal } from "../../src/browser/invoke.ts"
 import { installTrace } from "../../src/browser/trace.ts"
 import { build } from "../../src/build/index.ts"
 import { listen } from "../../src/cli/dev/ipc.ts"
+import { load } from "../../src/cli/load.ts"
 import { lastTrace, traceBuffer } from "../../src/cli/trace.ts"
-import { tracePrefix } from "../../src/cli/trace-protocol.ts"
-import { Extension } from "../../src/index.ts"
+import { maxTraceEvents, TraceReport, tracePrefix } from "../../src/cli/trace-protocol.ts"
 import { Reply, Request } from "../../src/protocol.ts"
-import { Panel } from "../popup/panel.ts"
+import table from "../panel/page.ts"
+import { Page } from "../panel/resources.ts"
 
 const revision = "1".repeat(64)
 const secret = "PRIVATE_CANARY"
@@ -109,6 +112,27 @@ test("native command, nested effects and a partial save share a trace without lo
   expect(observation.lines.join("")).not.toContain(secret)
 })
 
+test("a sibling runs through its own endpoint without a document RPC", async () => {
+  using observation = capture()
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "__LAPEL_TRACE__")
+  const action = table.actions[Page.Read.id]
+  if (!action) throw new Error("Missing Read action")
+  const endpoints = new Map([[Page.Read.id, action.endpoint([])]])
+  try {
+    globalThis.__LAPEL_TRACE__ = installTrace({ host: "content", revision })
+    const value = await Effect.runPromise(invokeLocal(Page.Read.rpc, endpoints, undefined))
+    expect(value).toBe("private page implementation")
+    expect(observation.lines.join("")).not.toContain(value)
+    expect(observation.buffer.last()?.events.map((e) => [e.kind, e.id, e.event])).toEqual([
+      ["binding", "Page/Read", "started"],
+      ["binding", "Page/Read", "ok"],
+    ])
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "__LAPEL_TRACE__", previous)
+    else Reflect.deleteProperty(globalThis, "__LAPEL_TRACE__")
+  }
+})
+
 test("a slower operation cannot mix its events into the latest command", async () => {
   using observation = capture()
   const trace = installTrace({ host: "popup", revision })
@@ -168,23 +192,67 @@ test("a dev envelope is strict, and arbitrary events and causes stay private", a
   expect(observation.lines.join("")).not.toContain(secret)
 })
 
+test("only coherent, bounded operations pass the IPC trace schema", () => {
+  const buffer = traceBuffer()
+  const trace = "a".repeat(32)
+  const start = {
+    trace,
+    host: "popup",
+    kind: "binding",
+    event: "started",
+    id: "Binding/Copy",
+    revision,
+    root: true,
+  }
+  for (const invalid of [
+    { event: "ok" },
+    { saved: true },
+    { reason: "Failure" },
+    { event: "attempt" },
+    { kind: "message" },
+  ])
+    buffer.record({ ...start, ...invalid }, 1)
+  expect(buffer.last()).toBeNull()
+  const child = {
+    trace,
+    host: "content",
+    kind: "action",
+    event: "started",
+    id: "Page/ReadPage",
+    revision: "2".repeat(64),
+  }
+  for (let i = 0; i < maxTraceEvents + 1; i++) buffer.record(child, i + 2)
+  buffer.record(start, 1)
+  buffer.record(start, 1000)
+  const report = buffer.last()
+  expect(report?.truncated).toBe(true)
+  expect(report?.events).toHaveLength(maxTraceEvents)
+  expect(report?.revision).toBe(revision)
+  const valid = Schema.is(TraceReport)
+  expect(valid(report)).toBe(true)
+  expect(valid({ ...report, events: [start, { ...child, trace: "b".repeat(32) }] })).toBe(false)
+  expect(valid({ ...report, events: [child] })).toBe(false)
+  expect(valid({ ...report, events: [start, start] })).toBe(false)
+})
+
 test("dev tracing changes no permissions, and production builds are byte identical around a dev build", async () => {
-  using tmp = mkdtempDisposableSync(join(import.meta.dir, "trace-"))
-  const outdir = join(tmp.path, "dist")
-  const extension = Extension.make("Demo", { name: "Trace", version: "1" }, Panel)
-  const production = await Effect.runPromise(build(extension, { outdir }))
-  const bundles = ["popup.js", ...production.scripts.map((script) => script.file)]
+  using project = agentProject()
+  const outdir = join(project.path, "dist")
+  const options = { outdir, publicDir: join(project.path, "public") }
+  const extension = await Effect.runPromise(load(join(project.path, "extension.ts")))
+  const production = await Effect.runPromise(build(extension, options))
+  const bundles = ["worker.js", "popup.js", ...production.scripts.map((script) => script.file)]
   const read = (file: string) => readFileSync(join(outdir, file), "utf8")
   const before = bundles.map(read)
   for (const source of before) expect(source).not.toMatch(/__LAPEL_|lapel:dev:|lapel\/DevRequest/)
-  const dev = await Effect.runPromise(build(extension, { outdir, devRevision: revision }))
+  const dev = await Effect.runPromise(build(extension, { ...options, devRevision: revision }))
   expect(dev.manifest).toEqual(production.manifest)
   for (const source of bundles.map(read)) {
     expect(source).toContain(revision)
     expect(source).toContain(tracePrefix)
     expect(source).not.toContain(import.meta.dir)
   }
-  await Effect.runPromise(build(extension, { outdir }))
+  await Effect.runPromise(build(extension, options))
   expect(bundles.map(read)).toEqual(before)
 })
 
