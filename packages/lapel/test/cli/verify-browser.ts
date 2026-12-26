@@ -140,10 +140,10 @@ assert.deepEqual(standalone.scenarios, [
     name: "ReadPage",
     status: "passed",
     steps: [
-      { op: "page.open", mode: "fixture" },
-      { op: "popup.open", mode: "browser", resource: "Panel" },
-      { op: "popup.expectText", mode: "browser" },
-      { op: "popup.close", mode: "browser" },
+      { op: "page.open", mode: "fixture", mechanism: "fixture" },
+      { op: "popup.open", mode: "browser", mechanism: "cdp", resource: "Panel" },
+      { op: "popup.expectText", mode: "browser", mechanism: "cdp" },
+      { op: "popup.close", mode: "browser", mechanism: "cdp" },
     ],
   },
 ])

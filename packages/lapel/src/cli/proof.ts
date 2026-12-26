@@ -32,7 +32,7 @@ export function requirements({ nodes }: Inspection, plan: VerificationPlan) {
   return result
 }
 
-// Receipts are generated in this invocation. A group cannot earn credit by
+// Local and runner observations are validated before grading. A group cannot earn credit by
 // passing a different registration, dropping cases or returning zero attempts.
 export function receiptStatus(
   receipt: TestReceipt,
@@ -58,6 +58,10 @@ export function receiptStatus(
   return scenarios.every((scenario) => scenario.steps.length) ? "passed" : "incomplete"
 }
 
+function native({ mode, mechanism }: Scenario["steps"][number]) {
+  return mode === "native" && mechanism === "x11"
+}
+
 export function receiptGrade(receipt: TestReceipt): Grade {
   if (receipt.layer === "chrome" || receipt.layer === "toolbar") return "browser-triggered"
   if (receipt.layer !== "browser") return "simulated"
@@ -66,7 +70,7 @@ export function receiptGrade(receipt: TestReceipt): Grade {
   if (
     steps.some(
       (step) =>
-        step.mode === "native" &&
+        native(step) &&
         (step.op === "keyboard.press" || step.op === "menu.choose" || step.op === "popup.open"),
     )
   )
@@ -83,13 +87,14 @@ function observation({ id, required }: Requirement, { steps }: Scenario) {
   // Freeze the last known state at the trigger. Two assertions after it prove nothing.
   let probes = new Map<number, boolean>()
   let before = new Map<number, boolean>()
-  for (const { op, mode, resource, probe } of steps) {
+  for (const step of steps) {
+    const { op, mode, resource, probe } = step
     if (op === "keyboard.press" || op === "menu.choose" || op === "popup.open") {
       before = probes
       probes = new Map()
       grade =
         op === required && resource === id
-          ? mode === "native"
+          ? native(step)
             ? "native-input"
             : popup && mode === "browser"
               ? "browser-triggered"
@@ -115,7 +120,7 @@ function observation({ id, required }: Requirement, { steps }: Scenario) {
       probes.set(probe, present)
     } else if (
       grade &&
-      ((op === "clipboard.expectText" && mode === "native") ||
+      ((op === "clipboard.expectText" && native(step)) ||
         ((op === "storage.expect" || op === "storage.expectFields") && mode === "browser") ||
         (popup && op === "popup.expectText" && mode === "browser"))
     ) {

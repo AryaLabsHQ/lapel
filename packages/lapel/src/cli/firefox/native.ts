@@ -1,7 +1,8 @@
 import { Schema } from "effect"
 import { type BrowserStep, matchesStorage } from "../../testing/protocol.ts"
-import type { Menus, ScenarioDriver } from "../browser-driver.ts"
+import type { Menus, ScenarioDriver, StepObservation } from "../browser-driver.ts"
 import { shortcutKeys } from "../native-display.ts"
+import * as Observation from "../observations.ts"
 import type { Firefox } from "./launch.ts"
 import { observe, openPage, Point } from "./page.ts"
 
@@ -273,25 +274,25 @@ export async function scenario(
         await page?.[Symbol.asyncDispose]()
       }
     },
-    async step(step): Promise<number | undefined> {
+    async step(step): Promise<StepObservation> {
       if (step.op === "page.open") {
         if (page) throw new Error("Fixture already open")
         page = await openPage(firefox, step.html)
-        return
+        return Observation.fixture
       }
       if (!page) throw new Error("Expected Firefox fixture page")
       await page.verify()
       switch (step.op) {
         case "page.navigate":
           await page.navigate(step.html)
-          return
+          return Observation.fixture
         case "page.selectText":
           await ui.waitForPage(page)
           await page.locate(step)
-          return
+          return Observation.fixture
         case "page.expectAttached":
         case "page.expectAbsent":
-          return page.probe(step)
+          return { ...Observation.bidi, probe: await page.probe(step) }
         case "page.click":
         case "menu.choose": {
           if (
@@ -303,23 +304,23 @@ export async function scenario(
           const { x, y } = Schema.decodeUnknownSync(Point)(await page.locate(step))
           if (step.op === "menu.choose") await ui.menu(page, step.menu, x, y)
           else await ui.click(page, x, y)
-          return
+          return Observation.x11
         }
         case "keyboard.press":
           await ui.shortcut(page, step.command, step.keys)
-          return
+          return Observation.x11
         case "background.terminate":
           await ui.terminate()
-          return
+          return Observation.bidi
         case "background.expectRunning":
           await ui.running()
-          return
+          return Observation.bidi
         case "popup.open":
           await ui.openPopup(page)
-          return
+          return Observation.x11
         case "popup.close":
           await ui.closePopup()
-          return
+          return Observation.bidi
         case "popup.click":
         case "popup.expectText": {
           const expression = `(${popupTarget})(${JSON.stringify(step)})`
@@ -331,18 +332,18 @@ export async function scenario(
           if (step.op === "popup.click") {
             await ui.clickPopup(result)
           }
-          return
+          return Observation.webdriver
         }
         case "clipboard.expectText":
           await observe(step.op, async () => {
             const actual = await ui.display.clipboard()
             return step.contains ? actual.includes(step.text) : actual === step.text
           })
-          return
+          return Observation.x11
         case "storage.expect":
         case "storage.expectFields":
           await observe(step.op, async () => matchesStorage(step, await ui.readStorage(step.key)))
-          return
+          return Observation.bidi
       }
     },
   }

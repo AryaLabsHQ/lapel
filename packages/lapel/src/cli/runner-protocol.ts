@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 import { Result, Schema, SemVer } from "effect"
 import { BrowserOperation } from "../testing/protocol.ts"
 import { needsNative } from "./browser-driver.ts"
+import { validObservation } from "./observations.ts"
 import { appliesTo, TargetName, type TestRef } from "./protocol.ts"
 import { TestReceipt } from "./tests.ts"
 import { Revision } from "./trace-protocol.ts"
@@ -72,38 +73,10 @@ function supported({ target, version }: Browser) {
 }
 
 type Scenario = NonNullable<TestReceipt["scenarios"]>[number]
-type Step = Scenario["steps"][number]
 type Resources = ReadonlyMap<string, string>
 const isFailure = Schema.is(
   Schema.Union([BrowserOperation, Schema.Literals(["session", "effect", "trigger", "assertion"])]),
 )
-
-function mode(op: BrowserOperation, target: Browser["target"]): Step["mode"] {
-  switch (op) {
-    case "keyboard.press":
-    case "menu.choose":
-    case "clipboard.expectText":
-      return "native"
-    case "popup.open":
-      return target === "firefox" ? "native" : "browser"
-    case "popup.click":
-      return target === "firefox" ? "browser" : "fixture"
-    case "page.open":
-    case "page.navigate":
-    case "page.selectText":
-      return "fixture"
-    case "page.click":
-    case "page.expectAttached":
-    case "page.expectAbsent":
-    case "popup.expectText":
-    case "popup.close":
-    case "background.terminate":
-    case "background.expectRunning":
-    case "storage.expect":
-    case "storage.expectFields":
-      return "browser"
-  }
-}
 
 const triggers = {
   "keyboard.press": "Browser.Command",
@@ -120,12 +93,9 @@ function validScenario(scenario: Scenario, test: TestRef, browser: Browser, reso
   let triggered = false
   let asserted = false
   for (const [index, step] of steps.entries()) {
-    const { op, resource, probe } = step
+    const { op, resource } = step
     if ((op === "page.open") !== (index === 0)) return false
-    if (!test.uses.includes(op.split(".")[0] ?? "") || step.mode !== mode(op, browser.target))
-      return false
-    if (step.mode === "native" && !browser.native) return false
-    if ((op === "page.expectAttached" || op === "page.expectAbsent") !== (probe !== undefined))
+    if (!test.uses.includes(op.split(".")[0] ?? "") || !validObservation(browser, step))
       return false
     if (op === "keyboard.press" || op === "menu.choose" || op === "popup.open") {
       if (resource !== test.id || resources.get(resource) !== triggers[op]) return false
@@ -135,6 +105,10 @@ function validScenario(scenario: Scenario, test: TestRef, browser: Browser, reso
     } else if (resource !== undefined) return false
     if (triggered && op.includes(".expect")) asserted = true
   }
+  if (status === "blocked")
+    return (
+      Schema.is(BrowserOperation)(failedStep) && test.uses.includes(failedStep.split(".")[0] ?? "")
+    )
   if (status === "failed") return isFailure(failedStep)
   return status === "passed" && failedStep === undefined && asserted
 }

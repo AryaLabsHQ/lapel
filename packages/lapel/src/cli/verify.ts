@@ -365,11 +365,18 @@ export async function verify(
           break
         }
         if (status === "blocked") {
+          const operation = receipt.scenarios?.find(
+            (scenario) => scenario.status === "blocked",
+          )?.failedStep
           diagnostics.push({
             code: "VerifyBlocked",
             phase,
             resource: id,
-            message: "Native input is unavailable in this browser session.",
+            ...(operation && { field: operation }),
+            message:
+              operation && operation !== "display"
+                ? `The isolated browser cannot perform ${operation}.`
+                : "Native input is unavailable in this browser session.",
             next: nativeSetup,
           })
         } else if (status !== "passed") {

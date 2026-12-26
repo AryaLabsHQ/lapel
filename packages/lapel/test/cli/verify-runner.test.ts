@@ -73,6 +73,7 @@ function fixture() {
           job, args, cwd:process.cwd(), inherited:process.env.RUNNER_CANARY
         })+"\\n")
         const entry = ${JSON.stringify(entry)}
+        const probe = job.target === "firefox" ? "bidi" : "playwright"
         const reply = JSON.stringify({
           job, status:"executed", platform:"linux",
           browser:{target:job.target,version:"153.0",native:true},
@@ -80,10 +81,10 @@ function fixture() {
             id:"mark-page", layer:"browser", revision:job.revision,
             attempted:1, passed:1, failed:0, failedCases:[], stale:false,
             scenarios:[{name:"OutlinePage", status:"passed", steps:[
-              {op:"page.open",mode:"fixture"},
-              {op:"page.expectAbsent",mode:"browser",probe:1},
-              {op:"keyboard.press",mode:"native",resource:"mark-page"},
-              {op:"page.expectAttached",mode:"browser",probe:1}
+              {op:"page.open",mode:"fixture",mechanism:"fixture"},
+              {op:"page.expectAbsent",mode:"browser",mechanism:probe,probe:1},
+              {op:"keyboard.press",mode:"native",mechanism:"x11",resource:"mark-page"},
+              {op:"page.expectAttached",mode:"browser",mechanism:probe,probe:1}
             ]}]
           }]
         })
@@ -198,6 +199,27 @@ test("changing the workspace lockfile invalidates proof even without source drif
   expect(p.jobs()[0].job.toolchain.lockfileSha256).toBe(Bun.SHA256.hash("{}", "hex"))
 })
 
+test("a blocked driver operation retains its exact step and no evidence credit", () => {
+  using p = fixture()
+  const adapter = p.adapter(`
+    const message = JSON.parse(reply)
+    const receipt = message.receipts[0]
+    Object.assign(receipt, { passed:0, failed:1, failedCases:[1] })
+    const scenario = receipt.scenarios[0]
+    Object.assign(scenario, { status:"blocked", failedStep:"keyboard.press", steps:scenario.steps.slice(0,2) })
+    console.log(JSON.stringify(message))
+  `)
+  expect(p.verify(adapter, 1)).toMatchObject({
+    status: "blocked",
+    diagnostics: [{ code: "VerifyBlocked", phase: "scenarios", field: "keyboard.press" }],
+    receipts: [
+      { status: "blocked", scenarios: [{ status: "blocked", failedStep: "keyboard.press" }] },
+    ],
+    evidence: [{ status: "blocked", grade: "not-run" }],
+  })
+  expect(p.jobs()).toHaveLength(1)
+})
+
 test("a previous successful reply cannot be reused even for identical source and selection", () => {
   using p = fixture()
   const saved = JSON.stringify(p.saved)
@@ -288,6 +310,7 @@ test.each([
   ["nonzero exit", "console.log(reply); process.exitCode = 3"],
   ["oversized output", 'console.log(reply + " ".repeat(1024*1024))'],
   ["mismatched OS", 'console.log(JSON.stringify({...JSON.parse(reply),platform:"darwin"}))'],
+  ["another browser's driver", 'console.log(reply.replaceAll("playwright","bidi"))'],
 ] as const)("rejects %s without retrying or awarding partial credit", (_, script) => {
   using p = fixture()
   expect(p.verify(p.adapter(script), 1)).toMatchObject({

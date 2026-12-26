@@ -69,7 +69,9 @@ The focused command runs every browser scenario for the command ID. A developmen
 
 Keep actions sequential within a scenario. Pair every trigger with a visible result in that scenario before another trigger or navigation. For example, a keyboard press followed by a clipboard check establishes input and output together. A test that only sends keys supplies no output evidence.
 
-Read each step’s `mode` to see how the driver exercised it. Both browsers use native input for shortcuts and menus. Selecting text in a fixture is simulated. Firefox opens the popup with a native toolbar click and activates controls inside it through WebDriver. Chrome opens the popup through its debugging protocol and uses a fixture click inside it. A popup opening does not establish how a control was activated.
+Read each step’s `mode` and `mechanism` together. In the Linux runner, `x11` identifies input or clipboard observations on an isolated display. Chrome and Firefox use it for shortcuts and menus. Selecting text in a fixture is simulated. Firefox opens the popup with a native toolbar click and activates controls inside it through WebDriver. Chrome opens the popup through its debugging protocol (`cdp`) and uses a fixture click inside it. A popup opening does not establish how a control was activated.
+
+If a driver cannot perform a requested operation, the scenario reports `blocked` with the operation in `failedStep`. The earlier steps remain visible. A blocked scenario cannot establish the trigger’s outcome.
 
 A system clipboard check establishes the final value. Use a separate [toolbar fixture](agent.md#register-tests) to count write attempts. The fixture intercepts the clipboard writer even when the browser opens a real popup.
 

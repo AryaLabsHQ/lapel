@@ -33,10 +33,15 @@ const shortcut = {
   name: "Shortcut",
   uses: ["page", "keyboard", "clipboard", "storage"],
 }
-const page = { op: "page.open", mode: "fixture" } as const
-const key = { op: "keyboard.press", mode: "native", resource: "Copy" } as const
-const clipboard = { op: "clipboard.expectText", mode: "native" } as const
-const storage = { op: "storage.expectFields", mode: "browser", resource: "Storage/key" }
+const page = { op: "page.open", mode: "fixture", mechanism: "fixture" } as const
+const key = { op: "keyboard.press", mode: "native", mechanism: "x11", resource: "Copy" } as const
+const clipboard = { op: "clipboard.expectText", mode: "native", mechanism: "x11" } as const
+const storage = {
+  op: "storage.expectFields",
+  mode: "browser",
+  mechanism: "playwright",
+  resource: "Storage/key",
+}
 const scenario = { name: shortcut.name, status: "passed", steps: [page, key, clipboard] } as const
 const success = {
   ...receipt({ ...shortcut, entry: file, revision }, [true]),
@@ -113,7 +118,7 @@ test("the host binds every reply to the request and rejects extra data at each n
 })
 
 test("only a matching trigger and later assertion can pass a registered browser scenario", () => {
-  const probe = { op: "page.expectAttached", mode: "browser", probe: 1 }
+  const probe = { op: "page.expectAttached", mode: "browser", mechanism: "playwright", probe: 1 }
   const check = (fields: object) =>
     decode({ ...reply, receipts: [{ ...success, scenarios: [{ ...scenario, ...fields }] }] })
   expect(check({ steps: [page, key, storage, probe] }).status).toBe("executed")
@@ -128,18 +133,22 @@ test("only a matching trigger and later assertion can pass a registered browser 
     [],
     [key, clipboard],
     [page, key],
+    [page, { ...key, mechanism: "webdriver" }, clipboard],
+    [page, { ...key, mechanism: "macos" }, clipboard],
+    [page, { ...key, mechanism: undefined }, clipboard],
+    [page, key, { ...clipboard, mechanism: "fixture" }],
     [page, clipboard, key],
     [page, page, key, clipboard],
     [page, { ...key, resource: "Other" }, clipboard],
-    [page, { ...key, mode: "fixture" }, clipboard],
-    [page, key, { ...clipboard, mode: "browser" }],
+    [page, { ...key, mode: "fixture", mechanism: "fixture" }, clipboard],
+    [page, key, { ...clipboard, mode: "browser", mechanism: "playwright" }],
     [page, key, { ...clipboard, resource: "private" }],
     [page, key, { ...clipboard, probe: 1 }],
     [page, key, { ...clipboard, value: "private" }],
     [page, key, { ...storage, resource: "Storage/unknown" }],
     [page, key, { ...storage, resource: "Copy" }],
-    [page, key, { op: "page.expectAttached", mode: "browser" }],
-    [page, key, { op: "popup.expectText", mode: "browser" }],
+    [page, key, { op: "page.expectAttached", mode: "browser", mechanism: "playwright" }],
+    [page, key, { op: "popup.expectText", mode: "browser", mechanism: "playwright" }],
     [page, key, ...Array(255).fill(clipboard)],
   ])
     expect(() => check({ steps })).toThrow(invalid)
@@ -183,14 +192,19 @@ test("native popup observations differ from fixture input, and missing Firefox d
   const firefoxJob = { ...job, target: "firefox" } as const
   const firefox = { target: "firefox", version: "153.0", native: true }
   const panel = { ...shortcut, id: "Panel", uses: ["page", "popup"] }
-  const open = { op: "popup.open", resource: "Panel", mode: "native" }
-  const click = { op: "popup.click", mode: "browser" }
-  const text = { op: "popup.expectText", mode: "browser" }
+  const open = { op: "popup.open", resource: "Panel", mode: "native", mechanism: "x11" }
+  const click = { op: "popup.click", mode: "browser", mechanism: "webdriver" }
+  const text = { op: "popup.expectText", mode: "browser", mechanism: "webdriver" }
   const popup = (steps: unknown[]) => [
     { ...success, id: panel.id, scenarios: [{ ...scenario, steps }] },
   ]
   const native = popup([page, open, click, text])
-  const chrome = popup([page, { ...open, mode: "browser" }, { ...click, mode: "fixture" }, text])
+  const chrome = popup([
+    page,
+    { ...open, mode: "browser", mechanism: "cdp" },
+    { ...click, mode: "fixture", mechanism: "fixture" },
+    { ...text, mechanism: "cdp" },
+  ])
   const check = (receipts: unknown[], fields = {}) =>
     decode(
       { ...reply, job: firefoxJob, browser: { ...firefox, ...fields }, receipts },
