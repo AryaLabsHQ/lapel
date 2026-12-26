@@ -14,8 +14,9 @@ declare const browser: {
   }
 }
 
+let sequence = 0
 function observe(data: Observation["data"]): Observation {
-  return { _tag: "lapel/SafariObservation", time: Date.now(), data }
+  return { _tag: "lapel/SafariObservation", time: Date.now(), sequence: sequence++, data }
 }
 
 // An isolated content world never receives the session key or contacts loopback.
@@ -40,13 +41,23 @@ export function safariTrace(nonce: string, relay: boolean) {
     const body = new Uint8Array(ivBytes + sealed.byteLength)
     body.set(iv)
     body.set(new Uint8Array(sealed), ivBytes)
-    await fetch(`http://127.0.0.1:${port}/trace`, {
-      method: "POST",
-      body,
-      credentials: "omit",
-      redirect: "error",
-      referrerPolicy: "no-referrer",
-    })
+    const post = () =>
+      fetch(`http://127.0.0.1:${port}/trace`, {
+        method: "POST",
+        body,
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+      })
+    try {
+      await post()
+    } catch {
+      // Retry only the worker's startup notice after a transient network
+      // failure. The sink deduplicates this identical encrypted packet.
+      if (item.data.host !== "worker" || "trace" in item.data) return
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      await post()
+    }
   }
 
   if (relay) {

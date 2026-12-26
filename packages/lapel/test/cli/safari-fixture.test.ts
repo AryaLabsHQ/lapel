@@ -48,9 +48,7 @@ test("only same-extension content metadata travels through the authenticated Saf
   const script = result.outputs[0]
   if (!script) throw new Error("Missing Safari world")
   const packets: Request[] = []
-  const first = Promise.withResolvers<Request>()
-  const second = Promise.withResolvers<Request>()
-  const third = Promise.withResolvers<Request>()
+  let next = Promise.withResolvers<Request>()
   const child: TraceEvent = {
     host: "content",
     revision,
@@ -86,15 +84,13 @@ test("only same-extension content metadata travels through the authenticated Saf
       fetch: async (url: string, init: RequestInit) => {
         const packet = new Request(url, init)
         packets.push(packet)
-        if (packets.length === 1) first.resolve(packet)
-        else if (packets.length === 2) second.resolve(packet)
-        else third.resolve(packet)
+        next.resolve(packet)
         return new Response(null, { status: 204 })
       },
     }),
   )
   if (!receive || !observation || typeof observation !== "object") throw new Error("Missing relay")
-  const packet = await first.promise
+  const packet = await next.promise
   const [port, key] = sink.nonce.split(":")
   expect(packet.url).toBe(`http://127.0.0.1:${port}/trace`)
   expect(packet.method).toBe("POST")
@@ -116,12 +112,13 @@ test("only same-extension content metadata travels through the authenticated Saf
   expect(sink.last()?.events).toEqual([root])
 
   const sender = { id: runtime.id, tab: { id: 1 } }
+  next = Promise.withResolvers<Request>()
   receive(observation, { ...sender, id: "foreign" })
   receive(observation, { id: runtime.id })
   receive({ ...observation, data: root }, sender)
   receive({ ...observation, data: { ...child, url: "private" } }, sender)
   receive(observation, sender)
-  const forwarded = new Uint8Array(await (await second.promise).arrayBuffer())
+  const forwarded = new Uint8Array(await (await next.promise).arrayBuffer())
   await post(packet.url, forwarded)
   await post(packet.url, forwarded)
   expect(sink.last()?.events).toEqual([root, child])
@@ -129,9 +126,17 @@ test("only same-extension content metadata travels through the authenticated Saf
 
   // A static invocation starts an independent action, unlike a popup request.
   const direct = { ...child, trace: "b".repeat(32), root: true } as const
-  receive({ ...observation, data: direct, time: Date.now() + 1 }, sender)
-  await post(packet.url, new Uint8Array(await (await third.promise).arrayBuffer()))
-  expect(sink.last()?.events).toEqual([direct])
+  const done = { ...child, trace: direct.trace, event: "ok" } as const
+  const time = Date.now() + 1
+  for (const [data, sequence] of [
+    [done, 3],
+    [direct, 2],
+  ] as const) {
+    next = Promise.withResolvers<Request>()
+    receive({ ...observation, data, time, sequence }, sender)
+    await post(packet.url, new Uint8Array(await (await next.promise).arrayBuffer()))
+  }
+  expect(sink.last()?.events).toEqual([direct, done])
 })
 
 test("Safari dev keys stay in extension hosts and traces add no release code or permissions", async () => {
@@ -171,4 +176,43 @@ test("Safari dev keys stay in extension hosts and traces add no release code or 
     expect(text).not.toContain(sink.nonce)
     expect(text).not.toContain("http://127.0.0.1:")
   }
+
+  // Start the real generated event page without a browser. A transient
+  // failure may resend the same sealed context, never a command.
+  const listeners: string[] = []
+  const event = (name: string) => ({ addListener: () => listeners.push(name) })
+  const posted = Promise.withResolvers<void>()
+  const bodies: Uint8Array[] = []
+  new Script(read("worker.js")).runInContext(
+    createContext({
+      browser: {
+        commands: { onCommand: event("command") },
+        contextMenus: {
+          onClicked: event("menu"),
+          removeAll: async () => {},
+          create: (_item: unknown, done: () => void) => done(),
+        },
+        runtime: { onMessage: event("relay"), onInstalled: event("install") },
+      },
+      atob,
+      crypto,
+      TextEncoder,
+      queueMicrotask,
+      setTimeout,
+      clearTimeout,
+      fetch: async (url: string, init: RequestInit) => {
+        bodies.push(new Uint8Array(await new Request(url, init).arrayBuffer()))
+        if (bodies.length === 1) throw new Error("network unavailable")
+        const response = await fetch(url, { ...init, headers: { origin }, proxy: false })
+        posted.resolve()
+        return response
+      },
+    }),
+  )
+  expect(listeners).toEqual(expect.arrayContaining(["command", "menu", "relay"]))
+  await posted.promise
+  expect(bodies).toHaveLength(2)
+  expect(bodies[0]).toEqual(bodies[1])
+  expect(sink.contexts()).toEqual([{ host: "worker", revision }])
+  expect(sink.last()).toBeNull()
 })

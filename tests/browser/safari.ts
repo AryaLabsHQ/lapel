@@ -19,6 +19,22 @@ const cwd = project.path
 const entry = join(cwd, "extension.ts")
 const cli = resolve(import.meta.dir, "../../node_modules/.bin/lapel")
 const flags = ["--target", "safari", "--json"]
+const requireWorker = process.env.LAPEL_TEST_SAFARI_TRACE === "1"
+
+async function observeWorker(revision: string) {
+  const deadline = performance.now() + 8_000
+  for (;;) {
+    const session = await sessionStatus(entry, "safari")
+    assert.ok(session, "Safari dev session ended while waiting for the worker")
+    const current = session.contexts.some((c) => c.host === "worker" && c.revision === revision)
+    if (current || !requireWorker || performance.now() >= deadline) {
+      console.log("Safari trace contexts", JSON.stringify(session.contexts))
+      if (requireWorker) assert.ok(current, `No authenticated Safari worker for ${revision}`)
+      return
+    }
+    await Bun.sleep(100)
+  }
+}
 
 function run(exit: number, ...args: string[]) {
   const result = Bun.spawnSync([process.execPath, cli, ...args, ...flags], {
@@ -98,6 +114,7 @@ try {
   const check = run(0, "check", "--changed")
   assert.equal(check.planOrigin, "dev")
   assert.equal(check.session.loaded, loaded.loaded)
+  await observeWorker(loaded.loaded)
   const edit = readFileSync(entry, "utf8").replace("Markdown It", "Markdown It Reloaded")
   assert.ok(edit.includes("Markdown It Reloaded"))
   writeFileSync(entry, edit)
@@ -114,8 +131,10 @@ try {
   assert.equal(local.passed, 1)
   const toolbar = run(1, "test", "--id", "Panel/CopyPage", "--layer", "toolbar")
   assert.equal(toolbar.code, "LAPEL_SAFARI_TOOLBAR")
+  await observeWorker(reload.loaded)
   const trace = run(1, "trace", "--last")
-  assert.ok(["LAPEL_TRACE_EMPTY", "LAPEL_SAFARI_TRACE_UNAVAILABLE"].includes(trace.code))
+  if (requireWorker) assert.equal(trace.code, "LAPEL_TRACE_EMPTY")
+  else assert.ok(["LAPEL_TRACE_EMPTY", "LAPEL_SAFARI_TRACE_UNAVAILABLE"].includes(trace.code))
   console.log(`Safari reloaded ${reload.loaded}, trace status ${trace.code}`)
 } finally {
   if (dev.exitCode === null && dev.signalCode === null) dev.kill("SIGTERM")

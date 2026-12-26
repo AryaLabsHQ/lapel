@@ -26,6 +26,8 @@ In the disposable browser, visit an ordinary HTTPS page. Open **Markdown It** fr
 
 The browser blocks injection on internal pages and can deny access to embedded frames. The picker operates in the top document. In-page copying needs a focused, secure page. Safari also requires a user gesture for content-script writes. A menu or shortcut can reach the page even if the browser denies the write. For a full page, use **Copy page** in the popup. Only the latest clip is saved locally, including its source URL. Stop the development session before building in the same directory.
 
+On Safari, `activeTab` does not guarantee access to an embedded document. Check website access for the frame itself when testing the [`CopyFrame` and `CopySelection` cases](test/Browser.cases.ts). Safari may omit the menu inside an iframe created with `srcdoc`. The example requests no broad website permissions.
+
 ## Map the existing behavior
 
 For each WXT entrypoint, record the trigger, the browser context that owns the operation, and what the user sees on success and failure. Check the code against a fixture. For example, the original extension declares a GitHub Flavored Markdown plugin but leaves it disabled. The [converter](src/Markdown.ts) uses Turndown directly and the [fixtures](test/Markdown.test.ts) pin the resulting Markdown.

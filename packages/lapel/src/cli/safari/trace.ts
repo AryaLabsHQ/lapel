@@ -10,6 +10,7 @@ export function safariTraces() {
   const secret = crypto.getRandomValues(new Uint8Array(32))
   const key = crypto.subtle.importKey("raw", secret, "AES-GCM", false, ["decrypt"])
   const seen = new Map<string, number>()
+  let workerTime = -Infinity
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -38,7 +39,7 @@ export function safariTraces() {
         )
         const item = decodeObservation(JSON.parse(new TextDecoder().decode(clear)))
         if (Option.isNone(item)) return accepted
-        const { time, data } = item.value
+        const { time, sequence, data } = item.value
         const now = Date.now()
         if (Math.abs(time - now) > freshness) return accepted
         // Retain every accepted IV through its entire freshness window. Drop
@@ -50,7 +51,12 @@ export function safariTraces() {
         const id = Buffer.from(iv).toString("hex")
         if (seen.size >= 4096 || seen.has(id)) return accepted
         seen.set(id, now + 2 * freshness)
-        buffer.record(data, time)
+        // A late startup notice must not displace a newer worker after a reload.
+        if (data.host === "worker") {
+          if (!("trace" in data) && time < workerTime) return accepted
+          workerTime = Math.max(workerTime, time)
+        }
+        buffer.record(data, time, sequence)
       } catch {
         // Malformed and unauthenticated packets reveal nothing to the sender.
       }

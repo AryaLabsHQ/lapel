@@ -3,6 +3,7 @@ import { TraceContext, TraceEvent } from "../trace-protocol.ts"
 
 export const SafariObservation = Schema.TaggedStruct("lapel/SafariObservation", {
   time: Schema.Finite,
+  sequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   data: Schema.Union([TraceEvent, TraceContext]),
 })
 
