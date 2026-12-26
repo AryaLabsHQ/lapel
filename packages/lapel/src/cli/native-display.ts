@@ -4,9 +4,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { shortcutProblem } from "../shortcut.ts"
+import type { TargetName } from "../target.ts"
 
 const keyNames = new Map([
   ["Ctrl", "ctrl"],
+  // Firefox preserves these names in commands.getAll() on Linux, but both
+  // use the physical Control key. Chrome rejects them during validation.
+  ["Command", "ctrl"],
+  ["MacCtrl", "ctrl"],
   ["Alt", "alt"],
   ["Shift", "shift"],
   ["Comma", "comma"],
@@ -16,8 +21,21 @@ const keyNames = new Map([
   ["Space", "space"],
 ])
 
-export function shortcutKeys(id: string, keys: string) {
-  if (shortcutProblem({ default: keys }, "chrome") || keys.startsWith("Media")) {
+function ordered(keys: string) {
+  const parts = keys.split("+")
+  const key = parts.pop()
+  return [...parts.sort(), key].join("+")
+}
+
+export function shortcutKeys(
+  id: string,
+  keys: string,
+  target: TargetName = "chrome",
+  expected?: string,
+) {
+  if (expected !== undefined && ordered(keys) !== ordered(expected))
+    throw new Error(target === "firefox" ? "Firefox shortcut unavailable" : "Shortcut unavailable")
+  if (shortcutProblem({ default: keys }, target) || keys.startsWith("Media")) {
     throw new Error(`Unsupported Linux shortcut for ${id}`)
   }
   return keys

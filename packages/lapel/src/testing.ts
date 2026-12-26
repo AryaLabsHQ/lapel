@@ -3,12 +3,12 @@ import type { TargetName } from "./target.ts"
 
 export * as BrowserTest from "./testing/browser.ts"
 
-export const testLayers = ["story", "scene", "play", "chrome", "browser"] as const
+export const testLayers = ["story", "scene", "play", "chrome", "toolbar", "browser"] as const
 
 /** Register a scoped Effect, without evaluating it during discovery. */
-function register<const L extends Exclude<(typeof testLayers)[number], "chrome" | "browser">>(
-  layer: L,
-) {
+function register<
+  const L extends Exclude<(typeof testLayers)[number], "chrome" | "toolbar" | "browser">,
+>(layer: L) {
   return (id: string, source: string, run: Effect.Effect<void, unknown, Scope.Scope>) => ({
     id,
     source,
@@ -32,7 +32,7 @@ export const scene = register("scene")
 export const play = register("play")
 
 /** A local page, one toolbar popup interaction and a required text assertion. */
-export const ChromeFixture = Schema.Struct({
+export const ToolbarFixture = Schema.Struct({
   html: Schema.NonEmptyString,
   click: Schema.NonEmptyString,
   expect: Schema.Struct({
@@ -41,6 +41,13 @@ export const ChromeFixture = Schema.Struct({
     clipboardAttempts: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
 })
+
+export const ChromeFixture = ToolbarFixture
+
+/** Exercise the active tab and real toolbar with an intercepted clipboard. */
+export function toolbar(id: string, source: string, fixture: typeof ToolbarFixture.Type) {
+  return { id, source, layer: "toolbar" as const, fixture }
+}
 
 export function chrome(id: string, source: string, fixture: typeof ChromeFixture.Type) {
   return { id, source, layer: "chrome" as const, fixture }

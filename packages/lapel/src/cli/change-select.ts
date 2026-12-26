@@ -112,7 +112,8 @@ function coverage(
     )
       unverifiedTriggers.push(node.id)
     if (node.type !== "Browser.PopupCommand") continue
-    if (!tests.some((test) => test.layer === "chrome")) missingBrowser.push(node.id)
+    if (!tests.some((test) => test.layer === "chrome" || test.layer === "toolbar"))
+      missingBrowser.push(node.id)
     const prior = before?.nodes.find((old) => old.id === node.id)
     // An edit to a shared panel file alone cannot identify the edited button.
     const direct = [node.definition, node.implementation].some(
@@ -153,7 +154,8 @@ export function selectChanges(
     changes.affected.tests = after.tests.filter(
       (test) =>
         ids.has(test.id) ||
-        ((test.layer === "chrome" || test.layer === "browser") && popup.uses.includes(test.id)),
+        ((test.layer === "chrome" || test.layer === "toolbar" || test.layer === "browser") &&
+          popup.uses.includes(test.id)),
     )
   }
   return {

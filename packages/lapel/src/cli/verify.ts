@@ -22,7 +22,7 @@ import {
   type VerificationPlan,
 } from "./change-select.ts"
 import { assess, receiptGrade, receiptStatus, requirements, type Status } from "./proof.ts"
-import { Diagnostic } from "./protocol.ts"
+import { Diagnostic, firefoxNativeSetup } from "./protocol.ts"
 import { digest, sourceRevision } from "./revision.ts"
 import { runTests, type TestReceipt } from "./tests.ts"
 
@@ -32,7 +32,8 @@ const nextStep = {
   build: "Run lapel zip with a fresh --outdir to inspect the production build.",
   archive: "Check that the ZIP contains the complete build and a root manifest.",
   catalog: "Check the registrations in lapel.tests.ts.",
-  firefox: "Install a compatible Firefox desktop driver and check the production manifest.",
+  firefox:
+    "Check the production manifest and Firefox 153+ on PATH or set LAPEL_FIREFOX_EXECUTABLE_PATH.",
   chrome: "Install the Playwright Chromium binary and check the production manifest.",
   scenarios: "Run the affected id and layer with lapel test.",
 }
@@ -144,10 +145,11 @@ interface VerifiedReceipt extends TestReceipt {
   }
 }
 
-const nativeSetup =
+const chromeSetup =
   "Run lapel verify --clean --json on isolated Linux with Xvfb, xauth, xdotool, xclip and Playwright Chromium installed."
 
 export async function verify(entry: string, { base, target, plan: planOnly }: VerifyOptions) {
+  const nativeSetup = target === "firefox" ? firefoxNativeSetup : chromeSetup
   const root = dirname(entry)
   const revision = sourceRevision(entry)
   const checks: Partial<Record<Check, Outcome>> = {
@@ -235,7 +237,7 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
         code: "VerifyManifest",
         phase,
         message: "The inspected manifest differs from the packaged extension.",
-        next: "Use deterministic declarations and check the selected target with lapel inspect --json.",
+        next: `Use deterministic declarations and check lapel inspect --target ${target} --json.`,
       })
     plan =
       base === undefined
@@ -286,17 +288,36 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
           break
         }
         const { id, layer } = first
-        const receipt = await runTests({
-          entry,
-          revision,
-          id,
-          layer,
-          target,
-          session,
-          tests: catalog.tests,
+        // A missing display blocks this fixture alone. Preserve earlier failures
+        // and let later groups contribute their own receipts and evidence.
+        const blocked = target === "firefox" && layer === "toolbar" && !session.native
+        const receipt: TestReceipt = blocked
+          ? {
+              id,
+              layer: "toolbar",
+              revision,
+              attempted: 0,
+              passed: 0,
+              failed: 0,
+              failedCases: [],
+              stale: false,
+            }
+          : await runTests({
+              entry,
+              revision,
+              id,
+              layer,
+              target,
+              session,
+              tests: catalog.tests,
+            })
+        const status = blocked ? "blocked" : receiptStatus(receipt, group, revision)
+        receipts.push({
+          ...receipt,
+          proof,
+          grade: blocked ? "not-run" : receiptGrade(receipt),
+          status,
         })
-        const status = receiptStatus(receipt, group, revision)
-        receipts.push({ ...receipt, proof, grade: receiptGrade(receipt), status })
         if (status === "stale") {
           stale = true
           break
@@ -319,12 +340,15 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
           })
         }
       }
-      const assessment = assess(required, receipts, plan.coverage)
-      status = assessment.status
-      checks.scenarios = status
-      evidence = assessment.evidence
-      diagnostics.push(...assessment.diagnostics)
-      if (!stale) {
+      // A source edit can stop the loop before registered triggers are reached.
+      // The incomplete run is stale and cannot establish missing registrations.
+      if (stale) checks.scenarios = "stale"
+      else {
+        const assessment = assess(required, receipts, plan.coverage)
+        status = assessment.status
+        checks.scenarios = status
+        evidence = assessment.evidence
+        diagnostics.push(...assessment.diagnostics)
         phase = "catalog"
         try {
           stale = !isDeepStrictEqual(catalog, await loadInspection(entry, target))
@@ -338,7 +362,10 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
     const code = error instanceof Diagnostic ? error.fields.code : undefined
     stale ||= code === "VerifyStale" || code === "LAPEL_SOURCE_CHANGED"
     status =
-      code === "LAPEL_DRIVER_UNAVAILABLE" || code === "VerifyBase" || code === "VerifyBasePath"
+      code === "LAPEL_FIREFOX_DISPLAY" ||
+      code === "LAPEL_DRIVER_UNAVAILABLE" ||
+      code === "VerifyBase" ||
+      code === "VerifyBasePath"
         ? "blocked"
         : "failed"
     checks[phase] = stale ? "stale" : status
@@ -369,7 +396,7 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
       phase: "verify",
       message:
         "Sources, registrations or the Git base changed or became unreadable during verification.",
-      next: "Run lapel verify --clean --json on a stable revision.",
+      next: `Run lapel verify --target ${target} --clean --json on a stable revision.`,
     })
   }
   return {

@@ -1,3 +1,4 @@
+ARG ENGINE=chrome
 ARG BUN_VERSION
 FROM oven/bun:${BUN_VERSION}-debian AS chrome
 WORKDIR /work
@@ -7,9 +8,32 @@ RUN bun add --exact "playwright@${PLAYWRIGHT_VERSION}" \
     && bunx --bun playwright install --with-deps --no-shell chromium \
     && apt-get install -y --no-install-recommends xdotool xauth xvfb xclip git
 
+FROM chrome AS firefox
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl xz-utils fonts-dejavu-core libdbus-glib-1-2 libgtk-3-0
+
+# Pin the en-US Linux builds to the SHA512SUMS from each Mozilla release.
+ARG TARGETARCH
+ARG FIREFOX_VERSION
+COPY tests/browser/firefox.sha512 /opt/
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      arm64) arch=aarch64 ;; \
+      amd64) arch=x86_64 ;; \
+      *) echo "Unsupported Firefox architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    archive="linux-$arch/en-US/firefox-$FIREFOX_VERSION.tar.xz"; \
+    curl -fsS --retry 3 --create-dirs -o "$archive" \
+      "https://archive.mozilla.org/pub/firefox/releases/$FIREFOX_VERSION/$archive"; \
+    sha512sum --check --ignore-missing /opt/firefox.sha512; \
+    tar -xJf "$archive" -C /opt; \
+    rm "$archive"; \
+    ln -s /opt/firefox/firefox /usr/local/bin/firefox; \
+    firefox --version
+
 # Run the public CLI against the workspace without mounting the host profile,
 # original checkout, clipboard or display into the test container.
-FROM chrome AS native
+FROM ${ENGINE} AS native
 WORKDIR /project
 RUN chown bun:bun /project
 USER bun

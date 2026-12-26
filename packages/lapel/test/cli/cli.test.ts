@@ -180,7 +180,7 @@ test("a Firefox ZIP follows the selected manifest and leaves Chrome output alone
     target: "firefox",
     definition: "resources.ts",
     implementation: "page.ts",
-    missingLayers: ["story", "scene", "play", "browser"],
+    missingLayers: ["story", "scene", "play", "toolbar", "browser"],
   })
   const packaged = run(root, [cli, "zip", entry, ...firefox])
     .trim()
@@ -193,27 +193,20 @@ test("a Firefox ZIP follows the selected manifest and leaves Chrome output alone
   expect(inspect(...firefox).revision).toBe(planned.revision)
 }, 20000)
 
-test("Firefox driver commands stop before loading the project or touching a profile", () => {
+test("Firefox trace uses a separate session without loading the extension", () => {
   using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
   writeFileSync(
     join(temp.path, "extension.ts"),
     'import { writeFileSync } from "node:fs"; writeFileSync("loaded",""); throw Error()',
   )
-  for (const args of [
-    ["dev"],
-    ["verify", "--clean"],
-    ["trace", "--last"],
-    ["test", "--id", "Page/Mark", "--layer", "play"],
-  ]) {
-    expect(
-      JSON.parse(run(temp.path, [cli, ...args, "--target", "firefox", "--json"], 1)),
-    ).toMatchObject({
-      ok: false,
-      code: "LAPEL_DRIVER_UNAVAILABLE",
-      target: "firefox",
-      command: args[0],
-    })
-  }
+  expect(
+    JSON.parse(run(temp.path, [cli, "trace", "--last", "--target", "firefox", "--json"], 1)),
+  ).toMatchObject({
+    ok: false,
+    code: "LAPEL_SESSION_UNAVAILABLE",
+    command: "trace",
+    next: "bun lapel dev --target firefox --json",
+  })
   expect(readdirSync(temp.path)).toEqual(["extension.ts"])
 })
 

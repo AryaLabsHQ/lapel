@@ -21,7 +21,11 @@ const Request = Schema.Struct({
       id: Schema.String,
       layer: Schema.Literals(["story", "scene", "play"]),
     }),
-    Schema.Struct({ type: Schema.Literal("chrome"), revision: Revision, id: Schema.String }),
+    Schema.Struct({
+      type: Schema.Literals(["chrome", "toolbar"]),
+      revision: Revision,
+      id: Schema.String,
+    }),
   ]),
 })
 export type Command = typeof Request.Type.command
@@ -37,9 +41,15 @@ export const Status = Schema.Struct({
   contexts: Schema.Array(TraceContext),
 })
 
-export function sessionError(code: string, message: string, next = "bun lapel dev --json") {
+export function sessionError(
+  target: TargetName,
+  code: string,
+  message: string,
+  next = `bun lapel check --target ${target} --changed --json`,
+) {
   return new Diagnostic({
     code: `LAPEL_SESSION_${code}`,
+    target,
     phase: "dev",
     message,
     next,
@@ -48,6 +58,7 @@ export function sessionError(code: string, message: string, next = "bun lapel de
 
 function unavailable(entry: string, target: TargetName) {
   return sessionError(
+    target,
     "UNAVAILABLE",
     "No trusted development session is available for this project.",
     recovery(entry, "connect", target),
@@ -112,6 +123,7 @@ export async function request<T>(
   } catch (cause) {
     if (cause instanceof InactiveSession)
       throw sessionError(
+        target,
         "INACTIVE",
         "The private socket is missing or refused the connection.",
         recovery(entry, "connect", target),

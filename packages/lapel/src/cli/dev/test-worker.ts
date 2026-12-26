@@ -48,6 +48,7 @@ export class TestWorkers {
   prime(graph: Inspection | null) {
     const layers = new Set(graph?.tests.map(({ layer }) => layer))
     layers.delete("chrome")
+    layers.delete("toolbar")
     layers.delete("browser")
     try {
       while (this.idle.length < Math.min(2, layers.size)) this.idle.push(spawn())
@@ -70,7 +71,8 @@ export class TestWorkers {
     const deadline = setTimeout(worker.stop, 30_000)
     try {
       const ready = await worker.ready
-      if (!current()) throw sessionError("STALE", "The project changed while preparing the test.")
+      if (!current())
+        throw sessionError(target, "STALE", "The project changed while preparing the test.")
       if (!ready || worker.child.exitCode !== null || worker.child.signalCode !== null) return null
       // Nothing can fall back to a repeat after this point, even on a lost reply.
       worker.child.send({ entry, outdir, revision, tests, id, layer, target })
@@ -79,7 +81,7 @@ export class TestWorkers {
       if (code !== 0 || worker.replies.length !== 1) throw invalidCatalog()
       const [results] = worker.replies
       if (results === "stale")
-        throw sessionError("STALE", "The test catalog or source changed before execution.")
+        throw sessionError(target, "STALE", "The test catalog or source changed before execution.")
       if (!Schema.is(Schema.Array(Schema.Boolean))(results) || results.length !== count)
         throw invalidCatalog()
       return { ...receipt(selection, results), stale: !current() }

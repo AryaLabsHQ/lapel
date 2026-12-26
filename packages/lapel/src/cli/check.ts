@@ -135,7 +135,9 @@ export function impact(
 
   const affected = after.nodes.filter((node) => ids.has(node.id))
   const registered = new Set(
-    after.tests.filter((test) => test.layer === after.target).map((test) => test.id),
+    after.tests
+      .filter((test) => test.layer === "chrome" || test.layer === "toolbar")
+      .map((test) => test.id),
   )
   const resources = (graph: Baseline | null) =>
     (graph?.nodes ?? []).filter((node) => node.type !== "Capability" && node.type !== "Binding")

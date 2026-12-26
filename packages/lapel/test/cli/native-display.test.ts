@@ -12,6 +12,23 @@ test("Linux shortcuts translate registered accelerators and reject arbitrary inp
   }
 })
 
+test("Firefox supports function keys and modifier combinations independently of Chrome", () => {
+  for (const alias of ["Command", "MacCtrl"]) {
+    const binding = `${alias}+Shift+U`
+    expect(shortcutKeys("capture", binding, "firefox")).toBe("ctrl+shift+u")
+    expect(() => shortcutKeys("capture", binding, "chrome")).toThrow("Unsupported Linux shortcut")
+  }
+  expect(shortcutKeys("help", "F1", "firefox")).toBe("F1")
+  expect(shortcutKeys("refresh", "Shift+F5", "firefox")).toBe("shift+F5")
+  expect(shortcutKeys("mark", "Ctrl+Alt+K", "firefox", "Alt+Ctrl+K")).toBe("ctrl+alt+k")
+  expect(() => shortcutKeys("mark", "Ctrl+Alt+K", "firefox", "Ctrl+Shift+K")).toThrow(
+    "Firefox shortcut unavailable",
+  )
+  for (const keys of ["F13", "Shift+K", "Ctrl+Ctrl+F1", "--window", "MediaPlayPause"]) {
+    expect(() => shortcutKeys("mark", keys, "firefox")).toThrow("Unsupported Linux shortcut")
+  }
+})
+
 test("Chrome display labels match manifest keys and modifier order", () => {
   for (const [label, key, symbol] of [
     ["Page Up", "PageUp", "Page_Up"],

@@ -38,7 +38,15 @@ const cdp = await browser.newBrowserCDPSession()
 const { id: extensionId } = await cdp.send("Extensions.loadUnpacked", { path: outdir })
 traces.loaded(extensionId)
 const id = "Panel/CopyPage"
-const receipt = await runChrome({ entry, revision, id, context, extensionId, dev: true })
+const receipt = await runChrome({
+  layer: "toolbar",
+  entry,
+  revision,
+  id,
+  context,
+  extensionId,
+  dev: true,
+})
 assert.equal(receipt.passed, 1, JSON.stringify(receipt))
 assert.equal(receipt.clipboardAttempts, 1)
 const report = traces.last()

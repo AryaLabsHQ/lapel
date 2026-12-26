@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util"
 import { Effect, Exit, Schema, type Scope } from "effect"
 import { validId } from "../resource.ts"
 import { BrowserScenario, runScenario } from "../testing/session.ts"
-import { ChromeFixture } from "../testing.ts"
+import { ToolbarFixture, testLayers } from "../testing.ts"
 import { appliesTo, TargetName, TestRef, TestTargets } from "./protocol.ts"
 import { sourceRevision } from "./revision.ts"
 import { watchParent } from "./worker.ts"
@@ -18,7 +18,7 @@ const Task = Schema.Struct({
   revision: Schema.String,
   tests: Schema.Array(TestRef),
   id: Schema.String,
-  layer: Schema.Literals(["story", "scene", "play", "chrome", "browser"]),
+  layer: Schema.Literals(testLayers),
 })
 
 async function waitForTask() {
@@ -47,9 +47,15 @@ const Catalog = Schema.Array(
     }),
     Schema.Struct({
       ...fields,
+      layer: Schema.Literal("toolbar"),
+      targets: Schema.optionalKey(TestTargets),
+      fixture: ToolbarFixture,
+    }),
+    Schema.Struct({
+      ...fields,
       layer: Schema.Literal("chrome"),
       targets: Schema.optionalKey(Schema.Tuple([Schema.Literal("chrome")])),
-      fixture: ChromeFixture,
+      fixture: ToolbarFixture,
     }),
     Schema.Struct({ ...BrowserScenario.fields, targets: Schema.optionalKey(TestTargets) }),
   ]),
@@ -105,7 +111,7 @@ else {
   const results = []
   for (const item of cases) {
     if (item.id !== id || item.layer !== layer) continue
-    if (item.layer === "chrome") results.push(item.fixture)
+    if (item.layer === "chrome" || item.layer === "toolbar") results.push(item.fixture)
     else if (item.layer === "browser") {
       if (item.name !== task?.name) continue
       let pending = false

@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect"
 import type { BrowserContext } from "playwright"
+import type { TargetName } from "../target.ts"
 import { requestTrace, sessionStatus } from "./dev/client.ts"
 import { Diagnostic } from "./protocol.ts"
 import {
@@ -130,16 +131,16 @@ export async function collectTraces(context: BrowserContext) {
   }
 }
 
-export async function lastTrace(entry: string) {
-  const trace = await requestTrace(entry)
+export async function lastTrace(entry: string, target: TargetName = "chrome") {
+  const trace = await requestTrace(entry, target)
   if (!trace)
     throw new Diagnostic({
       code: "LAPEL_TRACE_EMPTY",
       phase: "trace",
       message: "No command or binding has run in this development session.",
-      next: "Open the extension and use a command, then run bun lapel trace --last --json.",
+      next: `Open the extension and use a command, then run bun lapel trace --target ${target} --last --json.`,
     })
-  const status = await sessionStatus(entry)
+  const status = await sessionStatus(entry, target)
   const stale =
     !status ||
     status.stale ||

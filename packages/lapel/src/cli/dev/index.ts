@@ -1,19 +1,21 @@
 import { join } from "node:path"
 import { Console, Data, Effect, Queue, Schema } from "effect"
+import type { TargetName } from "../../target.ts"
 import { fastCheck, Inspection } from "../check.ts"
 import { schemaVersion } from "../protocol.ts"
 import { sourceRevision } from "../revision.ts"
-import { runChrome, type TestReceipt } from "../tests.ts"
-import { collectTraces } from "../trace.ts"
+import { runFixtures, type TestReceipt } from "../tests.ts"
 import { inspectionCache } from "../warm.ts"
 import { launchBrowser } from "./browser.ts"
 import { recovery } from "./channel.ts"
 import { candidateFiles, Installation } from "./install.ts"
 import { listen, sessionError } from "./ipc.ts"
+import { type DevSession, openSession } from "./session.ts"
 import { TestWorkers } from "./test-worker.ts"
 
 interface DevOptions {
   readonly entry: string
+  readonly target?: TargetName
   readonly outdir: string
   readonly headless?: boolean
   readonly json?: boolean
@@ -28,10 +30,17 @@ export class DevError extends Data.TaggedError("DevError")<{
 
 const failure = (message: string) => (cause: unknown) => new DevError({ message, cause })
 
-async function compile(entry: string, outdir: string, revision: string, signal: AbortSignal) {
+async function compile(
+  entry: string,
+  outdir: string,
+  revision: string,
+  target: TargetName,
+  nonce: string,
+  signal: AbortSignal,
+) {
   const outputs: unknown[] = []
   const child = Bun.spawn(
-    [process.execPath, join(import.meta.dir, "build.ts"), entry, outdir, revision],
+    [process.execPath, join(import.meta.dir, "build.ts"), entry, outdir, revision, target, nonce],
     { stdout: "ignore", stderr: "pipe", signal, ipc: (message) => outputs.push(message) },
   )
   const [status, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
@@ -69,6 +78,7 @@ export function dev(
     entry,
     outdir,
     rebuild,
+    target = "chrome",
     readRevision = sourceRevision,
     headless = false,
     json = false,
@@ -77,6 +87,7 @@ export function dev(
 ): Effect.Effect<void, DevError> {
   const run = Effect.scoped(
     Effect.gen(function* () {
+      const nonce = target === "firefox" ? crypto.randomUUID() : ""
       let observed: string | null = null
       let built: string | null = null
       let loaded: string | null = null
@@ -109,8 +120,7 @@ export function dev(
           return null
         }
       }
-      let context: Awaited<ReturnType<typeof launch>> | undefined
-      let traces: Awaited<ReturnType<typeof collectTraces>> | undefined
+      let session: DevSession | undefined
       const status = () => {
         const current = revision()
         return {
@@ -120,24 +130,25 @@ export function dev(
           extensionId,
           artifactSha256,
           stale: changing || !!retryAt || !current || current !== loaded || built !== loaded,
-          contexts: traces?.contexts() ?? [],
+          contexts: session?.traces.contexts() ?? [],
         }
       }
       let graph: Inspection | null = null
-      const inspect = inspectionCache(entry, status, () => graph)
+      const inspect = inspectionCache(entry, status, () => graph, target)
       const emit = (event: string, error?: DevError) => {
         const diagnostic = error
           ? {
               code: event === "rejected" ? "LAPEL_DEV_REJECTED" : "LAPEL_DEV_BUILD",
               phase: "dev",
               message: error.message,
-              next: "bun lapel check --changed --json",
+              next: `bun lapel check --target ${target} --changed --json`,
             }
           : undefined
         return Console.log(
           JSON.stringify({
             schemaVersion,
             command: "dev",
+            target,
             event,
             ok: !error,
             ...status(),
@@ -151,54 +162,69 @@ export function dev(
       yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () =>
-            listen(entry, async (command) => {
-              if (command.type === "status") return status()
-              if (command.type === "check") return fastCheck(entry, outdir, graph, status())
-              if (command.type === "inspect") return inspect(command.id)
-              if (command.type === "trace") return traces?.last() ?? null
-              if (testing) throw sessionError("BUSY", "Another test is running.")
-              const start = edits
-              if (
-                !context ||
-                !extensionId ||
-                status().stale ||
-                !loaded ||
-                (command.type === "chrome" && command.revision !== loaded)
-              ) {
-                throw sessionError("STALE", "The project is still building or has changed.")
-              }
-              const current = () => start === edits && !status().stale
-              if (command.type === "test") {
-                if (!graph) return null
-                const accepted = graph
-                testing = workers.run(
-                  command,
-                  accepted,
-                  () => graph === accepted && loaded === accepted.revision && current(),
-                )
-              } else {
-                testing = runChrome({
-                  entry,
-                  context,
-                  extensionId,
-                  revision: loaded,
-                  id: command.id,
-                  dev: !rebuild,
-                }).then((receipt) => ({ ...receipt, stale: receipt.stale || !current() }))
-              }
-              try {
-                return await testing
-              } finally {
-                testing = undefined
-              }
-            }),
+            listen(
+              entry,
+              async (command) => {
+                if (command.type === "status") return status()
+                if (command.type === "check") return fastCheck(entry, outdir, graph, status())
+                if (command.type === "inspect") return inspect(command.id)
+                if (command.type === "trace") return session?.traces.last() ?? null
+                if (testing) throw sessionError(target, "BUSY", "Another test is running.")
+                const start = edits
+                if (
+                  !session ||
+                  !extensionId ||
+                  status().stale ||
+                  !loaded ||
+                  (command.type !== "test" && command.revision !== loaded)
+                ) {
+                  throw sessionError(
+                    target,
+                    "STALE",
+                    "The project is still building or has changed.",
+                  )
+                }
+                const current = () => start === edits && !status().stale
+                if (command.type === "test") {
+                  if (!graph) return null
+                  const accepted = graph
+                  testing = workers.run(
+                    command,
+                    accepted,
+                    () => graph === accepted && loaded === accepted.revision && current(),
+                  )
+                } else {
+                  const active = session
+                  const installed = extensionId
+                  const revision = loaded
+                  testing = runFixtures(
+                    {
+                      entry,
+                      revision,
+                      outdir,
+                      id: command.id,
+                      layer: command.type,
+                      target,
+                      ...(graph && { tests: graph.tests }),
+                    },
+                    (fixture) => active.run(installed, fixture, rebuild ? null : revision),
+                  ).then((receipt) => ({ ...receipt, stale: receipt.stale || !current() }))
+                }
+                try {
+                  return await testing
+                } finally {
+                  testing = undefined
+                }
+              },
+              target,
+            ),
           catch: (cause) =>
-            failure(`Cannot start a private session. ${recovery(entry, "start")}`)(cause),
+            failure(`Cannot start a private session. ${recovery(entry, "start", target)}`)(cause),
         }),
         (close) => Effect.sync(close),
       )
       // Poll the same content snapshot that check/test use. This includes imported files
-      // outside the entry directory and coalesces edits during a build or Chrome test.
+      // outside the entry directory and coalesces edits during a build or browser test.
       const changes = yield* Queue.sliding<void>(1)
       yield* Effect.acquireRelease(
         Effect.sync(() =>
@@ -241,7 +267,7 @@ export function dev(
               await rebuild(signal)
               return { files: candidateFiles(outdir), inspection: null }
             }
-            const result = await compile(entry, outdir, source, signal)
+            const result = await compile(entry, outdir, source, target, nonce, signal)
             if (result === null) {
               rescan()
               throw new Error("Cannot verify build inputs")
@@ -278,30 +304,22 @@ export function dev(
         Effect.sync(() => new Installation()),
         (installation) => Effect.sync(() => installation.close()),
       )
-      context = yield* Effect.acquireRelease(
+      const browserName = target === "firefox" ? "Firefox" : "Chrome for Testing"
+      const active = yield* Effect.acquireRelease(
         Effect.tryPromise({
-          try: () => launch(headless),
-          catch: failure("Cannot start Chrome for Testing"),
+          try: () => openSession(target, headless, first.files.get("manifest.json"), nonce, launch),
+          catch: failure(`Cannot start ${browserName}`),
         }),
-        (context) => Effect.promise(() => context.close()),
+        (browser) => Effect.promise(() => browser[Symbol.asyncDispose]()),
       )
-      const browserContext = context
-      const session = yield* Effect.tryPromise({
-        try: async () => {
-          const browser = browserContext.browser()
-          if (!browser) throw new Error("Chrome closed during launch")
-          traces = await collectTraces(browserContext)
-          return browser.newBrowserCDPSession()
-        },
-        catch: failure("Cannot connect to Chrome for Testing"),
-      })
+      session = active
 
       const serve = Effect.gen(function* () {
         let candidate = first
         while (true) {
           const accepted = yield* Effect.tryPromise({
-            try: () => installation.load(session, outdir, candidate.files),
-            catch: failure("Cannot load extension in Chrome"),
+            try: () => installation.load(active.loader, outdir, candidate.files),
+            catch: failure(`Cannot load extension in ${browserName}`),
           }).pipe(
             Effect.uninterruptible,
             Effect.catch((error) => report("rejected")(error).pipe(Effect.as(null))),
@@ -316,7 +334,7 @@ export function dev(
             workers.prime(graph)
             yield* Effect.tryPromise({
               try: async () => {
-                await traces?.loaded(id)
+                await active.traces.loaded?.(id)
               },
               catch: failure("Cannot observe extension contexts"),
             })
@@ -331,7 +349,9 @@ export function dev(
       })
       yield* Effect.raceFirst(
         serve,
-        Effect.promise(() => browserContext.waitForEvent("close", { timeout: 0 })),
+        Effect.promise(async () => {
+          await active.closed
+        }),
       )
     }),
   )

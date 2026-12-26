@@ -2,13 +2,14 @@
 
 A browser scenario names a resource, requests only the services it needs and runs a scoped Effect. Use the same declaration for the scenario and the operation. Lapel resolves the shortcut assigned to that command in the installed extension.
 
-From the Lapel checkout, run the Markdown It acceptance suite with Docker.
+From the Lapel checkout, use Docker to run the shared Markdown It scenarios in Chrome and desktop Firefox.
 
 ```sh
 bun run test:native
+bun run test:firefox
 ```
 
-Docker builds a Linux image with the pinned browser and dependencies. The test container runs offline as a separate user. It receives a copy of the workspace with no host profile, display, clipboard or source mount. The browser driver opens its own Xvfb display for native input. This lets a Mac developer run the same keyboard and menu tests as Linux.
+`test:native` runs Chrome. `test:firefox` checks Firefox at the minimum version, then runs [both targets](verification.md#verify-every-declared-target) with a newer Firefox release. Docker builds Linux images with the pinned browsers and dependencies. The test container runs offline as a separate user. It receives a copy of the workspace with no host profile, display, clipboard or source mount. The browser driver opens its own Xvfb display for native input. This lets a Mac developer run the same keyboard and menu tests as Linux.
 
 ## Add a shortcut test
 
@@ -36,7 +37,7 @@ BrowserTest.scenario("CopyRecipe", {
 
 Register the array by spreading it into the default export of [lapel.tests.ts](../examples/markdown-it/lapel.tests.ts). Use a unique scenario name per target resource and supply `source: import.meta.url` when declaring it in a separate module. Keep initialization free of side effects. Lapel reads the registrations while planning.
 
-On Linux with the browser and Xvfb tools installed, run from `examples/markdown-it`.
+On Linux with Chrome for Testing and the Xvfb tools installed, run from `examples/markdown-it`.
 
 ```sh
 bun lapel api BrowserTest.scenario --json
@@ -60,10 +61,54 @@ The focused command runs every browser scenario for the command ID. A developmen
 
 Keep actions sequential within a scenario. Pair every trigger with a visible result in that scenario before another trigger or navigation. For example, a keyboard press followed by a clipboard check establishes input and output together. A test that only sends keys supplies no output evidence.
 
-The driver records which steps used native input, browser automation or a fixture. A programmatic click in a real popup still counts as a programmatic click. Inspect the individual steps when the mode matters. A system clipboard check can establish the final value. Use a separate counting fixture to test the number of write attempts.
+Read each step’s `mode` to see how the driver exercised it. Both browsers use native input for shortcuts and menus. Selecting text in a fixture is simulated. Firefox opens the popup with a native toolbar click and activates controls inside it through WebDriver. Chrome opens the popup through its debugging protocol and uses a fixture click inside it. A popup opening does not establish how a control was activated.
+
+A system clipboard check establishes the final value. Use a separate [toolbar fixture](agent.md#register-tests) to count write attempts. The fixture intercepts the clipboard writer even when the browser opens a real popup.
 
 ## Keep native input isolated
 
-On Linux install Playwright's Chromium binary and runtime libraries plus `xvfb`, `xauth`, `xdotool` and `xclip`. The driver creates the display. Setting an environment variable or pointing it at an existing desktop cannot grant native input. If a display is unavailable, a case that needs one reports `blocked`. Run `bun run test:native` from this repository for the container route.
+For Chrome on Linux install Playwright's Chromium binary and runtime libraries plus `xvfb`, `xauth`, `xdotool` and `xclip`. The driver creates the display. Setting an environment variable or pointing it at an existing desktop cannot grant native input. If a display is unavailable, a case that needs one reports `blocked`. Run `bun run test:native` from this repository for the container route.
+
+Firefox reserves browser UI automation for the offline Linux test container. The runner sets `LAPEL_FIREFOX_NATIVE=1`, disables external networking and starts Firefox on a private Xvfb display. Setting the flag on a desktop host does not enable native input. The browser driver needs access to Firefox’s own toolbar and menu controls, so Firefox `toolbar` and `browser` cases require this environment. Ordinary [Firefox development](dev.md#develop-in-desktop-firefox) uses a temporary profile without that privileged automation.
 
 Use synthetic pages and data. The CLI runs local project code and test Effects with the user's privileges, so use it only with trusted projects. Avoid secrets in public test names and resource IDs.
+
+## Run your own project in Docker
+
+For a standalone project, build the browser image once from the Lapel checkout. This example uses the private package as a local tarball. Set `app` to a **disposable copy** of your extension with its own `package.json` and Bun lockfile.
+
+```sh
+app=/absolute/path/to/project-copy
+docker build --target firefox -f tests/browser/Dockerfile \
+  --build-arg BUN_VERSION="$(cat .bun-version)" \
+  --build-arg PLAYWRIGHT_VERSION=1.66.1 --build-arg FIREFOX_VERSION=162.0.2 \
+  -t lapel-browsers:local .
+(cd packages/lapel && bun pm pack --ignore-scripts --destination "$app")
+cd "$app"
+bun add --ignore-scripts ./lapel-0.0.0.tgz
+```
+
+Prepare the project dependencies in a second image. This step uses the network. Keep credentials and unrelated files out of the Docker build context. Adapt the file list for any additional local dependencies.
+
+```sh
+docker build -t lapel-project:local -f - . <<'DOCKER'
+FROM lapel-browsers:local
+USER root
+RUN mkdir /app && chown bun:bun /app
+USER bun
+WORKDIR /app
+COPY --chown=bun:bun package.json bun.lock lapel-0.0.0.tgz ./
+RUN bun install --frozen-lockfile --ignore-scripts
+DOCKER
+```
+
+After each edit, send the source files to a fresh offline container. The list here matches Markdown It. Adjust it to include your own entries, resources, tests and static files. Exclude secrets, local caches and generated output.
+
+```sh
+COPYFILE_DISABLE=1 tar -cf - extension.ts lapel.tests.ts tsconfig.json src test public |
+  docker run --rm --init -i --network none --shm-size 1g \
+    -e LAPEL_TEST_NO_SANDBOX=1 -e LAPEL_FIREFOX_NATIVE=1 \
+    lapel-project:local sh -ec 'tar -xf - && bun lapel verify --all --json'
+```
+
+Read the overall status and each target’s evidence. The container has no Git history. Run `bun lapel verify --changed --base HEAD --plan --all --json` in the original checkout to inspect an edit. Rebuild the project image when changing dependencies or the Lapel tarball.

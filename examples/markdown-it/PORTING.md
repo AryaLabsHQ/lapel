@@ -13,6 +13,8 @@ bun lapel inspect examples/markdown-it/extension.ts
 bun lapel dev examples/markdown-it/extension.ts
 ```
 
+For [desktop Firefox](../../docs/dev.md#develop-in-desktop-firefox), install Firefox 153 or later and run `bun lapel dev examples/markdown-it/extension.ts --target firefox` after installing workspace dependencies.
+
 In the disposable browser, visit an ordinary HTTPS page. Open **Markdown It** from the extensions menu.
 
 - Choose **Copy page** to put the main content on the clipboard and preview the Markdown. The shortcut shown in the popup and the page’s right-click menu also copy the page.
@@ -57,6 +59,8 @@ bun lapel inspect examples/markdown-it/extension.ts --target firefox --json
 bun test examples/markdown-it/test
 bun lapel build examples/markdown-it/extension.ts
 bun run test:markdown
+bun run test:native
+bun run test:firefox
 bun lapel zip examples/markdown-it/extension.ts
 bun lapel zip examples/markdown-it/extension.ts --target firefox
 ```
@@ -64,4 +68,5 @@ bun lapel zip examples/markdown-it/extension.ts --target firefox
 - Check both plans for `activeTab`, `scripting`, `clipboardWrite` and `storage`. Expect `contextMenus` on Chrome and `menus` on Firefox. Follow each reason back to its caller. The example injects only on demand and has no broad host permission.
 - Check the assigned shortcut in the popup. The default suggestion is Ctrl+Shift+Y. The macOS suggestion is Command+Shift+M. On Firefox for Linux, [an override](../../docs/tooling.md#share-resources-and-handle-differences) suggests Alt+Shift+Y because Ctrl+Shift+Y opens Downloads. A conflict can leave it unassigned. The shortcut control opens the browser’s extension shortcut settings.
 - Use the workspace’s browser-test prerequisites for `bun run test:markdown`. It creates a fresh ZIP, extracts it and runs Chrome against the extracted files. Exercise both empty and saved states. Test a denied tab, a canceled picker and a second copy on the same page.
-- Inspect `examples/markdown-it/dist/` for Chrome and `examples/markdown-it/dist-firefox/` for Firefox, along with their adjacent ZIPs. Each has a root manifest, one background script, one content script, the popup HTML, JavaScript and CSS, and four icons. The [target tests](test/Targets.test.ts) check the generated files for both targets. Only the Chrome browser suite exercises an installed extension.
+- Inspect `examples/markdown-it/dist/` for Chrome and `examples/markdown-it/dist-firefox/` for Firefox, along with their adjacent ZIPs. Each has a root manifest, one background script, one content script, the popup HTML, JavaScript and CSS, and four icons. The [target tests](test/Targets.test.ts) check the generated files for both targets.
+- With Docker running, use `test:native` and `test:firefox` to exercise the [same scenarios](test/Browser.cases.ts) on installed packages. These check shortcut delivery after background termination, frame and selection menus, popup interactions, picker navigation, the isolated clipboard and saved storage. The separate `toolbar` case in [lapel.tests.ts](lapel.tests.ts) counts simulated clipboard writes. See [browser tests](../../docs/browser-tests.md) for how to interpret each step.

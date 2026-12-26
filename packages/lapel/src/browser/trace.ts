@@ -57,11 +57,12 @@ export function installTrace(
   context: TraceContext,
   commands: readonly string[] = [],
   logService?: typeof MessageLog.MessageLog,
+  nonce = "",
 ) {
   const active = new Map<string, string>()
   const send = (event: TraceContext | TraceEvent) => {
     try {
-      console.debug(tracePrefix + JSON.stringify(event))
+      console.debug(tracePrefix + nonce + JSON.stringify(event))
     } catch {
       // Losing a dev observation must not turn a completed write into a failure.
     }
