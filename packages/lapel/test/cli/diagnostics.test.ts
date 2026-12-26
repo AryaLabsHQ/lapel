@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test"
-import { cpSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempDisposableSync,
+  rmdirSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
+import { endpoint } from "../../src/cli/dev/channel.ts"
 import { projectReport } from "../../src/cli/report.ts"
 
 const starter = join(import.meta.dir, "../../src/cli/starter")
@@ -54,4 +62,96 @@ test("a missing implementation never discloses the absolute module URL", async (
   })
   expect(JSON.stringify(result)).not.toContain("file:///")
   expect(JSON.stringify(result)).not.toContain(temp.path)
+})
+
+for (const resource of ["Page", "Panel"]) {
+  test(`a syntax error in ${resource} identifies the failed resource module`, async () => {
+    using temp = project()
+    const entry = join(temp.path, "extension.ts")
+    const source = resource === "Page" ? "page.ts" : "ui/Panel.ts"
+    if (resource === "Panel") {
+      mkdirSync(join(temp.path, "ui"))
+      writeFileSync(
+        entry,
+        `
+        import { Extension } from "lapel"
+        import * as Chrome from "lapel/chrome"
+        const panel = Chrome.Popup("Panel", { title: "Test", entry: "./ui/Panel.ts" })
+        export default Extension.make("Test", { name: "Panel", version: "1.0" }, panel)
+      `,
+      )
+    }
+    writeFileSync(join(temp.path, source), "const PRIVATE_SYNTAX = ;")
+    const result = await projectReport("check", entry, "changed")
+    expect(result).toMatchObject({
+      ok: false,
+      code: "LAPEL_ENTRY_LOAD",
+      phase: "load",
+      source,
+      resource,
+      next: expect.stringContaining("syntax"),
+    })
+    expect(JSON.stringify(result)).not.toContain("PRIVATE_SYNTAX")
+    expect(JSON.stringify(result)).not.toContain(temp.path)
+  })
+}
+
+test("unhandled module errors and invalid imports stay out of the inspection report", async () => {
+  using temp = project()
+  const entry = join(temp.path, "extension.ts")
+  for (const body of ['import "./PRIVATE_MISSING.ts"', 'throw new Error("PRIVATE_INIT")']) {
+    writeFileSync(join(temp.path, "page.ts"), body)
+    const result = await projectReport("inspect", entry)
+    expect(result).toMatchObject({
+      ok: false,
+      code: "LAPEL_ENTRY_LOAD",
+      source: "page.ts",
+      resource: "Page",
+    })
+    expect(JSON.stringify(result)).not.toContain("PRIVATE")
+    expect(JSON.stringify(result)).not.toContain(temp.path)
+  }
+})
+
+test("a generic plan failure never attributes an unknown cause to the root definition", async () => {
+  using temp = project()
+  const entry = join(temp.path, "extension.ts")
+  writeFileSync(
+    entry,
+    `
+    import { Extension } from "lapel"
+    import { Effect } from "effect"
+    export default Extension.make("Test", { name: "Panel", version: "1.0" }, Effect.die("PRIVATE"))
+  `,
+  )
+  const result = await projectReport("inspect", entry)
+  expect(result).toMatchObject({ ok: false, code: "LAPEL_PLAN" })
+  expect(result).not.toHaveProperty("source")
+  expect(JSON.stringify(result)).not.toContain("PRIVATE")
+})
+
+test("a full check reports an unavailable session separately from the fresh plan", async () => {
+  using temp = project()
+  const entry = join(temp.path, "extension.ts")
+  const { root } = endpoint(entry)
+  mkdirSync(root, { mode: 0o700 })
+  try {
+    const full = await projectReport("check", entry)
+    expect(full).toMatchObject({
+      ok: true,
+      session: null,
+      planOrigin: "fresh",
+      sessionDiagnostic: {
+        code: "LAPEL_SESSION_INACTIVE",
+        phase: "dev",
+        next: expect.stringContaining(root),
+      },
+    })
+    const incremental = await projectReport("check", entry, "changed")
+    expect(incremental).toMatchObject({ ok: false, phase: "dev" })
+    chmodSync(root, 0o750)
+    expect(await projectReport("check", entry)).toMatchObject({ ok: false, phase: "dev" })
+  } finally {
+    rmdirSync(root)
+  }
 })

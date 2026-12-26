@@ -26,6 +26,7 @@ function planDiagnostic(entry: string, error: unknown) {
   if (error.details) {
     const { code, binding } = error.details
     const messages: Record<string, string> = {
+      LAPEL_ENTRY_LOAD: "Could not load the resource entry module.",
       LAPEL_BINDING_HOST: "The selected binding cannot run in this host.",
       LAPEL_BINDING_IDENTITY: "Reuse one valid declaration for this binding ID.",
       LAPEL_BINDING_CYCLE: "The binding dependencies form a cycle.",
@@ -42,9 +43,11 @@ function planDiagnostic(entry: string, error: unknown) {
             : "Binding.make"
     const fields = Schema.decodeUnknownSync(DiagnosticFields)({
       message: messages[code] ?? "The resource declaration is invalid.",
-      phase: "plan",
-      source,
-      next: `bun lapel api ${symbol} --json`,
+      phase: code === "LAPEL_ENTRY_LOAD" ? "load" : "plan",
+      next:
+        code === "LAPEL_ENTRY_LOAD"
+          ? "Check the entry path, syntax, imports and module initialization."
+          : `bun lapel api ${symbol} --json`,
       ...error.details,
     })
     if (fields.source) {
@@ -65,7 +68,6 @@ function planDiagnostic(entry: string, error: unknown) {
   return {
     code: "LAPEL_PLAN",
     phase: "plan",
-    source,
     message: "The extension plan is invalid.",
     next: "Run bun lapel inspect locally for the full planning error.",
   }
@@ -74,13 +76,28 @@ function planDiagnostic(entry: string, error: unknown) {
 async function report(command: string, entry: string, arg?: string) {
   const source = snapshot(entry)
   const result = await Effect.runPromiseExit(Effect.flatMap(load(entry), plan))
-  const session = command === "check" ? await sessionStatus(entry) : null
+  let sessionDiagnostic: typeof DiagnosticFields.Type | undefined
+  const session =
+    command === "check"
+      ? await sessionStatus(entry).catch((error) => {
+          // Only a confirmed inactive endpoint permits a standalone full check.
+          // A bad response from a live session cannot establish the loaded revision.
+          if (
+            arg === "changed" ||
+            !(error instanceof Diagnostic) ||
+            error.fields.code !== "LAPEL_SESSION_INACTIVE"
+          )
+            throw error
+          sessionDiagnostic = error.fields
+          return null
+        })
+      : null
   if (Exit.isFailure(result))
     return {
       ok: false,
       ...planDiagnostic(entry, Cause.squash(result.cause)),
       revision: source.revision,
-      ...(command === "check" && { session, stale: true }),
+      ...(command === "check" && { session, stale: true, sessionDiagnostic }),
     }
   const graph = result.value
   assertInputs(entry, graph, undefined, source.files)
@@ -98,7 +115,7 @@ async function report(command: string, entry: string, arg?: string) {
     }
   if (command === "inspect" || !("nodes" in data))
     return { ok: true, revision: source.revision, ...data }
-  return check({
+  const checked = check({
     entry,
     incremental: arg === "changed",
     source,
@@ -106,6 +123,7 @@ async function report(command: string, entry: string, arg?: string) {
     session,
     origin: "fresh",
   })
+  return sessionDiagnostic ? { ...checked, sessionDiagnostic } : checked
 }
 
 const [command, entry, arg] = process.argv.slice(2)

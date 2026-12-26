@@ -89,7 +89,12 @@ const loadEntry = ({ entry, id }: { readonly entry: string; readonly id: string 
     },
     catch: (cause) =>
       new PlanError({
-        message: `Could not load entry for ${id} at ${entry}: ${cause}`,
+        message: `Could not load entry for ${id}.`,
+        details: {
+          code: "LAPEL_ENTRY_LOAD",
+          resource: id,
+          ...(entry.startsWith("file:") && { source: entry }),
+        },
         cause,
       }),
   })
