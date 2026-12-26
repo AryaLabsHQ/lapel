@@ -10,12 +10,21 @@ import {
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { readOutput } from "../build/output.ts"
-import { launchBrowser } from "./dev/browser.ts"
+import { type BrowserSession, needsNative, openBrowser } from "./browser-driver.ts"
+import {
+  changePlan,
+  cleanPlan,
+  loadInspection,
+  resolveBase,
+  saveBaseline,
+  type VerificationPlan,
+} from "./change-select.ts"
+import { assess, receiptGrade, receiptStatus, requirements, type Status } from "./proof.ts"
 import { Diagnostic } from "./protocol.ts"
-import { validatedCatalog } from "./report.ts"
 import { digest, sourceRevision } from "./revision.ts"
-import { runChrome, runTests, type TestReceipt } from "./tests.ts"
+import { runTests, type TestReceipt } from "./tests.ts"
 
 const nextStep = {
   typecheck:
@@ -23,12 +32,12 @@ const nextStep = {
   build: "Run lapel zip with a fresh --outdir to inspect the production build.",
   archive: "Check that the ZIP contains the complete build and a root manifest.",
   catalog: "Check the registrations in lapel.tests.ts.",
+  firefox: "Install a compatible Firefox desktop driver and check the production manifest.",
   chrome: "Install the Playwright Chromium binary and check the production manifest.",
   scenarios: "Run the affected id and layer with lapel test.",
 }
 type Check = keyof typeof nextStep
-type Outcome =
-  "not-run" | "incomplete" | "passed" | "failed" | "skipped-no-config" | "skipped-no-scenarios"
+type Outcome = Status | "not-run" | "skipped-no-config"
 
 // Do not forward project output (including tsc source excerpts) to the machine report.
 async function run(cwd: string, args: string[], fileList?: string) {
@@ -116,152 +125,271 @@ async function extract(scratch: string, outdir: string, unpacked: string) {
   return { sha256, bytes: bytes.length, files: files.size }
 }
 
-export async function verify(entry: string) {
+interface VerifyOptions {
+  readonly target: BrowserSession["target"]
+  readonly base: string | undefined
+  readonly plan: boolean
+}
+
+interface VerifiedReceipt extends TestReceipt {
+  readonly status: Status
+  readonly grade: ReturnType<typeof receiptGrade>
+  readonly proof: {
+    readonly target: BrowserSession["target"]
+    readonly browserVersion: string
+    readonly revision: string
+    readonly catalogSha256: string
+    readonly artifactSha256: string
+    readonly base: VerificationPlan["base"]
+  }
+}
+
+const nativeSetup =
+  "Run lapel verify --clean --json on isolated Linux with Xvfb, xauth, xdotool, xclip and Playwright Chromium installed."
+
+export async function verify(entry: string, { base, target, plan: planOnly }: VerifyOptions) {
   const root = dirname(entry)
   const revision = sourceRevision(entry)
-  const checks: Record<Check, Outcome> = {
+  const checks: Partial<Record<Check, Outcome>> = {
     typecheck: "not-run",
     build: "not-run",
     archive: "not-run",
     catalog: "not-run",
-    chrome: "not-run",
+    [target]: "not-run",
     scenarios: "not-run",
   }
   const diagnostics: Diagnostic["fields"][] = []
-  const receipts: TestReceipt[] = []
+  const receipts: VerifiedReceipt[] = []
   let artifact: Awaited<ReturnType<typeof extract>> | null = null
+  let browser: Pick<BrowserSession, "target" | "version" | "native"> | null = null
+  let plan: VerificationPlan | null = null
+  let catalogSha256: string | null = null
+  let required: ReturnType<typeof requirements> = []
+  let evidence: ReturnType<typeof assess>["evidence"] = []
   let phase: Check = "typecheck"
+  let status: Status | "planned" = "failed"
   let stale = false
   using scratch = mkdtempDisposableSync(join(tmpdir(), "lapel-verify-"))
   const outdir = join(scratch.path, "bundle")
   const unpacked = join(scratch.path, "unpacked")
   try {
     let requireEntries: ReturnType<typeof compilerProgram> | undefined
-    const config = join(root, "tsconfig.json")
-    if (lstatSync(config, { throwIfNoEntry: false })) {
-      const pkg = createRequire(entry).resolve("typescript/package.json")
-      // Redirect even a composite project's incremental cache away from the source tree.
-      const fileList = join(scratch.path, "files.txt")
-      await run(
-        root,
-        [
-          join(dirname(pkg), "bin/tsc"),
-          "--noEmit",
-          "--noCheck",
-          "false",
-          "--listFiles",
-          "--pretty",
-          "false",
-          "--project",
-          config,
-          "--incremental",
-          "--tsBuildInfoFile",
-          join(scratch.path, "verify.tsbuildinfo"),
-        ],
-        fileList,
-      )
-      requireEntries = compilerProgram(fileList, root)
-      requireEntries([basename(entry)])
-      // The planner also discovers browser entries referenced only by strings.
-      checks.typecheck = "incomplete"
-    } else checks.typecheck = "skipped-no-config"
+    if (!planOnly) {
+      const config = join(root, "tsconfig.json")
+      if (lstatSync(config, { throwIfNoEntry: false })) {
+        const pkg = createRequire(entry).resolve("typescript/package.json")
+        // Redirect even a composite project's incremental cache away from the source tree.
+        const fileList = join(scratch.path, "files.txt")
+        await run(
+          root,
+          [
+            join(dirname(pkg), "bin/tsc"),
+            "--noEmit",
+            "--noCheck",
+            "false",
+            "--listFiles",
+            "--pretty",
+            "false",
+            "--project",
+            config,
+            "--incremental",
+            "--tsBuildInfoFile",
+            join(scratch.path, "verify.tsbuildinfo"),
+          ],
+          fileList,
+        )
+        requireEntries = compilerProgram(fileList, root)
+        requireEntries([basename(entry)])
+        // The planner also discovers browser entries referenced only by strings.
+        checks.typecheck = "incomplete"
+      } else checks.typecheck = "skipped-no-config"
 
-    phase = "build"
-    await run(root, [join(import.meta.dir, "lapel.ts"), "zip", entry, "--outdir", outdir])
-    checks.build = "passed"
-    phase = "archive"
-    artifact = await extract(scratch.path, outdir, unpacked)
-    checks.archive = "passed"
+      phase = "build"
+      await run(root, [
+        join(import.meta.dir, "lapel.ts"),
+        "zip",
+        entry,
+        "--target",
+        target,
+        "--outdir",
+        outdir,
+      ])
+      checks.build = "passed"
+      phase = "archive"
+      artifact = await extract(scratch.path, outdir, unpacked)
+      checks.archive = "passed"
+    }
     phase = "catalog"
-    const catalog = await validatedCatalog(entry)
+    const catalog = await loadInspection(entry, target)
+    catalogSha256 = digest(JSON.stringify(catalog.tests))
     stale = catalog.revision !== revision
     if (stale) throw new Error("Catalog revision mismatch")
+    if (
+      artifact &&
+      !isDeepStrictEqual(
+        catalog.manifest,
+        JSON.parse(readFileSync(join(unpacked, "manifest.json"), "utf8")),
+      )
+    )
+      throw new Diagnostic({
+        code: "VerifyManifest",
+        phase,
+        message: "The inspected manifest differs from the packaged extension.",
+        next: "Use deterministic declarations and check the selected target with lapel inspect --json.",
+      })
+    plan =
+      base === undefined
+        ? cleanPlan(entry, target, catalog)
+        : changePlan(entry, base, target, catalog)
+    required = requirements(catalog, plan)
     checks.catalog = "passed"
     if (requireEntries) {
       phase = "typecheck"
-      requireEntries(catalog.browserEntries.filter((source) => /\.[cm]?tsx?$/i.test(source)))
+      const entries = catalog.scripts.map(({ entry }) => entry)
+      if (catalog.popup) entries.push(catalog.popup.entry)
+      requireEntries(entries.filter((source) => /\.[cm]?tsx?$/i.test(source)))
       checks.typecheck = "passed"
     }
 
-    phase = "chrome"
-    await using context = await launchBrowser(true)
-    const browser = context.browser()
-    if (!browser) throw new Error("Chrome closed")
-    const session = await browser.newBrowserCDPSession()
-    const { id: extensionId } = await session.send("Extensions.loadUnpacked", { path: unpacked })
-    const { extensions } = await session.send("Extensions.getExtensions")
-    if (!extensions.some((ext) => ext.enabled && ext.id === extensionId)) {
-      throw new Error("Extension not enabled")
-    }
-    checks.chrome = "passed"
+    if (planOnly) {
+      status = "planned"
+    } else {
+      if (!artifact) throw new Error("Missing archive")
+      const selected = plan.affected.tests
+      phase = target
+      await using session = await openBrowser(
+        target,
+        unpacked,
+        selected.some(needsNative),
+        catalog.menus,
+      )
+      if (session.target !== target || !session.version)
+        throw new Error("Browser identity mismatch")
+      browser = { target, version: session.version, native: session.native }
+      checks[target] = "passed"
+      const proof = {
+        target,
+        browserVersion: session.version,
+        revision,
+        catalogSha256,
+        artifactSha256: artifact.sha256,
+        base: plan.base,
+      }
 
-    phase = "scenarios"
-    // Each runner executes the whole group. Count registrations to catch missing cases.
-    const groups = Map.groupBy(catalog.tests, ({ id, layer }) => JSON.stringify([id, layer]))
-    for (const group of groups.values()) {
-      const first = group[0]
-      if (!first) throw new Error("Empty test group")
-      const { id, layer } = first
-      const receipt =
-        layer === "chrome"
-          ? await runChrome({ entry, context, extensionId, revision, id })
-          : await runTests({ entry, revision, id, layer })
-      receipts.push(receipt)
-      if (
-        receipt.failed ||
-        receipt.stale ||
-        receipt.attempted !== group.length ||
-        receipt.passed !== receipt.attempted
-      ) {
-        diagnostics.push({
-          code: "VerifyScenarioFailed",
-          phase,
-          resource: id,
-          message: `The ${layer} scenario group did not pass.`,
-          next: nextStep.scenarios,
+      phase = "scenarios"
+      const groups = Map.groupBy(selected, ({ id, layer }) => JSON.stringify([id, layer]))
+      for (const group of groups.values()) {
+        const first = group[0]
+        if (!first) throw new Error("Empty test group")
+        if (sourceRevision(entry) !== revision) {
+          stale = true
+          break
+        }
+        const { id, layer } = first
+        const receipt = await runTests({
+          entry,
+          revision,
+          id,
+          layer,
+          target,
+          session,
+          tests: catalog.tests,
         })
+        const status = receiptStatus(receipt, group, revision)
+        receipts.push({ ...receipt, proof, grade: receiptGrade(receipt), status })
+        if (status === "stale") {
+          stale = true
+          break
+        }
+        if (status === "blocked") {
+          diagnostics.push({
+            code: "VerifyBlocked",
+            phase,
+            resource: id,
+            message: "Native input is unavailable in this browser session.",
+            next: nativeSetup,
+          })
+        } else if (status !== "passed") {
+          diagnostics.push({
+            code: "VerifyScenarioFailed",
+            phase,
+            resource: id,
+            message: `The ${layer} scenario group did not pass.`,
+            next: nextStep.scenarios,
+          })
+        }
+      }
+      const assessment = assess(required, receipts, plan.coverage)
+      status = assessment.status
+      checks.scenarios = status
+      evidence = assessment.evidence
+      diagnostics.push(...assessment.diagnostics)
+      if (!stale) {
+        phase = "catalog"
+        try {
+          stale = !isDeepStrictEqual(catalog, await loadInspection(entry, target))
+        } catch {
+          stale = true
+        }
+        if (!stale) saveBaseline(entry, target, catalog)
       }
     }
-    checks.scenarios = !groups.size
-      ? "skipped-no-scenarios"
-      : diagnostics.length
-        ? "failed"
-        : "passed"
   } catch (error) {
-    checks[phase] = "failed"
-    diagnostics.push(
-      error instanceof Diagnostic
-        ? error.fields
-        : {
-            code: "VerifyFailed",
-            phase,
-            message: `Clean verification failed during ${phase}.`,
-            next: nextStep[phase],
-          },
-    )
+    const code = error instanceof Diagnostic ? error.fields.code : undefined
+    stale ||= code === "VerifyStale" || code === "LAPEL_SOURCE_CHANGED"
+    status =
+      code === "LAPEL_DRIVER_UNAVAILABLE" || code === "VerifyBase" || code === "VerifyBasePath"
+        ? "blocked"
+        : "failed"
+    checks[phase] = stale ? "stale" : status
+    if (!stale)
+      diagnostics.push(
+        error instanceof Diagnostic
+          ? error.fields
+          : {
+              code: "VerifyFailed",
+              phase,
+              message: `Verification failed during ${phase}.`,
+              next: nextStep[phase],
+            },
+      )
   }
   try {
-    stale ||= sourceRevision(entry) !== revision
+    stale ||=
+      sourceRevision(entry) !== revision ||
+      (!!plan?.base && resolveBase(entry, plan.base.ref) !== plan.base.commit)
   } catch {
-    // Preserve completed checks and receipts even when an edit interrupts the final scan.
     stale = true
   }
   if (stale) {
+    status = "stale"
+    if (checks.scenarios !== "not-run") checks.scenarios = "stale"
     diagnostics.push({
       code: "VerifyStale",
       phase: "verify",
-      message: "Sources changed or became unreadable during verification.",
-      next: "Run lapel verify --clean on a stable revision.",
+      message:
+        "Sources, registrations or the Git base changed or became unreadable during verification.",
+      next: "Run lapel verify --clean --json on a stable revision.",
     })
   }
   return {
-    ok: !diagnostics.length,
-    clean: true,
+    ok: status === "passed" || status === "planned",
+    status,
+    clean: base === undefined,
+    target,
     revision,
     stale,
+    planOnly,
+    plan,
+    required,
+    catalogSha256,
     checks,
     artifact,
-    receipts: stale ? receipts.map((receipt) => ({ ...receipt, stale: true })) : receipts,
+    browser,
+    receipts: stale
+      ? receipts.map((receipt) => ({ ...receipt, stale: true, status: "stale" }))
+      : receipts,
+    evidence: stale ? evidence.map((item) => ({ ...item, status: "stale" })) : evidence,
     diagnostics,
   }
 }

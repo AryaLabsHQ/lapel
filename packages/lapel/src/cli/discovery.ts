@@ -171,7 +171,7 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
     dependencies: dependencies(id).map((edge) => node(edge.id, edge.host, nestedPath(edge))),
     tests: registered,
     missingLayers: testLayers
-      .map((layer) => (layer === "chrome" ? target : layer))
+      .filter((layer) => appliesTo({ layer }, target))
       .filter((layer) => !registered.some((test) => test.layer === layer)),
   }
 }

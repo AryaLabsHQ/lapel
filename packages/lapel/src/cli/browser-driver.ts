@@ -1,0 +1,101 @@
+import type { BrowserContext } from "playwright"
+import type { BrowserStep } from "../testing/protocol.ts"
+import type { ChromeFixture } from "../testing.ts"
+import { chromeScenario } from "./browser-chrome.ts"
+import type { NativeDisplay } from "./chrome-native.ts"
+import { launchBrowser } from "./dev/browser.ts"
+import { Diagnostic, type TestRef } from "./protocol.ts"
+import type { Catalog } from "./report.ts"
+import { runFixture } from "./test-chrome.ts"
+
+export interface ScenarioDriver extends AsyncDisposable {
+  /** DOM checks return a probe identifying this selector on this document. */
+  step(input: BrowserStep): Promise<number | undefined>
+}
+
+export interface BrowserSession extends AsyncDisposable {
+  readonly target: "chrome" | "firefox"
+  readonly version: string
+  readonly native: boolean
+  scenario(): Promise<ScenarioDriver>
+  runFixture(
+    fixture: typeof ChromeFixture.Type,
+    revision: string | null,
+  ): Promise<{ passed: boolean; stale: boolean; attempts: number }>
+}
+
+export type Menus = typeof Catalog.Type.menus
+
+export function needsNative(test: TestRef) {
+  return (
+    test.layer === "browser" &&
+    !!test.uses?.some(
+      (service) => service === "keyboard" || service === "menu" || service === "clipboard",
+    )
+  )
+}
+
+// Install the exact files extracted from the archive. Browser-specific APIs
+// and the input capability stay on this side of the test process boundary.
+export async function openBrowser(
+  target: BrowserSession["target"],
+  unpacked: string,
+  native: boolean,
+  menus: Menus,
+): Promise<BrowserSession> {
+  if (target !== "chrome")
+    throw new Diagnostic({
+      code: "LAPEL_DRIVER_UNAVAILABLE",
+      phase: "test",
+      message: "No browser driver for this target.",
+      next: "Run the browser tests with --target chrome.",
+    })
+  let display: NativeDisplay | undefined
+  let context: BrowserContext | undefined
+  async function close() {
+    try {
+      await context?.close()
+    } finally {
+      await display?.[Symbol.asyncDispose]()
+    }
+  }
+  try {
+    if (native && process.platform === "linux") {
+      const { openNative } = await import("./chrome-native.ts")
+      // Headless is sufficient for installation and non-native scenarios.
+      // A missing private display must never enable native operations.
+      display = await openNative().catch(() => undefined)
+    }
+    const profile = await launchBrowser(!display, display?.env).catch(() => {
+      throw new Diagnostic({
+        code: "LAPEL_DRIVER_UNAVAILABLE",
+        phase: "chrome",
+        message: "Could not start isolated Chromium.",
+        next: "Install Chromium with bunx playwright install chromium and check the browser sandbox.",
+      })
+    })
+    context = profile
+    // New windows skip page-level routing on their first request. Keep even
+    // target=_blank fixtures offline, with only the fixture routes opting in.
+    await profile.route(/^https?:/, (route) => route.abort())
+    const browser = profile.browser()
+    if (!browser) throw new Error("Chrome closed")
+    const session = await browser.newBrowserCDPSession()
+    const { id } = await session.send("Extensions.loadUnpacked", { path: unpacked })
+    const { extensions } = await session.send("Extensions.getExtensions")
+    if (!extensions.some((extension) => extension.enabled && extension.id === id))
+      throw new Error("Extension not enabled")
+    await session.detach()
+    return {
+      target,
+      version: browser.version(),
+      native: !!display,
+      runFixture: (fixture, revision) => runFixture(profile, id, fixture, revision),
+      scenario: () => chromeScenario(profile, id, display, menus),
+      [Symbol.asyncDispose]: close,
+    }
+  } catch (cause) {
+    await close()
+    throw cause
+  }
+}

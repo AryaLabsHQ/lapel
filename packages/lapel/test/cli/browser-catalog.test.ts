@@ -1,0 +1,182 @@
+import { expect, test } from "bun:test"
+import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import type { BrowserSession } from "../../src/cli/browser-driver.ts"
+import { appliesTo } from "../../src/cli/protocol.ts"
+import { sourceRevision } from "../../src/cli/revision.ts"
+import { runTests, testRefs } from "../../src/cli/tests.ts"
+import type { BrowserOperation } from "../../src/testing/protocol.ts"
+
+function project(body: string) {
+  const scratch = join(import.meta.dir, "../../../../.lapel")
+  mkdirSync(scratch, { recursive: true })
+  const dir = mkdtempDisposableSync(join(scratch, "scenario-"))
+  const entry = join(dir.path, "extension.ts")
+  writeFileSync(entry, "")
+  writeFileSync(
+    join(dir.path, "lapel.tests.ts"),
+    `
+    import { Effect } from "effect"
+    import { BrowserTest as T } from "lapel/testing"
+    const target = {id:"copy"}
+    export default [T.scenario("Copy", {
+      target,
+      uses:{ page:T.Page, keyboard:T.Keyboard, clipboard:T.Clipboard },
+      run:({page,keyboard,clipboard}) => Effect.gen(function*(){
+        yield* page.open({html:"<p>PRIVATE_FIXTURE</p>"})
+        ${body}
+      })
+    })]
+  `,
+  )
+  return {
+    entry,
+    [Symbol.dispose]: () => dir[Symbol.dispose](),
+    async selection() {
+      return {
+        entry,
+        revision: sourceRevision(entry),
+        id: "copy",
+        layer: "browser",
+        tests: await testRefs(entry),
+      }
+    },
+  }
+}
+
+// Exercise real catalog discovery, process isolation and Effect dispatch. No
+// browser is launched here; test:native exercises the same boundary in Chromium.
+function recordingSession(fail?: BrowserOperation) {
+  const operations: string[] = []
+  const session: BrowserSession = {
+    target: "chrome",
+    version: "test",
+    native: true,
+    async scenario() {
+      return {
+        async step({ op }) {
+          operations.push(op)
+          if (fail === op) throw new Error("PRIVATE_BROWSER_FAILURE")
+          return undefined
+        },
+        async [Symbol.asyncDispose]() {
+          operations.push("dispose")
+        },
+      }
+    },
+    async runFixture() {
+      throw new Error("Unexpected fixture")
+    },
+    async [Symbol.asyncDispose]() {},
+  }
+  return { operations, session }
+}
+
+test("driver observations are ordered, redacted and scoped to the exact registration", async () => {
+  using p = project(`
+    yield* keyboard.press(target)
+    yield* clipboard.expectText("PRIVATE_EXPECTATION")
+  `)
+  const selected = await p.selection()
+  const { session, operations } = recordingSession()
+  const blocked = await runTests({ ...selected, session: { ...session, native: false } })
+  expect(blocked.scenarios?.[0]).toEqual({
+    name: "Copy",
+    status: "blocked",
+    steps: [],
+    failedStep: "display",
+  })
+  expect(operations).toEqual([])
+  const mismatched = selected.tests.map((test) => ({ ...test, name: "Other" }))
+  await expect(runTests({ ...selected, tests: mismatched, session })).rejects.toMatchObject({
+    fields: { code: "VerifyStale" },
+  })
+  expect(operations).toEqual(["dispose"])
+  const report = await runTests({ ...selected, session })
+  expect(report.scenarios).toEqual([
+    {
+      name: "Copy",
+      status: "passed",
+      steps: [
+        { op: "page.open", mode: "fixture" },
+        { op: "keyboard.press", resource: "copy", mode: "native" },
+        { op: "clipboard.expectText", mode: "native" },
+      ],
+    },
+  ])
+  expect(JSON.stringify(report)).not.toContain("PRIVATE")
+  expect(operations).toEqual([
+    "dispose",
+    "page.open",
+    "keyboard.press",
+    "clipboard.expectText",
+    "dispose",
+  ])
+})
+
+test("catching a failed input cannot retry it or convert it to evidence", async () => {
+  using p = project(`
+    yield* keyboard.press(target).pipe(Effect.ignore)
+    yield* keyboard.press(target).pipe(Effect.ignore)
+    yield* clipboard.expectText("PRIVATE_EXPECTATION").pipe(Effect.ignore)
+  `)
+  const { session, operations } = recordingSession("keyboard.press")
+  const report = await runTests({ ...(await p.selection()), session })
+  expect(report.scenarios?.[0]).toEqual({
+    name: "Copy",
+    status: "failed",
+    failedStep: "keyboard.press",
+    steps: [{ op: "page.open", mode: "fixture" }],
+  })
+  expect(operations).toEqual(["page.open", "keyboard.press", "dispose"])
+  expect(JSON.stringify(report)).not.toContain("PRIVATE")
+})
+
+test.each([
+  ['yield* keyboard.press({id:"other"})', "keyboard.press"],
+  ["yield* keyboard.press(target)", "assertion"],
+  ['yield* clipboard.expectText("PRIVATE")', "trigger"],
+])(
+  "a browser scenario requires its own trigger and subsequent observation (%s)",
+  async (body, failedStep) => {
+    using p = project(body)
+    const { session } = recordingSession()
+    const report = await runTests({ ...(await p.selection()), session })
+    expect(report).toMatchObject({
+      failed: 1,
+      passed: 0,
+      scenarios: [{ status: "failed", failedStep }],
+    })
+  },
+)
+
+test("Test.forTargets selects exactly one same-named scenario in the isolated runner", async () => {
+  using p = project("")
+  writeFileSync(
+    join(p.entry, "../lapel.tests.ts"),
+    `
+    import { Effect } from "effect"
+    import { BrowserTest as T, forTargets } from "lapel/testing"
+    const target = { id: "copy" }
+    export default ["chrome","firefox"].map(browser => forTargets([browser], T.scenario("Copy", {
+      target,
+      uses:{ page:T.Page, keyboard:T.Keyboard, clipboard:T.Clipboard },
+      run:({page,keyboard,clipboard}) => Effect.gen(function*(){
+        const doc = yield* page.open({html:"<p>test</p>"})
+        if (browser === "firefox") yield* doc.selectText("p")
+        yield* keyboard.press(target)
+        yield* clipboard.expectText("test")
+      })
+    })))
+    `,
+  )
+  const selected = await p.selection()
+  expect(selected.tests).toHaveLength(2)
+  for (const target of ["chrome", "firefox"] as const) {
+    const { session, operations } = recordingSession()
+    const tests = selected.tests.filter((ref) => appliesTo(ref, target))
+    const result = await runTests({ ...selected, tests, target, session: { ...session, target } })
+    expect(result).toMatchObject({ attempted: 1, passed: 1 })
+    expect(operations.includes("page.selectText")).toBe(target === "firefox")
+  }
+})

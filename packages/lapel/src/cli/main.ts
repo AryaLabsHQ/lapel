@@ -130,16 +130,19 @@ const test = Command.make(
     target,
     json,
     id,
-    layer: Flag.Literals("layer", ["story", "scene", "play", "chrome"]),
+    layer: Flag.Literals("layer", ["story", "scene", "play", "chrome", "browser"]),
   },
   ({ entry, target, json, id, layer }) =>
     report("test", json, async () => {
       if (target !== "chrome") throw unavailable(target)
       const { runTests } = await import("./tests.ts")
       const path = resolve(entry)
-      const { revision, tests } = await validatedCatalog(path, { dev: true })
+      const { revision, tests, menus } = await validatedCatalog(path, {
+        target,
+        dev: layer !== "browser",
+      })
       const expected = tests.filter((test) => test.id === id && test.layer === layer).length
-      const receipt = await runTests({ entry: path, id, layer, revision })
+      const receipt = await runTests({ entry: path, target, id, layer, revision, tests, menus })
       let stale = receipt.stale || receipt.revision !== revision
       try {
         stale ||= sourceRevision(path) !== revision
@@ -149,6 +152,12 @@ const test = Command.make(
       }
       return {
         ...receipt,
+        target,
+        ...(receipt.scenarios?.some((scenario) => scenario.status === "blocked") && {
+          code: "LAPEL_NATIVE_UNAVAILABLE",
+          message: "Native browser input requires an isolated display.",
+          next: "Run on Linux with Xvfb, xdotool, xclip and Playwright Chromium installed.",
+        }),
         stale,
         ok:
           !stale &&
@@ -186,15 +195,28 @@ const verify = Command.make(
     target,
     json,
     clean: Flag.Boolean("clean").pipe(Flag.withDefault(false)),
+    changed: Flag.Boolean("changed").pipe(Flag.withDefault(false)),
+    base: Flag.String("base").pipe(Flag.optional),
+    plan: Flag.Boolean("plan").pipe(Flag.withDefault(false)),
   },
-  ({ entry, target, json, clean }) =>
+  ({ entry, target, json, clean, changed, base, plan }) =>
     report("verify", json, async () => {
-      if (target !== "chrome") throw unavailable(target)
-      if (!clean) throw required("--clean")
+      if (target !== "chrome" && !plan) throw unavailable(target)
+      if (
+        clean === changed ||
+        changed !== Option.isSome(base) ||
+        (Option.isSome(base) && !base.value.trim())
+      ) {
+        throw required("either --clean or --changed --base <gitref>")
+      }
       const { verify } = await import("./verify.ts")
-      return verify(resolve(entry))
+      return verify(resolve(entry), { base: Option.getOrUndefined(base), plan, target })
     }),
-).pipe(Command.withDescription("Independently verify the extension from a clean build"))
+).pipe(
+  Command.withDescription(
+    "Plan or verify a clean build against all scenarios or changes since a Git base",
+  ),
+)
 
 function compile(name: "build" | "zip") {
   return Command.make(name, output, ({ entry, target, outdir }) =>

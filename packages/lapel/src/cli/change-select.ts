@@ -1,0 +1,193 @@
+import { lstatSync, readFileSync, writeFileSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
+import { Schema } from "effect"
+import type { TargetName } from "../target.ts"
+import { gitBaseline, validatePath } from "./baseline.ts"
+import { workdir } from "./cache.ts"
+import { Baseline, Inspection as Graph, impact, projectBaseline } from "./check.ts"
+import { Diagnostic } from "./protocol.ts"
+import { type Catalog, validatedCatalog } from "./report.ts"
+import { digest, snapshot } from "./revision.ts"
+
+export { resolveBase } from "./baseline.ts"
+
+export type Inspection = typeof Catalog.Type
+
+export async function loadInspection(entry: string, target: TargetName) {
+  const inspection = await validatedCatalog(entry, { target, dev: false })
+  if (inspection.target !== target)
+    throw new Diagnostic({
+      code: "VerifyTarget",
+      phase: "plan",
+      message: "The inspected target does not match the requested target.",
+      next: "Inspect the extension with the same --target.",
+    })
+  return inspection
+}
+
+// This is graph metadata only. A snapshot never supplies passing test evidence,
+// and neither a dev session nor a successful check can advance this baseline.
+const GraphSnapshot = Schema.Struct({
+  ...Baseline.fields,
+  entry: Schema.String,
+  reasons: Graph.fields.permissions,
+})
+type GraphSnapshot = typeof GraphSnapshot.Type
+
+function currentGraph(entry: string, target: TargetName, inspection: Inspection): GraphSnapshot {
+  const source = snapshot(entry)
+  if (source.revision !== inspection.revision) {
+    throw new Diagnostic({
+      code: "VerifyStale",
+      phase: "plan",
+      message: "Sources changed during verification planning.",
+      next: "Rerun verify after saving the project.",
+    })
+  }
+  return {
+    ...projectBaseline(source, inspection),
+    entry: basename(entry),
+    target,
+    reasons: inspection.permissions,
+  }
+}
+
+function filename(entry: string, target: TargetName, revision: string) {
+  return `verify-${digest(JSON.stringify([basename(entry), target, revision]))}.json`
+}
+
+export function saveBaseline(entry: string, target: TargetName, inspection: Inspection) {
+  const graph = currentGraph(entry, target, inspection)
+  const path = join(workdir(entry, target), filename(entry, target, graph.revision))
+  try {
+    writeFileSync(path, JSON.stringify(graph), { flag: "wx", mode: 0o600 })
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
+  }
+}
+
+type GitBase = ReturnType<typeof gitBaseline>
+
+function matchingGraph(entry: string, target: TargetName, base: GitBase) {
+  const directory = join(dirname(entry), ".lapel", target === "chrome" ? "" : target)
+  if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return null
+  const path = join(directory, filename(entry, target, base.revision))
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return null
+  try {
+    const graph = Schema.decodeUnknownSync(GraphSnapshot)(JSON.parse(readFileSync(path, "utf8")))
+    if (
+      graph.target !== target ||
+      graph.entry !== basename(entry) ||
+      graph.revision !== base.revision ||
+      !isDeepStrictEqual(graph.files, base.files)
+    )
+      return null
+    return graph
+  } catch {
+    // The Git inventory is still authoritative when no local graph is available.
+    return null
+  }
+}
+
+function coverage(
+  after: GraphSnapshot,
+  before: GraphSnapshot | null,
+  changes: ReturnType<typeof impact>,
+  changed: boolean,
+) {
+  const ids = new Set(changes.affected.ids)
+  const commands = after.nodes.filter((node) => node.type === "Browser.PopupCommand")
+  const directPopupCommands: string[] = []
+  const missingBrowser: string[] = []
+  const unverifiedTriggers: string[] = []
+  for (const node of after.nodes) {
+    if (!ids.has(node.id)) continue
+    const tests = after.tests.filter((test) => test.id === node.id)
+    const uses = (service: string) =>
+      tests.some((test) => test.layer === "browser" && test.uses?.includes(service))
+    if (
+      (node.type === "Browser.Command" && !uses("keyboard")) ||
+      (node.type === "Browser.ContextMenu" && !uses("menu"))
+    )
+      unverifiedTriggers.push(node.id)
+    if (node.type !== "Browser.PopupCommand") continue
+    if (!tests.some((test) => test.layer === "chrome")) missingBrowser.push(node.id)
+    const prior = before?.nodes.find((old) => old.id === node.id)
+    // An edit to a shared panel file alone cannot identify the edited button.
+    const direct = [node.definition, node.implementation].some(
+      (file) =>
+        file &&
+        changes.changed.includes(file) &&
+        commands.filter((command) => command.definition === file || command.implementation === file)
+          .length === 1,
+    )
+    if (changed && (direct || (before && !isDeepStrictEqual(prior, node))))
+      directPopupCommands.push(node.id)
+  }
+  return { unverifiedTriggers, missingBrowser, directPopupCommands }
+}
+
+export function selectChanges(
+  entry: string,
+  target: TargetName,
+  inspection: Inspection,
+  base: GitBase | null,
+) {
+  const after = currentGraph(entry, target, inspection)
+  if (base) for (const path of Object.keys(after.files)) validatePath(path)
+  const before = !base
+    ? null
+    : base.revision === after.revision
+      ? after
+      : matchingGraph(entry, target, base)
+  // Git can establish the exact file delta even when the previous graph is
+  // unknown. In that case select the entire current graph. Today's owners
+  // cannot identify a removed registration or a newly wired trigger.
+  const changes = impact(before, after, basename(entry), base?.files)
+  // A popup registration may target its panel or a child command. Include
+  // browser registrations for that panel without widening lower-layer tests.
+  const ids = new Set(changes.affected.ids)
+  const popup = after.nodes.find((node) => node.type === "Browser.Popup" && ids.has(node.id))
+  if (popup) {
+    changes.affected.tests = after.tests.filter(
+      (test) =>
+        ids.has(test.id) ||
+        ((test.layer === "chrome" || test.layer === "browser") && popup.uses.includes(test.id)),
+    )
+  }
+  return {
+    revision: after.revision,
+    target,
+    base: base && {
+      ref: base.ref,
+      commit: base.commit,
+      revision: base.revision,
+      graph: before ? "known" : "unknown",
+    },
+    changed: changes.changed,
+    affected: changes.affected,
+    coverage: coverage(after, before, changes, base !== null),
+    resources: before ? changes.resources : null,
+    permissions: {
+      added: before ? changes.permissions.added : null,
+      removed: before ? changes.permissions.removed : null,
+      reasons: { before: before?.reasons ?? null, after: after.reasons },
+    },
+  }
+}
+
+export type VerificationPlan = ReturnType<typeof selectChanges>
+
+export function changePlan(
+  entry: string,
+  base: string,
+  target: TargetName,
+  inspection: Inspection,
+) {
+  return selectChanges(entry, target, inspection, gitBaseline(entry, base))
+}
+
+export function cleanPlan(entry: string, target: TargetName, inspection: Inspection) {
+  return selectChanges(entry, target, inspection, null)
+}

@@ -57,6 +57,15 @@ test("the local binaries create a project and package the inspected plan", async
   const graph = JSON.parse(run(root, [cli, "inspect", entry, "--json"]))
   expect(graph.manifest.permissions).toEqual(["activeTab", "scripting"])
   expect(graph.scripts[0].entry).toBe("page.ts")
+  expect(graph.tests).toEqual([
+    {
+      file: "lapel.tests.ts",
+      id: "mark-page",
+      name: "OutlinePage",
+      layer: "browser",
+      uses: ["keyboard", "page"],
+    },
+  ])
   expect(JSON.stringify(graph)).not.toContain("file://")
   const outdir = join(project, "dist")
   expect(existsSync(outdir)).toBe(false)
@@ -171,7 +180,7 @@ test("a Firefox ZIP follows the selected manifest and leaves Chrome output alone
     target: "firefox",
     definition: "resources.ts",
     implementation: "page.ts",
-    missingLayers: ["story", "scene", "play", "firefox"],
+    missingLayers: ["story", "scene", "play", "browser"],
   })
   const packaged = run(root, [cli, "zip", entry, ...firefox])
     .trim()

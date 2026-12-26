@@ -15,6 +15,8 @@ import type { PanelImplementation } from "./panel.ts"
 import { closePopup, openShortcuts } from "./popup.ts"
 import { type Storage, StorageError, storageCodec } from "./storage.ts"
 
+export * from "../testing/browser.ts"
+
 export class FixtureError extends Data.TaggedError("FixtureError")<{
   readonly message: string
 }> {}

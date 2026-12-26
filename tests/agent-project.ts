@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 import { copyFileSync, cpSync, existsSync, mkdtempDisposableSync, symlinkSync } from "node:fs"
 import { join, resolve } from "node:path"
 
@@ -22,4 +23,53 @@ export function agentProject() {
     project[Symbol.dispose]()
     throw error
   }
+}
+
+export async function* events(stream: ReadableStream<Uint8Array>) {
+  let buffered = ""
+  const decoder = new TextDecoder()
+  for await (const chunk of stream) {
+    const lines = (buffered + decoder.decode(chunk, { stream: true })).split("\n")
+    buffered = lines.pop() ?? ""
+    for (const line of lines) {
+      const event = JSON.parse(line)
+      assert.equal(event.ok, true, line)
+      if (event.event === "loaded" || event.event === "reloaded") yield event
+    }
+  }
+  throw new Error("Development session closed before a successful load")
+}
+
+// A test archive need not be a checkout. Keep user config, hooks and index
+// overrides out of the disposable repository that owns the test baseline.
+export function commitFixture(
+  directory: ReturnType<typeof mkdtempDisposableSync>,
+  ...sources: [string, ...string[]]
+) {
+  const cwd = directory.path
+  assert.ok(!existsSync(join(cwd, ".git")))
+  function git(...args: string[]) {
+    const child = Bun.spawnSync(["git", ...args], {
+      cwd,
+      env: {
+        PATH: process.env.PATH,
+        HOME: cwd,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+    })
+    assert.equal(child.exitCode, 0, child.stderr.toString())
+  }
+  git("init", "--quiet", "--template=")
+  git("add", "--", ...sources)
+  git(
+    "-c",
+    "user.name=Lapel Test",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "--quiet",
+    "-m",
+    "test: record fixture baseline",
+  )
 }

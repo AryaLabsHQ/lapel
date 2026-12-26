@@ -1,36 +1,56 @@
-# Check a production ZIP in Chrome
+# Verify extension behavior
 
-Run this from a trusted extension project with its dependencies and the [development browser](tooling.md#develop-in-an-isolated-browser) installed.
+From a trusted project, plan the checks for an edit, run them, then check the production package including all registered scenarios.
 
 ```sh
+bun lapel verify --changed --base origin/main --plan --json
+bun lapel verify --changed --base origin/main --json
 bun lapel verify --clean --json
 ```
 
-Pass an entry path after `verify` to use another project. A running `lapel dev` session can stay open. Verification uses its own temporary files and headless Chrome profile. It leaves your existing output, ZIPs and development session alone.
+Use a local Git ref or commit that exists in this checkout. For work on top of a local commit, `--base HEAD` includes edits and untracked project sources. Run from the entry directory or pass the definition after `verify`. A running `lapel dev` session can stay open. See [browser scenarios](browser-tests.md) for native input requirements and the Docker command for Markdown It.
 
-1. If the entry directory contains `tsconfig.json`, Lapel uses the project's installed TypeScript with `--noEmit` and an empty, temporary incremental cache. The same compiler run overrides `noCheck` and uses `--listFiles` to confirm that the extension definition participated. A missing compiler, type errors or an excluded definition stop verification before packaging. A missing config reports `skipped-no-config`.
-2. Lapel runs the production `zip` command in a fresh process. It checks the archive against the build inventory, compares every file byte for byte and installs the extracted files in a new Chrome profile. The report records the package's full SHA-256 digest, byte count and file count in `artifact`. Verification discards the temporary package when done. To keep a ZIP, run `bun lapel zip` and compare its digest with `artifact.sha256`.
-3. Lapel checks that each registration in `lapel.tests.ts` targets a reachable resource. When a TypeScript config exists, Lapel compares the same compiler file list with every TypeScript content script and popup entry in the plan. String paths such as `entry: "./page.ts"` can point to files TypeScript never imports. A missing entry fails the typecheck before Chrome starts.
-4. Chrome must enable the extension even when there are no tests. Lapel runs each registered group once. Chrome scenarios use the extracted extension. The other layers run their registered Effects in separate Bun processes.
+## Read a result
 
-If you see `VerifyEntryExcluded`, add the files named in `source` and `related` to `files` or `include` in the adjacent config. A solution config with only project references can succeed without checking any source. A typecheck marked `incomplete` means the compiler accepted the definition but verification stopped before it could confirm all browser entries.
+Read `status` before treating any result as proof. A successful plan exits zero with `ok: true` and `status: "planned"`. Planning evaluates your current project and its test declarations. It does not typecheck, package, start a browser or run the cases.
 
-If your extension definition is JavaScript and the project has a `tsconfig.json`, enable `allowJs` and include the definition in the compiler's file list. Enable `checkJs` as well if you want TypeScript to report errors in JavaScript files.
+| Status       | What to do                                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `planned`    | Review `plan.changed`, `plan.affected`, permission reasons and `required`. Run again without `--plan` to execute.      |
+| `passed`     | Check the scope, evidence grades and browser version. A changed run covers the selected cases only.                    |
+| `incomplete` | Inspect `diagnostics`. Add the missing registration or observed outcome. An empty selection cannot establish behavior. |
+| `blocked`    | Supply the unavailable browser, isolated display or Git base named in the diagnostic.                                  |
+| `failed`     | Start with the failed phase and resource. Use a focused test to reproduce the problem.                                 |
+| `stale`      | The inputs changed. Discard the receipts and rerun against stable sources and the intended base.                       |
 
-The `revision` identifies the tracked project sources. Updating a dependency or the compiler can change the ZIP without changing that revision. Use `artifact.sha256` to identify the exact package Chrome checked.
+The last four states exit nonzero. Diagnostic entries explain the failure, its phase and the next action. Project logs and exception causes stay out of machine output. Never replay an ambiguous user-facing action automatically.
 
-Read `checks` to distinguish passed, failed and unattempted steps. `checks.chrome` records installation and enablement. Look for a `chrome` layer in `receipts` for evidence of an interaction. If no tests are registered, `checks.scenarios` is `skipped-no-scenarios` and `receipts` is empty. Unregistered tests, including standalone browser suites and Bun test files, still need their own commands.
+For example, adding a keyboard command that calls an existing action creates a new obligation. A successful popup check still leaves the keyboard command unverified. Look for its ID in `plan.coverage.unverifiedTriggers` and `required`. Register a [shortcut scenario](browser-tests.md) that uses the new command and checks the resulting change. A registration can close a planning gap. Only an observed result can close the execution gap.
 
-The compiler and production ZIP command each have a 30-second limit. A failed step or a detected source change exits nonzero with `ok: false`. The `diagnostics` array gives the phase and next action without forwarding project logs or causes. If `stale` is true, run verification again after the edits settle. A successful report can include explicit skips.
+Each entry under `receipts` records a test group. Its `proof` links the run to the target, browser version, source revision, catalog digest, ZIP digest and Git base. Read individual scenario steps to distinguish an OS key from browser automation or a simulated interaction. The `evidence` array records which required trigger and subsequent outcome matched. A popup can have working toolbar evidence alongside individual commands that still lack browser registrations. Check `plan.coverage.missingBrowser` before claiming command coverage.
+
+A changed run also requires a matching `Test.chrome` fixture for each command in `plan.coverage.directPopupCommands`. A change to a file that defines several commands may leave the specific command unknown. A known base can identify a command whose graph entry changed. On an unknown base, review the missing list for every command you edited.
+
+## Compare with a Git base
+
+`check --changed` is the fast local comparison with the last successful check. `verify --changed` pins the requested commit and compares the current project with its Git blobs. Running more checks or reloading a browser cannot move that commit. A changed base during a verification invalidates the result.
+
+Lapel reads the old files as data. It never runs the extension program from the old commit. When a matching local graph snapshot exists, `plan.base.graph` is `known` and resource and permission deltas include the prior state. A completed verification stores graph metadata for that input under `.lapel/` by entry, target and revision. This metadata does not grant test credit.
+
+If the files differ and there is no matching snapshot, `plan.base.graph` is `unknown`. Lapel still reports the exact file changes and selects every current trigger and test. This catches a removed test or newly connected shortcut even on a fresh checkout. The resource and permission deltas are `null`. Read the current permission reasons under `plan.permissions.reasons.after`. When the files match the base exactly, the selection is empty and execution returns `incomplete`.
+
+Use `--clean` for external project inputs or a Git base containing a tracked symlink or submodule in the source inventory. The `VerifyBasePath` diagnostic names the unsupported Git entry.
+
+## Check the package
+
+1. If the entry directory contains `tsconfig.json`, Lapel runs the project's TypeScript with `--noEmit`, `noCheck` disabled and an empty temporary incremental cache. A missing configuration reports `skipped-no-config`. When configured, the program must include the definition and every TypeScript browser entry. If `VerifyEntryExcluded` appears, add the files named in `source` and `related` to `files` or `include`. For JavaScript definitions enable `allowJs` and use `checkJs` for type errors.
+2. Lapel runs the production ZIP command in a fresh process, checks every archived file against the build inventory and installs the extracted package in a disposable profile. The original output and development session stay separate. A temporary ZIP is discarded after the run. To keep a copy, run `bun lapel zip` for the same target and compare the digest with `artifact.sha256`.
+3. Lapel checks the test catalog against the reachable graph and runs the selected groups. Check `checks` for passes, errors and skips. A browser installation only proves that the package loaded. Unregistered tests, including standalone Bun test files, still need their own commands.
+
+`revision` describes the sources. A compiler or dependency change can alter the artifact without changing that revision. Use the full ZIP digest for artifact identity. A test that checks a final value alone cannot establish how many times it was written.
 
 ## Measure the agent loop
 
-From the Lapel repository root, use Bun 1.5.0 and run
+From the Lapel repository root, run `bun run bench:agent` with the pinned Bun version. Pass a positive count such as `bun run bench:agent 5` to replace the default three trials. Each trial edits a disposable Markdown It copy, waits for the same browser profile to reload and measures inspection, change detection, Story, Scene, Play, a Chrome popup fixture and tracing. CLI timings include process startup.
 
-```sh
-bun run bench:agent
-```
-
-This copies the Markdown It reference into a disposable project. It times API lookup, inspection, browser startup and the initial check once. Each of three trials edits the extension name, waits for the same browser to load that revision, runs a changed-file check and a second check without edits, inspects the project twice, runs the four layers for `Panel/CopyPage` and reads the last trace. A final clean verification runs while the development session is still open. Pass a positive trial count such as `bun run bench:agent 5` to collect more samples.
-
-The JSON includes individual wall-clock measurements in milliseconds, the Bun version, platform, final source revision and ZIP digest. Each CLI timing includes process startup. The edit-to-reload measurement includes change detection, bundling and Chrome acceptance. Compare runs on the same machine and toolchain. The benchmark checks results and revision identity before reporting timings. Both changed-file checks must report `planOrigin` as `dev`.
+The final steps measure a verification plan and a clean check. On a non-Linux host the benchmark checks that native input is reported as `blocked`. Use `bun run test:native` for the real isolated run. Compare timings only across equivalent hosts, browser versions and verification states.

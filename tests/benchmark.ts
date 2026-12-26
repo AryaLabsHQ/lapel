@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { agentProject } from "./agent-project.ts"
+import { agentProject, events } from "./agent-project.ts"
 
 const iterations = Number(process.argv[2] ?? 3)
 assert.ok(Number.isSafeInteger(iterations) && iterations > 0, "Expected a positive trial count")
@@ -22,29 +22,19 @@ function measure(name: string, ...args: string[]) {
   const start = performance.now()
   const result = Bun.spawnSync([process.execPath, cli, ...args, "--json"], { cwd, timeout: 60000 })
   record(name, start)
-  assert.equal(result.exitCode, 0, `${name}: ${result.stdout.toString()}`)
+  const blocked = name === "clean" && process.platform !== "linux"
+  assert.equal(result.exitCode, blocked ? 1 : 0, `${name}: ${result.stdout.toString()}`)
   const report = JSON.parse(result.stdout.toString())
-  assert.equal(report.ok, true)
+  assert.equal(report.ok, !blocked)
+  if (blocked) {
+    assert.equal(report.status, "blocked")
+    assert.ok(report.diagnostics.some(({ code }: { code: string }) => code === "VerifyBlocked"))
+  }
   assert.equal(report.command, args[0])
   return report
 }
 
-async function* events(stream: ReadableStream<Uint8Array>) {
-  let buffered = ""
-  const decoder = new TextDecoder()
-  for await (const chunk of stream) {
-    const lines = (buffered + decoder.decode(chunk, { stream: true })).split("\n")
-    buffered = lines.pop() ?? ""
-    for (const line of lines) {
-      const event = JSON.parse(line)
-      assert.equal(event.ok, true, line)
-      if (event.event === "loaded" || event.event === "reloaded") yield event
-    }
-  }
-  throw new Error("Development session closed before a successful load")
-}
-
-measure("api", "api", "Chrome.ContentScript")
+measure("api", "api", "Browser.ContentScript")
 measure("inspect", "inspect")
 const start = performance.now()
 const dev = Bun.spawn([process.execPath, cli, "dev", "--headless", "--json"], {
@@ -95,9 +85,15 @@ try {
     assert.equal(trace.revision, revision)
     assert.equal(trace.stale, false)
   }
+  const planned = measure("plan", "verify", "--clean", "--plan")
+  assert.equal(planned.revision, revision)
+  assert.equal(planned.status, "planned")
+  assert.equal(planned.receipts.length, 0)
   const verified = measure("clean", "verify", "--clean")
+  assert.equal(verified.catalogSha256, planned.catalogSha256)
+  assert.equal(verified.target, "chrome")
   assert.equal(verified.revision, revision)
-  assert.equal(verified.checks.scenarios, "passed")
+  assert.equal(verified.checks.scenarios, process.platform === "linux" ? "passed" : "blocked")
   assert.equal(verified.checks.chrome, "passed")
   console.log(
     JSON.stringify(
@@ -108,6 +104,8 @@ try {
         iterations,
         revision,
         checks: verified.checks,
+        verification: verified.status,
+        native: verified.browser.native,
         sha256: verified.artifact.sha256,
         milliseconds: samples,
       },
