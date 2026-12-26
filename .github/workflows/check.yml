@@ -23,3 +23,4 @@ jobs:
           bunx playwright install --with-deps --no-shell chromium
           sudo apt-get install -y --no-install-recommends xdotool xauth xvfb
       - run: bun run test:browser
+      - run: bun run test:dev
