@@ -441,7 +441,7 @@ test("a thrown or dying endpoint returns a sanitized defect", async () => {
   }
 })
 
-test("menus are installed only on install/update and honor the clicked frame", async () => {
+test("Chrome installs menus only on install/update and honors the clicked frame", async () => {
   const finished = Promise.withResolvers<void>()
   const { executeScript, sendMessage } = browser({
     executeScript: async () => [{ frameId: 17, documentId: "child" }],

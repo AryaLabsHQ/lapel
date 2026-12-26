@@ -162,6 +162,7 @@ The example uses the default Chrome target. To build the same four modules for d
 ## Targets and failures
 
 - A popup captures the active tab when it opens. An event uses its supplied tab and frame. The browser must grant access to the target, including the clicked frame. A cross-origin frame can be inaccessible.
+- Safari registers menus each time its event page loads. With only `activeTab`, WebKit can hide menus inside a subframe, including menus for selected text. Lapel doesn't request extra host permissions or redirect a frame action to the parent page.
 - On every browser, popup requests use the document ID returned by injection. Chrome and Firefox use the same path for shortcuts and menus. On Safari, shortcuts and menus start the action during injection to preserve the gesture. The background script uses a one-time receipt to collect the reply from that same document.
 - Navigation before injection can change the document in the selected frame. Navigation after injection can prevent delivery or hide the result of an action that already ran. Lapel never retries either operation.
 - A popup call returns a decoded success or raises a declared error, `Browser.TransportError` or `Browser.ActionDefect`. A background action that fails logs the route and sets a per-tab `!` badge where possible. A successful action clears it.

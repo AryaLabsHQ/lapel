@@ -1,9 +1,8 @@
 import { Effect } from "effect"
 import type { CommandPlan, MenuPlan } from "../plan.ts"
 import { type DirectInvocation, dispatchContent } from "./dispatch.ts"
-import { api, menus as menuApi, removeMenus } from "./platform.ts"
+import { api, menus as menuApi, onMenuSetup, removeMenus } from "./platform.ts"
 
-// Menu entries survive both service worker and event page restarts.
 const replaceMenus = (menus: readonly MenuPlan[]) =>
   Effect.gen(function* () {
     yield* removeMenus()
@@ -61,7 +60,7 @@ export function installWorker(
   }
   if (menus.length) {
     const routes = new Map(menus.map((menu) => [menu.name, menu]))
-    api().runtime.onInstalled.addListener(() => {
+    onMenuSetup(() => {
       Effect.runFork(
         replaceMenus(menus).pipe(
           Effect.catchCause((cause) => Effect.logError("Menu installation failed", cause)),

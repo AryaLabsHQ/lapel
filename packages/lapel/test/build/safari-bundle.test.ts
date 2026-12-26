@@ -103,12 +103,14 @@ test("Safari bundles a classic event page and injects a single gesture-bound cop
     isSecureContext: true,
     navigator: { clipboard: { writeText } },
   })
-  const installed = mock<WebExtension["runtime"]["onInstalled"]["addListener"]>(() => {})
-  const clicked = mock<Menus["onClicked"]["addListener"]>(() => {})
-  const commanded = mock<WebExtension["commands"]["onCommand"]["addListener"]>(() => {})
-  const created = Promise.withResolvers<string>()
+  let created = Promise.withResolvers<string>()
   let badge = Promise.withResolvers<string>()
   const removeAll = mock(async () => {})
+  const create = mock<Menus["create"]>(({ id }, done) => {
+    done()
+    created.resolve(id)
+    return id
+  })
   const writesAtInjection: number[] = []
   const executeScript = mock<WebExtension["scripting"]["executeScript"]>(
     async ({ target, files }) => {
@@ -133,30 +135,40 @@ test("Safari bundles a classic event page and injects a single gesture-bound cop
     }
     throw new Error("No receiver for the invocation receipt")
   })
-  worker.runInNewContext({
-    browser: {
-      runtime: { onInstalled: { addListener: installed } },
-      commands: { onCommand: { addListener: commanded } },
-      contextMenus: {
-        onClicked: { addListener: clicked },
-        removeAll,
-        create: ({ id }: { id: string }, done: () => void) => {
-          done()
-          created.resolve(id)
-        },
+  function startEventPage() {
+    const installed = mock<WebExtension["runtime"]["onInstalled"]["addListener"]>(() => {})
+    const clicked = mock<Menus["onClicked"]["addListener"]>(() => {})
+    const commanded = mock<WebExtension["commands"]["onCommand"]["addListener"]>(() => {})
+    worker.runInNewContext({
+      queueMicrotask,
+      browser: {
+        runtime: { onInstalled: { addListener: installed } },
+        commands: { onCommand: { addListener: commanded } },
+        contextMenus: { onClicked: { addListener: clicked }, removeAll, create },
+        scripting: { executeScript },
+        tabs: { sendMessage },
+        action: { setBadgeText: async ({ text }: { text: string }) => badge.resolve(text) },
       },
-      scripting: { executeScript },
-      tabs: { sendMessage },
-      action: { setBadgeText: async ({ text }: { text: string }) => badge.resolve(text) },
-    },
-  })
-  const install = installed.mock.calls[0]?.[0]
-  const click = clicked.mock.calls[0]?.[0]
-  const command = commanded.mock.calls[0]?.[0]
-  if (!install || !click || !command) throw new Error("Missing Safari listeners")
-  install()
+    })
+    expect(installed).not.toHaveBeenCalled()
+    expect(clicked).toHaveBeenCalledTimes(1)
+    expect(commanded).toHaveBeenCalledTimes(1)
+    const click = clicked.mock.calls[0]?.[0]
+    const command = commanded.mock.calls[0]?.[0]
+    if (!click || !command) throw new Error("Missing Safari listeners")
+    return { click, command }
+  }
+  startEventPage()
   expect(await created.promise).toBe("copy-menu")
   expect(removeAll).toHaveBeenCalledTimes(1)
+  expect(create).toHaveBeenCalledTimes(1)
+
+  // A click on a surviving item can wake the event page. Dispatch must not
+  // wait for menu replacement and lose the gesture, or drop the next command.
+  created = Promise.withResolvers<string>()
+  const removing = Promise.withResolvers<void>()
+  removeAll.mockReturnValueOnce(removing.promise)
+  const { click, command } = startEventPage()
   click({ menuItemId: "copy-menu", frameId: 7 }, { id: 42 })
   expect(await badge.promise).toBe("")
   expect(executeScript).toHaveBeenCalledWith({
@@ -194,4 +206,9 @@ test("Safari bundles a classic event page and injects a single gesture-bound cop
   expect(executeScript).toHaveBeenCalledTimes(2)
   expect(sendMessage).toHaveBeenCalledTimes(2)
   expect(writeText).toHaveBeenCalledTimes(2)
+  expect(removeAll).toHaveBeenCalledTimes(2)
+  expect(create).toHaveBeenCalledTimes(1)
+  removing.resolve()
+  expect(await created.promise).toBe("copy-menu")
+  expect(create).toHaveBeenCalledTimes(2)
 })

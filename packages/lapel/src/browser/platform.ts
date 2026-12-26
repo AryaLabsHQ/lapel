@@ -1,7 +1,14 @@
 import type { MenuContext } from "../plan.ts"
 
 // Bun substitutes the selected runtime. Unbundled tests default to Chrome.
-export { api, menus, openShortcutSettings, removeMenus, target } from "../chrome/runtime.ts"
+export {
+  api,
+  menus,
+  onMenuSetup,
+  openShortcutSettings,
+  removeMenus,
+  target,
+} from "../chrome/runtime.ts"
 
 type Tab = { id?: number }
 type Event<Args extends unknown[], Result = void> = {
