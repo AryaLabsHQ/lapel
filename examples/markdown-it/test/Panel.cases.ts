@@ -77,6 +77,34 @@ export const scene = Effect.scoped(
   }),
 )
 
+export const emptyCopy = Effect.scoped(
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(PanelView, {})
+    const empty = HtmlLocator.role("heading", { name: "Nothing clipped yet" })
+    scene
+      .expect(empty)
+      .toBeAbsent()
+      .resolve(Commands.Restore, M.Restored({ clip: null, shortcut, problem: null }))
+      .expect(empty)
+      .toExist()
+      .click(button("Copy page"))
+      .expectExact(Commands.CopyPage)
+      .expect(HtmlLocator.role("status"))
+      .toHaveText("Copying the page…")
+      .expect(button("Copy page"))
+      .toHaveAttribute("aria-disabled", "true")
+      .expect(empty)
+      .toExist()
+      .resolve(Commands.CopyPage, M.Failed({ reason: "No readable content here." }))
+      .expect(alert)
+      .toHaveText("No readable content here.")
+      .expect(empty)
+      .toExist()
+      .expect(button("Copy page"))
+      .toBeEnabled()
+  }),
+)
+
 function saveFailure(failWrites: "WriteFailed" | "Defect") {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -167,5 +195,26 @@ export const pickerReady = Effect.scoped(
     yield* Deferred.succeed(ready, undefined)
     yield* play.expect(button("Copy page")).toBeEnabled()
     assert.equal(yield* closed, 1)
+  }),
+)
+
+export const unreachable = Effect.scoped(
+  Effect.gen(function* () {
+    const { play, clipboard } = yield* ChromeTest.popup(Panel, {
+      bindings: [
+        ChromeTest.action(Page.ReadPage, { transportFailure: "inject" }),
+        ChromeTest.action(Page.StartPicker, () => Effect.void),
+        ChromeTest.shortcut(Shortcut, shortcut),
+        ChromeTest.storage(LastClip),
+        ChromeTest.clipboard(),
+      ],
+    })
+    yield* play.click(button("Copy page"))
+    yield* play
+      .expect(alert)
+      .toHaveText("Can’t reach this tab. Open a regular web page and try again.")
+    yield* play.expect(HtmlLocator.role("heading", { name: "Nothing clipped yet" })).toExist()
+    yield* play.expect(button("Copy page")).toBeEnabled()
+    assert.equal(yield* clipboard.attempts, 0)
   }),
 )

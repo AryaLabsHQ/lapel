@@ -97,6 +97,26 @@ test("the real command layer resolves nested bindings, with a fresh host per mou
     ),
   ))
 
+test("a simulated transport failure follows request validation and prevents delivery", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const blocked = ChromeTest.action(Page.Next, { transportFailure: "send" })
+        for (const [initial, stage] of [
+          [0, "request"],
+          [1, "send"],
+        ] as const) {
+          const app = yield* ChromeTest.popup(counter, {
+            bindings: [blocked, ChromeTest.storage(Total, { initial }), clipboard],
+          })
+          yield* app.play.click("Ready")
+          expect(app.play.root.model()).toBe(stage)
+          expect(yield* app.clipboard.attempts).toBe(0)
+        }
+      }),
+    ),
+  ))
+
 test("invalid requests never invoke the fixture handler", () =>
   Effect.runPromise(
     Effect.scoped(

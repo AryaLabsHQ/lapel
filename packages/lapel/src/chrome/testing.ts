@@ -113,10 +113,12 @@ export const shortcut = (
     }),
 })
 
-/** Replace only the page handler. Exercise both halves of the JSON contract on each call. */
+/** Replace the page handler or fail delivery after the popup has encoded the request. */
 export function action<P, S, E>(
   reference: Pick<Contract<P, S, E>, "id" | "rpc"> & Binding.Handle<"popup", unknown>,
-  run: (input: NoInfer<P>) => Effect.Effect<NoInfer<S>, NoInfer<E>>,
+  handler:
+    | ((input: NoInfer<P>) => Effect.Effect<NoInfer<S>, NoInfer<E>>)
+    | { readonly transportFailure: "inject" | "document" | "send" },
 ): Fixture {
   const { id, rpc } = reference
   const codec = clientCodec(rpc)
@@ -128,11 +130,13 @@ export function action<P, S, E>(
   const invalid = (cause: unknown) => new TransportError({ action: id, stage: "reply", cause })
   const call = (payload: P) =>
     Effect.gen(function* () {
-      const input = yield* codec.payload(payload).pipe(
-        Effect.flatMap(receive),
-        Effect.mapError((cause) => new TransportError({ action: id, stage: "request", cause })),
-      )
-      return yield* Effect.suspend(() => run(input)).pipe(
+      const request = (cause: unknown) =>
+        new TransportError({ action: id, stage: "request", cause })
+      const encoded = yield* codec.payload(payload).pipe(Effect.mapError(request))
+      if (typeof handler !== "function")
+        return yield* new TransportError({ action: id, stage: handler.transportFailure })
+      const input = yield* receive(encoded).pipe(Effect.mapError(request))
+      return yield* Effect.suspend(() => handler(input)).pipe(
         Effect.matchEffect({
           onSuccess: (value) =>
             success(value).pipe(Effect.flatMap(codec.success), Effect.mapError(invalid)),

@@ -127,7 +127,7 @@ const fixture = ChromeTest.popup(implementation, {
 })
 ```
 
-The fixture uses the declared request and reply codecs. A missing, duplicate or unrelated fixture fails setup. For other panels, add `ChromeTest.storage`, `ChromeTest.shortcut` and `ChromeTest.clipboard` as needed. Check toolbar access, permissions, focus and downloads in Chrome.
+The fixture uses the declared request and reply codecs. To simulate a blocked tab, use `ChromeTest.action(Page.Read, { transportFailure: "inject" })`. This fails after request encoding and skips the page handler. A missing, duplicate or unrelated fixture fails setup. For other panels, add `ChromeTest.storage`, `ChromeTest.shortcut` and `ChromeTest.clipboard` as needed. Check toolbar access, permissions, focus and downloads in Chrome.
 
 ## Connect the triggers
 

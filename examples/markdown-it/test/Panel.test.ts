@@ -1,6 +1,15 @@
 import { test } from "bun:test"
 import { Effect } from "effect"
-import { failedCopy, pickerReady, play, scene, storageDefect, story } from "./Panel.cases.ts"
+import {
+  emptyCopy,
+  failedCopy,
+  pickerReady,
+  play,
+  scene,
+  storageDefect,
+  story,
+  unreachable,
+} from "./Panel.cases.ts"
 
 test("Story ignores duplicate work and clears the warning after a successful save", () =>
   Effect.runPromise(story))
@@ -12,3 +21,7 @@ test("Play waits for an explicit recopy after a storage defect", () =>
 test("Play preserves the previous clip after a failed read or denied clipboard", () =>
   Effect.runPromise(failedCopy))
 test("Play closes the popup only once the picker is ready", () => Effect.runPromise(pickerReady))
+test("Scene keeps the empty view while copying and announces a failed copy", () =>
+  Effect.runPromise(emptyCopy))
+test("Play preserves the empty preview and skips the clipboard when the tab is unreachable", () =>
+  Effect.runPromise(unreachable))

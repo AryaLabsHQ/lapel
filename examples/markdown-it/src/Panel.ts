@@ -148,7 +148,7 @@ export const PanelView = Html.component({
                   ),
               ),
             )
-        : !model.busy && h.lazy(emptyState),
+        : !h.isRunning(C.Restore) && h.lazy(emptyState),
     )
   },
 })
