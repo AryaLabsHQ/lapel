@@ -1,0 +1,94 @@
+{
+  "Action.make": {
+    "source": "src/action.ts",
+    "signature": "Action.make<P = void, S = void, E = never>(schemas: Schemas<P, S, E>): { [definition]: Schemas<P, S, E>; }"
+  },
+  "Binding.make": {
+    "source": "src/binding.ts",
+    "signature": "Binding.make<const U extends Uses<never>, Args extends readonly unknown[], A, E>(id: string, spec: { readonly uses: U; readonly run: (resolved: Resolved<U, Allowed<U>>, ...args: Args) => Effect.Effect<A, E>; }): Handle<Allowed<U>, (...args: Args) => Effect.Effect<A, E>>"
+  },
+  "Chrome.Clipboard.write": {
+    "source": "src/chrome/clipboard.ts",
+    "signature": "Chrome.Clipboard.write: Effect.Effect<(text: string) => Effect.Effect<undefined, Chrome.ClipboardError, never>, never, Bindings> & Handle<\"content\" | \"popup\", (text: string) => Effect.Effect<undefined, Chrome.ClipboardError, never>, (text: string) => Effect.Effect<undefined, Chrome.ClipboardError, never>>"
+  },
+  "Chrome.Command": {
+    "source": "src/chrome/index.ts",
+    "signature": "Chrome.Command(name: string, props: Chrome.CommandProps, action: CommandAction)"
+  },
+  "Chrome.ContentScript": {
+    "source": "src/chrome/script.ts",
+    "signature": "Chrome.ContentScript<const D extends Definitions>(id: string, props: Chrome.ContentScriptProps<D>)"
+  },
+  "Chrome.ContentUI": {
+    "source": "src/chrome/ui.ts",
+    "signature": "Chrome.ContentUI<const U extends Uses<\"content\">, P = void, E = never>(id: string, definition: Definition<U, P, E>): { readonly start: Handle<\"content\", (payload: P) => Effect.Effect<void, E>>; }"
+  },
+  "Chrome.ContextMenu": {
+    "source": "src/chrome/index.ts",
+    "signature": "Chrome.ContextMenu(name: string, { title, contexts }: Chrome.ContextMenuProps, action: CommandAction): Resource<{ name: string; }>"
+  },
+  "Chrome.Popup": {
+    "source": "src/chrome/panel.ts",
+    "signature": "Chrome.Popup<const Id extends string>(id: Id, props: Chrome.PopupProps)"
+  },
+  "Chrome.Storage": {
+    "source": "src/chrome/storage.ts",
+    "signature": "Chrome.Storage<A>(key: string, { schema, version, migrations }: Chrome.StorageOptions<A>)"
+  },
+  "Chrome.closePopup": {
+    "source": "src/chrome/popup.ts",
+    "signature": "Chrome.closePopup: Effect.Effect<() => Effect.Effect<void, never, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<void, never, never>, () => Effect.Effect<void, never, never>>"
+  },
+  "Chrome.document": {
+    "source": "src/chrome/index.ts",
+    "signature": "Chrome.document: Handle<\"content\", Document, Document>"
+  },
+  "Chrome.openShortcuts": {
+    "source": "src/chrome/popup.ts",
+    "signature": "Chrome.openShortcuts: Effect.Effect<() => Effect.Effect<void, Chrome.PopupError, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<void, Chrome.PopupError, never>, () => Effect.Effect<void, Chrome.PopupError, never>>"
+  },
+  "ChromeTest.action": {
+    "source": "src/chrome/testing.ts",
+    "signature": "ChromeTest.action<P, S, E>(reference: Pick<Contract<P, S, E>, \"id\" | \"rpc\"> & Handle<\"popup\", unknown>, handler: ((input: NoInfer<P>) => Effect.Effect<NoInfer<S>, NoInfer<E>>) | { readonly transportFailure: \"inject\" | \"document\" | \"send\"; }): Fixture"
+  },
+  "ChromeTest.clipboard": {
+    "source": "src/chrome/testing.ts",
+    "signature": "ChromeTest.clipboard(options?: { readonly failWrites?: Chrome.ClipboardError[\"reason\"]; }): Fixture"
+  },
+  "ChromeTest.popup": {
+    "source": "src/chrome/testing.ts",
+    "signature": "ChromeTest.popup<Name extends string, Model, Message, Events, R, V extends Elements, L>(implementation: Chrome.PanelImplementation<Members<Name, Record<never, never>, Model, Message, Events, R | Host, V, L, never>, R>, options: { readonly bindings: readonly Fixture[]; })"
+  },
+  "ChromeTest.shortcut": {
+    "source": "src/chrome/testing.ts",
+    "signature": "ChromeTest.shortcut(command: ReturnType<typeof Chrome.Command>, value: string | undefined): Fixture"
+  },
+  "ChromeTest.storage": {
+    "source": "src/chrome/testing.ts",
+    "signature": "ChromeTest.storage<A>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Chrome.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", () => Effect.Effect<A, Chrome.StorageError, never>, () => Effect.Effect<A, Chrome.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Chrome.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", (input: A) => Effect.Effect<void, Chrome.StorageError, never>, (input: A) => Effect.Effect<void, Chrome.StorageError, never>>; [storageCodec]: { key: string; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Chrome.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Chrome.StorageError, never>; }; }, options?: { readonly initial?: NoInfer<A>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): Fixture"
+  },
+  "Extension.at": {
+    "source": "src/extension.ts",
+    "signature": "Extension.at(definition: Extension.Definition, url: string): Extension.Definition"
+  },
+  "Extension.make": {
+    "source": "src/extension.ts",
+    "signature": "Extension.make(id: string, metadata: Extension.Metadata, roots: Extension.Definition[\"roots\"]): Extension.Definition"
+  },
+  "Test.chrome": {
+    "source": "src/testing.ts",
+    "signature": "Test.chrome(id: string, source: string, fixture: { readonly html: string; readonly click: string; readonly expect: { readonly selector: string; readonly text: string; readonly clipboardAttempts?: number; }; })"
+  },
+  "Test.play": {
+    "source": "src/testing.ts",
+    "signature": "Test.play(id: string, source: string, run: Effect.Effect<void, unknown, Scope>): { id: string; source: string; layer: \"play\"; run: Effect.Effect<void, unknown, Scope>; }"
+  },
+  "Test.scene": {
+    "source": "src/testing.ts",
+    "signature": "Test.scene(id: string, source: string, run: Effect.Effect<void, unknown, Scope>): { id: string; source: string; layer: \"scene\"; run: Effect.Effect<void, unknown, Scope>; }"
+  },
+  "Test.story": {
+    "source": "src/testing.ts",
+    "signature": "Test.story(id: string, source: string, run: Effect.Effect<void, unknown, Scope>): { id: string; source: string; layer: \"story\"; run: Effect.Effect<void, unknown, Scope>; }"
+  }
+}

@@ -12,7 +12,6 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 
 const root = resolve(import.meta.dir, "../../../..")
 const cli = join(root, "node_modules/.bin/lapel")
@@ -57,7 +56,8 @@ test("the local binaries create a project and package the inspected plan", async
   const entry = join(project, "extension.ts")
   const graph = JSON.parse(run(root, [cli, "inspect", entry, "--json"]))
   expect(graph.manifest.permissions).toEqual(["activeTab", "scripting"])
-  expect(graph.scripts[0].entry).toBe(pathToFileURL(join(project, "page.ts")).href)
+  expect(graph.scripts[0].entry).toBe("page.ts")
+  expect(JSON.stringify(graph)).not.toContain("file://")
   const outdir = join(project, "dist")
   expect(existsSync(outdir)).toBe(false)
   const assets = join(project, "public")

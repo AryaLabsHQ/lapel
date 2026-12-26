@@ -1,13 +1,15 @@
-import { realpathSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Schema, SchemaAST } from "effect"
 import { Rpc } from "effect/rpc"
-import * as Planner from "../../plan.ts"
+import { resolveThroughParent } from "../../build/paths.ts"
+import { declarations, type Plan } from "../../plan.ts"
 
 export function localPath(root: string, path: string) {
   const file = path.startsWith("file:") ? fileURLToPath(path) : resolve(root, path)
-  const name = relative(root, file).split(sep).join("/")
+  const canonical = existsSync(file) ? realpathSync(file) : resolveThroughParent(file)
+  const name = relative(root, canonical).split(sep).join("/")
   return isAbsolute(name) ? undefined : name
 }
 
@@ -22,8 +24,8 @@ function projectExports(root: string) {
   const locations = new Map<unknown, Location | undefined>()
   for (const path of Object.keys(require.cache)) {
     if (!path.startsWith(root + sep) || path.includes(`${sep}node_modules${sep}`)) continue
-    const file = localPath(root, path)
-    if (!file || !/\.[cm]?[tj]sx?$/.test(file)) continue
+    const file = relative(root, path).split(sep).join("/")
+    if (!/\.[cm]?[tj]sx?$/.test(file)) continue
     const exports = require.cache[path]?.exports
     if (!exports || typeof exports !== "object") continue
     for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(exports))) {
@@ -35,14 +37,10 @@ function projectExports(root: string) {
   return locations
 }
 
-export function sources(plan: Planner.Plan, entry: string) {
+export function sources(plan: Plan, entry: string) {
   const root = realpathSync(dirname(resolve(entry)))
   const locations = projectExports(root)
-  // TODO integration: direct import from plan once the authoring milestone lands.
-  const declarations: ReadonlyMap<string, object> | undefined =
-    "declarations" in Planner && Planner.declarations instanceof WeakMap
-      ? Planner.declarations.get(plan)
-      : undefined
+  const owners = declarations.get(plan)
 
   function schemaName(schema: unknown) {
     if (!Schema.isSchema(schema)) return
@@ -52,7 +50,7 @@ export function sources(plan: Planner.Plan, entry: string) {
 
   function metadata(key: string, type: string) {
     const id = type === "Action.Contract" ? key.slice("Contract/".length) : key
-    const owner = declarations?.get(id)
+    const owner = owners?.get(id)
     const script = plan.scripts.find(
       (script) => script.id === id || script.actions.some((a) => a.id === id),
     )
@@ -61,9 +59,9 @@ export function sources(plan: Planner.Plan, entry: string) {
     const command =
       type === "Chrome.PopupCommand" && owner && "commands" in owner ? owner.commands : undefined
     const storage = /^Storage\/[^/]+\/(?:read|write)$/.test(id)
-      ? declarations?.get(id.slice(0, id.lastIndexOf("/")))
+      ? owners?.get(id.slice(0, id.lastIndexOf("/")))
       : undefined
-    const resource = script && action ? declarations?.get(script.id) : (command ?? storage ?? owner)
+    const resource = script && action ? owners?.get(script.id) : (command ?? storage ?? owner)
     const definition = locations.get(resource)?.file
     const implementation = script
       ? localPath(root, script.entry)

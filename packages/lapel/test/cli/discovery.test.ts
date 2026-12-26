@@ -1,9 +1,22 @@
 import { expect, test } from "bun:test"
-import { resolve } from "node:path"
+import { mkdtempDisposableSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { Schema } from "effect"
 import { version as effectVersion } from "effect/package.json" with { type: "json" }
-import { exports as entrypoints, version } from "../../package.json" with { type: "json" }
-import { api, inspect, nodes } from "../../src/cli/discovery.ts"
+import { isExpressionStatement } from "typescript/ast"
+import {
+  API,
+  ModuleKind,
+  ScriptTarget,
+  SignatureKind,
+  SymbolFlags,
+  TypeFormatFlags,
+} from "typescript/async"
+import { version } from "../../package.json" with { type: "json" }
+import { Inspection } from "../../src/cli/check.ts"
+import signatures from "../../src/cli/discovery/signatures.json" with { type: "json" }
+import { api, inspect } from "../../src/cli/discovery.ts"
 import { Diagnostic } from "../../src/cli/protocol.ts"
 import type { Plan } from "../../src/plan.ts"
 
@@ -21,11 +34,10 @@ test("api reports the installed versions, examples and public test tools", () =>
   if (!("symbols" in catalog)) throw new Error("Missing catalog")
   const names = catalog.symbols.map((row) => row.symbol)
   expect(names).toEqual([...new Set(names)].sort())
-  const transpiler = new Bun.Transpiler({ loader: "ts" })
   for (const row of catalog.symbols) {
     expect(row.example).toContain(row.symbol)
-    expect(transpiler.transformSync(`export const example = (${row.example})`)).toBeTruthy()
-    for (const tool of row.testTools) expect(names).toContain(tool)
+    expect(row.commonErrors.length).toBeGreaterThan(0)
+    for (const related of [...row.testTools, ...row.related]) expect(names).toContain(related)
     expect(api(row.symbol)).toMatchObject(row)
   }
   expect(run(["api", "Chrome.ContentScript"])).toMatchObject({
@@ -38,74 +50,162 @@ test("api reports the installed versions, examples and public test tools", () =>
     permissions: ["activeTab", "scripting"],
     testTools: ["ChromeTest.action", "Test.chrome"],
   })
+  expect(run(["api", "Chrome.Command"])).toMatchObject({
+    source: "src/chrome/index.ts",
+    signature: "Chrome.Command(name: string, props: Chrome.CommandProps, action: CommandAction)",
+    example: expect.stringContaining('shortcut: { default: "Ctrl+Shift+Y"'),
+    related: expect.arrayContaining(["Chrome.ContentScript"]),
+    commonErrors: expect.arrayContaining([expect.stringContaining("four suggested shortcuts")]),
+  })
   expect(api("Chrome.closePopup")).toMatchObject({ hosts: ["popup"], permissions: [] })
   expect(run(["api", "not-a-symbol"], 1)).toMatchObject({ code: "UnknownSymbol", expected: names })
 })
 
-// TODO integration: run unconditionally when the popup milestone lands.
-test.if("./chrome/testing" in entrypoints)(
-  "api symbols resolve against public module exports",
-  async () => {
-    const catalog = api()
-    if (!("symbols" in catalog)) throw new Error("Missing catalog")
-    for (const row of catalog.symbols) {
-      const path = row.symbol.split(".")
-      if (row.module !== "lapel") path.shift()
-      let member = await import(row.module)
-      for (const key of path) {
-        expect(Object.hasOwn(member, key), row.symbol).toBe(true)
-        member = member[key]
-      }
-      expect(member).toBeDefined()
-    }
-  },
-)
+// Keep the compiler out of the CLI. Verify the checked-in call parameters and binding
+// types through the same package entry points that an extension imports.
+test("installed TypeScript signatures and examples agree with the public API", async () => {
+  const catalog = api()
+  if (!("symbols" in catalog)) throw new Error("Missing catalog")
+  const symbols = catalog.symbols
+  const example = (id: string) => symbols.find((row) => row.symbol === id)?.example
+  using temp = mkdtempDisposableSync(resolve(import.meta.dir, "../../../../.lapel-api-"))
+  const file = join(temp.path, "consumer.ts")
+  writeFileSync(
+    file,
+    `
+    import { Action, Binding, Extension } from "lapel"
+    import * as Chrome from "lapel/chrome"
+    import * as ChromeTest from "lapel/chrome/testing"
+    import * as Test from "lapel/testing"
+    import { Effect, Schema } from "effect"
+    import implementation from "../examples/markdown-it/src/Panel.ts"
+    const Page = ${example("Chrome.ContentScript")}
+    const Shortcut = ${example("Chrome.Command")}
+    const LastTitle = ${example("Chrome.Storage")}
+    const extension = ${example("Extension.make")}
+    const story = Effect.void, scene = Effect.void, play = Effect.void
+    ${symbols.map((row) => `void (${row.example})`).join("\n")}
+    ${symbols.map((row) => row.symbol).join("\n")}
+  `,
+  )
+  await using compiler = new API()
+  await using snapshot = await compiler.createSnapshot({
+    createPrograms: [
+      {
+        rootFiles: [file],
+        compilerOptions: {
+          types: ["bun", "chrome"],
+          module: ModuleKind.Preserve,
+          target: ScriptTarget.ES2024,
+          strict: true,
+          exactOptionalPropertyTypes: true,
+          allowImportingTsExtensions: true,
+          noEmit: true,
+          skipLibCheck: true,
+        },
+      },
+    ],
+  })
+  const [project] = snapshot.getProjects()
+  if (!project) throw new Error("Missing compiler project")
+  const { program, checker } = project
+  expect(await program.getSyntacticDiagnostics(file)).toEqual([])
+  expect(await program.getSemanticDiagnostics(file)).toEqual([])
+  const source = await program.getSourceFile(file)
+  if (!source) throw new Error("Missing public API consumer")
+  const generated: Record<string, { source: string; signature: string }> = {}
+  const flags = TypeFormatFlags.NoTruncation | TypeFormatFlags.UseAliasDefinedOutsideCurrentScope
+  for (const [i, statement] of source.statements.slice(-symbols.length).entries()) {
+    const row = symbols[i]
+    if (!row || !isExpressionStatement(statement)) throw new Error("Missing symbol reference")
+    const type = await checker.getTypeAtLocation(statement.expression)
+    const [call] = await checker.getSignaturesOfType(type, SignatureKind.Call)
+    const reference = await checker.getSymbolAtLocation(statement.expression)
+    const target =
+      reference && reference.flags & SymbolFlags.Alias
+        ? await checker.getAliasedSymbol(reference)
+        : reference
+    const declaration = [call?.declaration, target?.valueDeclaration].find((handle) =>
+      handle?.path.includes("/packages/lapel/src/"),
+    )
+    if (!declaration) throw new Error(`Missing declaration for ${row.symbol}`)
+    const source = declaration.path.slice(declaration.path.lastIndexOf("/src/") + 1)
+    // Large inferred returns expand private implementation details. Keep the call parameters.
+    const signature = call
+      ? (await checker.signatureToString(call, statement, flags)).replace(/\): .{180,}$/s, ")")
+      : `: ${await checker.typeToString(type, statement, flags)}`
+    generated[row.symbol] = { source, signature: row.symbol + signature }
+  }
+  expect(generated).toEqual(signatures)
+}, 20000)
 
-test.if("./chrome/testing" in entrypoints)(
-  "Markdown It reports the real popup command, action schemas and incoming menu costs",
-  () => {
-    const path = resolve(import.meta.dir, "../../../../examples/markdown-it/extension.ts")
-    const panel = run(["inspect", path, "--id", "Panel/CopyPage"])
-    expect(panel).toMatchObject({
-      host: "popup",
-      definition: "src/PanelCommands.ts",
-      implementation: "src/Panel.ts",
-    })
-    expect(panel.uses).toContainEqual(
-      expect.objectContaining({
-        id: "Page/ReadPage",
-        host: "content",
-        transport: "document-rpc",
-        definition: "src/Resources.ts",
-        implementation: "src/Page.ts",
-        success: "Clip",
-        error: "ConversionError",
-        permissions: ["activeTab", "scripting"],
-      }),
-    )
-    expect(panel.uses).toContainEqual(
-      expect.objectContaining({
-        id: "Binding/CopyAndSave",
-        definition: "src/Copy.ts",
-        transport: "local",
-        uses: ["Clipboard/write", "Storage/lastClip/write"],
-        permissions: ["clipboardWrite", "storage"],
-      }),
-    )
-    const selection = run(["inspect", path, "--id", "Page/CopySelection"])
-    expect(selection.permissions).toEqual(["clipboardWrite", "storage"])
-    expect(selection.callers).toContainEqual(
-      expect.objectContaining({
-        from: "copy-selection-as-markdown",
-        host: "worker",
-        permissions: ["activeTab", "contextMenus", "scripting"],
-      }),
-    )
-    expect(JSON.stringify(selection.dependencies)).not.toContain("StartPicker.uses")
-    expect(JSON.stringify(selection.dependencies)).toContain("CopySelection.uses.publish.uses.copy")
-  },
-  20000,
-)
+test("api symbols resolve against public module exports", async () => {
+  const catalog = api()
+  if (!("symbols" in catalog)) throw new Error("Missing catalog")
+  for (const row of catalog.symbols) {
+    const path = row.symbol.split(".")
+    if (row.module !== "lapel") path.shift()
+    let member = await import(row.module)
+    for (const key of path) {
+      expect(Object.hasOwn(member, key), row.symbol).toBe(true)
+      member = member[key]
+    }
+    expect(member).toBeDefined()
+  }
+})
+
+test("Markdown It reports the real popup command, action schemas and incoming menu costs", () => {
+  const path = resolve(import.meta.dir, "../../../../examples/markdown-it/extension.ts")
+  const panel = run(["inspect", path, "--id", "Panel/CopyPage"])
+  expect(panel).toMatchObject({
+    host: "popup",
+    definition: "src/PanelCommands.ts",
+    implementation: "src/Panel.ts",
+  })
+  expect(panel.missingLayers).toEqual([])
+  expect(panel.tests).toContainEqual({
+    id: "Panel/CopyPage",
+    layer: "chrome",
+    file: "lapel.tests.ts",
+  })
+  expect(panel.tests).toContainEqual({
+    id: "Panel/CopyPage",
+    layer: "play",
+    file: "test/Panel.cases.ts",
+  })
+  expect(panel.uses).toContainEqual(
+    expect.objectContaining({
+      id: "Page/ReadPage",
+      host: "content",
+      transport: "document-rpc",
+      definition: "src/Resources.ts",
+      implementation: "src/Page.ts",
+      success: "Clip",
+      error: "ConversionError",
+      permissions: ["activeTab", "scripting"],
+    }),
+  )
+  expect(panel.uses).toContainEqual(
+    expect.objectContaining({
+      id: "Binding/CopyAndSave",
+      definition: "src/Copy.ts",
+      transport: "local",
+      uses: ["Clipboard/write", "Storage/lastClip/write"],
+      permissions: ["clipboardWrite", "storage"],
+    }),
+  )
+  const selection = run(["inspect", path, "--id", "Page/CopySelection"])
+  expect(selection.permissions).toEqual(["clipboardWrite", "storage"])
+  expect(selection.callers).toContainEqual(
+    expect.objectContaining({
+      from: "copy-selection-as-markdown",
+      host: "worker",
+      permissions: ["activeTab", "contextMenus", "scripting"],
+    }),
+  )
+  expect(JSON.stringify(selection.dependencies)).not.toContain("StartPicker.uses")
+  expect(JSON.stringify(selection.dependencies)).toContain("CopySelection.uses.publish.uses.copy")
+}, 20000)
 
 test("a planned shortcut reaches the content action with relative paths and its injection costs", () => {
   const selected = run(["inspect", entry, "--id", "mark-page"])
@@ -119,6 +219,7 @@ test("a planned shortcut reaches the content action with relative paths and its 
   expect(selected.uses[0]).toMatchObject({
     id: "Page/Mark",
     host: "content",
+    definition: "resources.ts",
     implementation: "page.ts",
     transport: "document-rpc",
     permissions: ["activeTab", "scripting"],
@@ -214,7 +315,7 @@ test("the full graph retains plan fields, localizes paths and agrees with check"
   if (!("nodes" in full)) throw new Error("Missing graph")
   expect(full.popup).toMatchObject({ entry: "Panel.ts", styles: ["dark theme.css"] })
   expect(full.bindings).toEqual(graph.bindings)
-  expect(full.nodes).toEqual(nodes(graph, import.meta.path))
+  expect(Schema.is(Inspection)({ ...full, ok: true, revision: "a".repeat(64) })).toBe(true)
   expect(JSON.stringify(full)).not.toContain("file:")
   expect(graph.popup?.entry).toStartWith("file:")
 })

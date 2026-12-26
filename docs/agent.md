@@ -11,7 +11,7 @@ bun lapel inspect --json
 bun lapel inspect --id Panel/CopyPage --json
 ```
 
-The API catalog works without an extension. Look up the exact `symbol` to see an example, hosts, permission costs and applicable test helpers.
+The API catalog works without an extension. Look up the exact `symbol` to see its source file, TypeScript signature, an example, supported hosts, permission costs, common errors and applicable test helpers. Long inferred return types are omitted. The repository checks signatures and examples against the installed TypeScript compiler and public exports.
 
 Inspection evaluates the extension plan and reads `lapel.tests.ts` if present. Keep module initialization and setup free of side effects. They run with local process privileges. Full inspection gives the manifest, permission reasons, reachable nodes and available tests. Use `nodes[].id` for a focused report. Follow `uses` for direct calls, `dependencies` for indirect calls and `consumers` for callers. Missing source or schema names mean Lapel could not identify them uniquely. Test registration shows which checks an author associated with the resource. Only an execution receipt says what ran.
 
