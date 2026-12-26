@@ -71,6 +71,14 @@ function impact(before: Baseline | null, after: Baseline, entry: string) {
     }
   }
   const ids = new Set<string>()
+  // A private or re-exported declaration has no unique source file. If the edit
+  // reaches the extension definition, include those IDs even when the entry
+  // also exports named resources. A standalone test importer cannot trigger this.
+  if (paths.has(entry)) {
+    for (const node of nodes) {
+      if (!node.definition && node.type !== "Capability") ids.add(node.id)
+    }
+  }
   if (
     paths.has("lapel.tests.ts") ||
     JSON.stringify(before?.tests) !== JSON.stringify(after.tests)

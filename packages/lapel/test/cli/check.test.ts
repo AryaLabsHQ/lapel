@@ -95,6 +95,47 @@ test("standalone test imports cannot widen a popup edit to unrelated native trig
   expect(edit.affected.tests.length).toBeGreaterThan(0)
 }, 20_000)
 
+test("an imported private command stays affected when its caller owns another command", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  cpSync(starter, temp.path, { recursive: true })
+  const shared = join(temp.path, "shared.ts")
+  const imports = `
+    import * as Chrome from "lapel/chrome"
+    import { Page } from "./resources.ts"
+  `
+  const command = (label: string) => `${imports}
+    export const description = "${label}"
+    export const named = Chrome.Command("named", { description: "Named" }, Page.Mark)
+  `
+  writeFileSync(shared, command("First"))
+  writeFileSync(
+    join(temp.path, "private.ts"),
+    `${imports}
+    import { description } from "./shared.ts"
+    export default Chrome.Command("private", { description }, Page.Mark)
+    `,
+  )
+  writeFileSync(
+    join(temp.path, "extension.ts"),
+    `${imports}
+    import { Effect } from "effect"
+    import { Extension } from "lapel"
+    import { named } from "./shared.ts"
+    import other from "./private.ts"
+    export const root = Chrome.Command("root", { description: "Root" }, Page.Mark)
+    export default Extension.make("Example", { name: "Example", version: "1.0.0" },
+      Effect.all([root, named, other]))
+    `,
+  )
+  const check = () => run(temp.path, ["check", "--changed"])
+  check()
+  writeFileSync(shared, command("Second"))
+  const edit = check()
+  expect(edit.changed).toEqual(["shared.ts"])
+  expect(edit.coverage.unverifiedTriggers).toContain("private")
+  expect(check().affected.ids).toEqual([])
+}, 20_000)
+
 test("Bun-resolved aliases link local helpers to callers without pulling in installed packages", () => {
   using project = mkdtempDisposableSync(join(import.meta.dir, "check-"))
   const root = project.path
