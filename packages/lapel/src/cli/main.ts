@@ -24,6 +24,7 @@ const output = {
 const isDefinition = Schema.is(
   Schema.Struct({
     id: Schema.String,
+    source: Schema.optionalKey(Schema.String),
     metadata: Schema.Struct({ name: Schema.String, version: Schema.String }),
     roots: Schema.declare((value): value is Extension.Definition["roots"] =>
       Effect.isEffect(value),
@@ -45,7 +46,7 @@ function load(path: string) {
       const url = pathToFileURL(resolve(path)).href
       const { default: extension } = await import(url)
       if (!isDefinition(extension)) throw new Error("Expected a default export from Extension.make")
-      return Extension.at(extension, url)
+      return extension.source === undefined ? Extension.at(extension, url) : extension
     },
     catch: (cause) =>
       new CliError.UserError({ cause, userMessage: `Cannot load ${path}. ${cause}` }),

@@ -59,7 +59,9 @@ bun lapel zip
 
 Build creates an unpacked Manifest V3 extension in `dist/`. For static files, put only distributable assets in `public/`. A file at `public/images/logo.png` appears at `images/logo.png`. Hidden files are skipped. Symbolic links, special files and collisions with generated output fail the build. Match directory casing across all targets. For example, if Lapel generates `content/Page.js`, use `public/content/logo.png`. A capitalized `Content` directory would produce different results on different filesystems.
 
-Programmatic builds opt in to copying assets with `publicDir`. When a resource uses a relative entry like `"./page.ts"`, the CLI resolves it from the extension definition’s file. Supply that file URL yourself when calling `plan` or `build` directly. For example, put this in `build.ts` next to `extension.ts` and run `bun build.ts`.
+Programmatic builds opt in to copying assets with `publicDir`. By default the CLI resolves relative resource entries such as `"./page.ts"` from the entry module. If that module re-exports a definition from `src/extension.ts`, export `Extension.at(definition, import.meta.url)` from the nested file to resolve those entries from `src/`. Both the CLI and programmatic builds honor that explicit URL.
+
+When calling `plan` or `build` directly with relative entries, supply the definition’s file URL if it has none. For example, put this in `build.ts` next to `extension.ts` and run `bun build.ts`.
 
 ```ts
 import { Effect } from "effect"

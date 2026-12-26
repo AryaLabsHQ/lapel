@@ -106,5 +106,14 @@ test("diagnoses missing definitions and invalid plans without emitting output", 
   `,
   )
   expect(run(temp.path, [cli, "zip"], 1)).toContain("Invalid Chrome version")
+  writeFileSync(
+    path,
+    `
+    import { Extension } from "lapel"
+    import { Effect } from "effect"
+    export default Extension.at(Extension.make("Invalid", { name: "Bad", version: "1" }, Effect.void), 42)
+  `,
+  )
+  expect(run(temp.path, [cli, "inspect"], 1)).toContain("Extension.make")
   expect(readdirSync(temp.path)).toEqual(["extension.ts"])
 })

@@ -4,6 +4,7 @@ import {
   mkdtempDisposableSync,
   readFileSync,
   realpathSync,
+  renameSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -62,6 +63,24 @@ try {
 const archive = run(project, cli, "zip").replace(/^Packaged /, "")
 const unpacked = join(temp.path, "unpacked")
 await new Bun.Archive(Bun.file(archive)).extract(unpacked)
+// Re-exporting the nested definition must preserve its explicit base for both commands.
+const source = join(project, "src")
+mkdirSync(source)
+for (const file of ["resources.ts", "page.ts"]) renameSync(join(project, file), join(source, file))
+renameSync(entry, join(source, "starter.ts"))
+writeFileSync(
+  join(source, "extension.ts"),
+  `import { Extension } from "lapel"
+import starter from "./starter.ts"
+export default Extension.at(starter, import.meta.url)
+`,
+)
+writeFileSync(entry, 'export { default } from "./src/extension.ts"\n')
+assert.match(run(project, cli, "inspect"), /Page\/Mark/)
+run(project, cli, "build")
+assert.equal((await Bun.file(join(project, "dist/manifest.json")).json()).name, "New Outline")
+console.log("Inspect and build honored the re-exported definition's source")
+
 // Check the actual guide in the installed project, without workspace-only dependencies or types.
 const guide = readFileSync(join(root, "docs/runtime.md"), "utf8")
 const modules = [...guide.matchAll(/^`{3}ts (\w+\.ts)\n([\s\S]+?)^`{3}/gm)]
