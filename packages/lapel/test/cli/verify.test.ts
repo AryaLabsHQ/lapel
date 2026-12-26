@@ -1,12 +1,19 @@
 import { expect, test } from "bun:test"
-import { mkdtempDisposableSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempDisposableSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { join, resolve } from "node:path"
 
 const root = resolve(import.meta.dir, "../../../..")
 const cli = join(root, "node_modules/.bin/lapel")
 
-function failure(project: string) {
-  const result = Bun.spawnSync([process.execPath, cli, "verify", "--clean", "--json"], {
+function failure(project: string, entry = "extension.ts") {
+  const result = Bun.spawnSync([process.execPath, cli, "verify", entry, "--clean", "--json"], {
     cwd: project,
   })
   expect(result.exitCode).toBe(1)
@@ -17,13 +24,18 @@ function failure(project: string) {
   return report
 }
 
-test("clean verification typechecks without emitting or updating a local incremental cache", () => {
+test("clean verification overrides noCheck without emitting or updating the local cache", () => {
   using project = mkdtempDisposableSync(join(root, ".lapel-typecheck-"))
   writeFileSync(join(project.path, "extension.ts"), 'const value: number = "CANARY"')
   writeFileSync(
     join(project.path, "tsconfig.json"),
     JSON.stringify({
-      compilerOptions: { incremental: true, tsBuildInfoFile: "./cache", skipLibCheck: true },
+      compilerOptions: {
+        noCheck: true,
+        incremental: true,
+        tsBuildInfoFile: "./cache",
+        skipLibCheck: true,
+      },
     }),
   )
   writeFileSync(join(project.path, "cache"), "untouched")
@@ -79,4 +91,38 @@ test("an unreachable registration prevents browser or scenario credit", () => {
     code: "LAPEL_TEST_RESOURCE",
     resource: "Panel/Missing",
   })
+})
+
+for (const [name, config] of Object.entries({
+  solution: { files: [], references: [{ path: "./lib" }] },
+  excluded: { include: ["lib/*.ts"], compilerOptions: { skipLibCheck: true } },
+})) {
+  test(`clean verification rejects configs that omit the entry (${name})`, () => {
+    using project = mkdtempDisposableSync(join(root, ".lapel-tsconfig-"))
+    mkdirSync(join(project.path, "lib"))
+    writeFileSync(join(project.path, "lib/tsconfig.json"), '{"compilerOptions":{"composite":true}}')
+    writeFileSync(join(project.path, "lib/extension.ts"), "export {}")
+    writeFileSync(join(project.path, "tsconfig.json"), JSON.stringify(config))
+    writeFileSync(join(project.path, "extension.ts"), 'const x: number = "CANARY"')
+    const report = failure(project.path)
+    expect(report.checks).toMatchObject({ typecheck: "failed", build: "not-run" })
+    expect(report.diagnostics[0]).toMatchObject({ code: "VerifyEntryExcluded", phase: "typecheck" })
+  })
+}
+
+test("clean typecheck recognizes an entry reached through a project alias", () => {
+  using project = mkdtempDisposableSync(join(root, ".lapel-alias-"))
+  const real = join(project.path, "real project")
+  mkdirSync(real)
+  symlinkSync(real, join(project.path, "alias"))
+  writeFileSync(
+    join(real, "tsconfig.json"),
+    JSON.stringify({
+      files: ["../real project/custom.ts"],
+      compilerOptions: { skipLibCheck: true },
+    }),
+  )
+  writeFileSync(join(real, "custom.ts"), 'throw new Error("CANARY")')
+  const report = failure(project.path, "alias/custom.ts")
+  expect(report.checks).toMatchObject({ typecheck: "passed", build: "failed" })
 })

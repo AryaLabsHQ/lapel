@@ -4,11 +4,12 @@ import {
   mkdtempDisposableSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { readOutput } from "../build/output.ts"
 import { launchBrowser } from "./dev/browser.ts"
 import { Diagnostic } from "./protocol.ts"
@@ -17,7 +18,8 @@ import { digest, sourceRevision } from "./revision.ts"
 import { runChrome, runTests, type TestReceipt } from "./tests.ts"
 
 const nextStep = {
-  typecheck: "Install the project's TypeScript and run tsc --noEmit -p tsconfig.json.",
+  typecheck:
+    "Install the project's TypeScript and run tsc --noEmit --noCheck false -p tsconfig.json.",
   build: "Run lapel zip with a fresh --outdir to inspect the production build.",
   archive: "Check that the ZIP contains the complete build and a root manifest.",
   catalog: "Check the registrations in lapel.tests.ts.",
@@ -28,13 +30,40 @@ type Check = keyof typeof nextStep
 type Outcome = "not-run" | "passed" | "failed" | "skipped-no-config" | "skipped-no-scenarios"
 
 // Do not forward project output (including tsc source excerpts) to the machine report.
-async function run(cwd: string, ...args: string[]) {
+async function run(cwd: string, args: string[], fileList?: string) {
   const child = Bun.spawn([process.execPath, ...args], {
     cwd,
-    stdout: "ignore",
+    stdout: fileList ? Bun.file(fileList) : "ignore",
+    timeout: 30_000,
+    killSignal: "SIGKILL",
     stderr: "ignore",
   })
-  if ((await child.exited) !== 0) throw new Error("Command failed")
+  const status = await child.exited
+  if (child.signalCode === "SIGKILL") {
+    const phase = fileList ? "typecheck" : "build"
+    throw new Diagnostic({
+      code: "VerifyInterrupted",
+      phase,
+      message: `The ${phase} process was killed or exceeded the 30-second limit.`,
+      next: nextStep[phase],
+    })
+  }
+  if (status !== 0) throw new Error("Command failed")
+}
+
+function includesEntry(fileList: string, entry: string) {
+  const root = dirname(entry)
+  const files = readFileSync(fileList, "utf8").split(/\r?\n/)
+  const target = realpathSync(entry)
+  if (files.includes(entry) || files.includes(target)) return true
+  // The compiler may use relative paths or a different alias to the same file.
+  return files.some((file) => {
+    try {
+      return realpathSync.native(resolve(root, file)) === target
+    } catch {
+      return false
+    }
+  })
 }
 
 async function extract(scratch: string, outdir: string, unpacked: string) {
@@ -88,21 +117,38 @@ export async function verify(entry: string) {
     if (lstatSync(config, { throwIfNoEntry: false })) {
       const pkg = createRequire(entry).resolve("typescript/package.json")
       // Redirect even a composite project's incremental cache away from the source tree.
+      const fileList = join(scratch.path, "files.txt")
       await run(
         root,
-        join(dirname(pkg), "bin/tsc"),
-        "--noEmit",
-        "--project",
-        config,
-        "--incremental",
-        "--tsBuildInfoFile",
-        join(scratch.path, "verify.tsbuildinfo"),
+        [
+          join(dirname(pkg), "bin/tsc"),
+          "--noEmit",
+          "--noCheck",
+          "false",
+          "--listFiles",
+          "--pretty",
+          "false",
+          "--project",
+          config,
+          "--incremental",
+          "--tsBuildInfoFile",
+          join(scratch.path, "verify.tsbuildinfo"),
+        ],
+        fileList,
       )
+      if (!includesEntry(fileList, entry)) {
+        throw new Diagnostic({
+          code: "VerifyEntryExcluded",
+          phase: "typecheck",
+          message: "TypeScript did not include the extension entry in its program.",
+          next: 'Add the entry to the adjacent tsconfig.json using "files" or "include". Project references alone do not check it.',
+        })
+      }
       checks.typecheck = "passed"
     } else checks.typecheck = "skipped-no-config"
 
     phase = "build"
-    await run(root, join(import.meta.dir, "lapel.ts"), "zip", entry, "--outdir", outdir)
+    await run(root, [join(import.meta.dir, "lapel.ts"), "zip", entry, "--outdir", outdir])
     checks.build = "passed"
     phase = "archive"
     artifact = await extract(scratch.path, outdir, unpacked)
