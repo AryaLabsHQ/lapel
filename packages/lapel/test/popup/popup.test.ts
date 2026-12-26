@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdtempDisposableSync, readFileSync } from "node:fs"
+import { mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { createContext, Script } from "node:vm"
 import { Effect } from "effect"
@@ -104,4 +104,30 @@ test("compiled popup keeps page code isolated, and sibling calls share a private
   expect(document.title).toBe("private handler only")
   expect(await send("Article/Read", "2")).toEqual({ _tag: "Success", value: "4" })
   expect(await send("Article/Read", "-3")).toEqual({ _tag: "Failure", error: "-3" })
+})
+
+test("build copies a declared popup icon and preserves the last build when an icon is missing", async () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "icons-"))
+  const publicDir = join(temp.path, "public")
+  const outdir = join(temp.path, "dist")
+  const options = { outdir, publicDir }
+  const icon = "icons/small.png"
+  // A solid 16 × 16 PNG.
+  const bytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFUlEQVR4nGNgaEolDY1qGNUwfDUAAGq/5wFXrLtXAAAAAElFTkSuQmCC",
+    "base64",
+  )
+  mkdirSync(join(publicDir, "icons"), { recursive: true })
+  writeFileSync(join(publicDir, icon), bytes)
+  await Effect.runPromise(build(extension(Panel, { 16: icon }), options))
+  const manifest = readFileSync(join(outdir, "manifest.json"), "utf8")
+  expect(JSON.parse(manifest).icons).toEqual({ 16: icon })
+  expect(readFileSync(join(outdir, icon))).toEqual(bytes)
+
+  const missing = build(extension(Panel, { 16: "icons/missing.png" }), options)
+  const error = await Effect.runPromise(Effect.flip(missing))
+  expect(error._tag).toBe("BuildError")
+  expect(error.message).toContain("Missing public icon: icons/missing.png")
+  expect(readFileSync(join(outdir, "manifest.json"), "utf8")).toBe(manifest)
+  expect(readFileSync(join(outdir, icon))).toEqual(bytes)
 })

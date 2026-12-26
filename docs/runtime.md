@@ -66,6 +66,8 @@ export const Panel = Chrome.Popup(
 
 Yield `Panel` and `Chrome.ContextMenu("copy-title", { title: "Copy title", contexts: ["page", "frame"] }, Copy)` in your extension roots. A popup alone also reaches its contract's implementation. Menu and command actions take no argument. For a selection menu, include `"selection"` and read the selected range inside the clicked frame.
 
+To include a toolbar icon, add `icons: { 16: "icons/small.png" }` to the extension metadata and save the PNG at `public/icons/small.png`. The CLI copies the [public assets](tooling.md). For a programmatic build, pass `build(extension, { outdir: "dist", publicDir: "public" })`. A missing icon stops the build before it replaces the previous output.
+
 ## Targets and failures
 
 - A popup client captures the active tab when the popup opens. An event uses its supplied tab and frame. Chrome must grant access to the target, including the clicked frame. A cross-origin frame can be inaccessible.

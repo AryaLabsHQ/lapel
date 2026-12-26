@@ -51,6 +51,8 @@ export const Mark = Page.action(
 )
 ```
 
+See the [runtime guide](docs/runtime.md) to share actions between a popup and page, target a context menu, migrate stored values and mount a page overlay.
+
 ## What runs where
 
 - **Bun** imports the definition and evaluates the reachable resources. A resource has one identity per extension plan. Two consumers can share a declaration. Separate declarations with the same ID fail the build.
@@ -65,6 +67,12 @@ Keep actions as named exports in the module identified by `entry`. Place DOM wor
 ```sh
 bun run check
 bun run test:browser
+bun run test:runtime
+bun run test:dev
 ```
 
-The browser test stops the extension worker and sends two native shortcuts to Chrome for Testing on a disposable Linux display. On macOS it uses Docker. On Linux install Xvfb, xauth and xdotool, then run `bunx playwright install --with-deps --no-shell chromium`. The test runs with a fresh browser profile.
+Install Chrome for Testing with `bunx playwright install --with-deps --no-shell chromium`. The browser checks use disposable profiles. Native input runs in a fresh Linux display. On macOS these checks use Docker. On Linux install Xvfb, xauth and xdotool.
+
+- `test:browser` restarts the extension worker and exercises cold and warm shortcuts.
+- `test:runtime` covers popup and overlay lifetimes, storage upgrades, frame targeting and navigation during delivery.
+- `test:dev` exercises development reload and the generated starter in Chrome.
