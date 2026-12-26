@@ -1,10 +1,11 @@
 import type { BrowserContext } from "playwright"
+import type { TargetName } from "../target.ts"
 import type { BrowserStep } from "../testing/protocol.ts"
 import type { ToolbarFixture } from "../testing.ts"
 import { chromeScenario } from "./browser-chrome.ts"
 import type { NativeDisplay } from "./chrome-native.ts"
 import { launchBrowser } from "./dev/browser.ts"
-import { Diagnostic, type TestRef } from "./protocol.ts"
+import { Diagnostic, safariUnavailable, type TestRef } from "./protocol.ts"
 import type { Catalog } from "./report.ts"
 import { runFixture } from "./test-chrome.ts"
 
@@ -38,11 +39,12 @@ export function needsNative(test: TestRef) {
 // Install the exact files extracted from the archive. Browser-specific APIs
 // and the input capability stay on this side of the test process boundary.
 export async function openBrowser(
-  target: BrowserSession["target"],
+  target: TargetName,
   unpacked: string,
   native: boolean,
   menus: Menus,
 ): Promise<BrowserSession> {
+  if (target === "safari") throw safariUnavailable("safari")
   if (target === "firefox") {
     const { firefoxSession } = await import("./browser-firefox.ts")
     return firefoxSession(unpacked, menus)

@@ -1,4 +1,5 @@
 import { Context, Data, Effect, Effectable } from "effect"
+import type { Host } from "./binding.ts"
 import type { Capability, Permission } from "./capability.ts"
 import type { Edge, MenuPlan } from "./plan.ts"
 import type { CommandRegistration, PopupRegistration, ScriptRegistration } from "./registration.ts"
@@ -60,12 +61,13 @@ export function omit(
   capability: Capability,
   resource?: string,
   field?: string,
+  host?: Host,
 ) {
   graph.omissions.push({
     capability,
     ...(resource && { resource }),
     ...(field && { field }),
-    reason: `${graph.target.name} does not support ${capability}`,
+    reason: `${graph.target.name} does not support ${capability}${host ? ` in ${host}` : ""}`,
   })
 }
 

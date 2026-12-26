@@ -3,6 +3,7 @@ import type { BrowserSession } from "../browser-driver.ts"
 import { extensionId, openFirefox } from "../firefox/extension.ts"
 import { firefoxFixture } from "../firefox/fixture.ts"
 import { firefoxTraces } from "../firefox/trace.ts"
+import { safariUnavailable } from "../protocol.ts"
 import { runFixture } from "../test-chrome.ts"
 import { collectTraces, type traceBuffer } from "../trace.ts"
 import type { launchBrowser } from "./browser.ts"
@@ -27,6 +28,7 @@ export async function openSession(
   nonce: string,
   launch: typeof launchBrowser,
 ): Promise<DevSession> {
+  if (target === "safari") throw safariUnavailable("dev")
   if (target === "firefox") {
     const traces = firefoxTraces(nonce)
     const extension = await openFirefox(extensionId(manifest), headless, true, traces.record)

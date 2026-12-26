@@ -12,6 +12,7 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { readOutput } from "../build/output.ts"
+import type { TargetName } from "../target.ts"
 import { type BrowserSession, needsNative, openBrowser } from "./browser-driver.ts"
 import {
   changePlan,
@@ -22,7 +23,7 @@ import {
   type VerificationPlan,
 } from "./change-select.ts"
 import { assess, receiptGrade, receiptStatus, requirements, type Status } from "./proof.ts"
-import { Diagnostic, firefoxNativeSetup } from "./protocol.ts"
+import { Diagnostic, firefoxNativeSetup, safariSetup } from "./protocol.ts"
 import { digest, sourceRevision } from "./revision.ts"
 import { runTests, type TestReceipt } from "./tests.ts"
 
@@ -34,6 +35,7 @@ const nextStep = {
   catalog: "Check the registrations in lapel.tests.ts.",
   firefox:
     "Check the production manifest and Firefox 153+ on PATH or set LAPEL_FIREFOX_EXECUTABLE_PATH.",
+  safari: safariSetup,
   chrome: "Install the Playwright Chromium binary and check the production manifest.",
   scenarios: "Run the affected id and layer with lapel test.",
 }
@@ -127,7 +129,7 @@ async function extract(scratch: string, outdir: string, unpacked: string) {
 }
 
 interface VerifyOptions {
-  readonly target: BrowserSession["target"]
+  readonly target: TargetName
   readonly base: string | undefined
   readonly plan: boolean
 }

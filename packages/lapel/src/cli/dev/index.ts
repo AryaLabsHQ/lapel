@@ -1,6 +1,6 @@
 import { join } from "node:path"
 import { Console, Data, Effect, Queue, Schema } from "effect"
-import type { TargetName } from "../../target.ts"
+import { type TargetName, targetLabels } from "../../target.ts"
 import { fastCheck, Inspection } from "../check.ts"
 import { schemaVersion } from "../protocol.ts"
 import { sourceRevision } from "../revision.ts"
@@ -304,7 +304,7 @@ export function dev(
         Effect.sync(() => new Installation()),
         (installation) => Effect.sync(() => installation.close()),
       )
-      const browserName = target === "firefox" ? "Firefox" : "Chrome for Testing"
+      const browserName = target === "chrome" ? "Chrome for Testing" : targetLabels[target]
       const active = yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => openSession(target, headless, first.files.get("manifest.json"), nonce, launch),

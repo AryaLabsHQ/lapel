@@ -3,7 +3,7 @@ import { target as runtimeTarget } from "./browser/platform.ts"
 import {
   isCapability,
   type Permission,
-  permissionAllowed,
+  permissionAccess,
   type Capability as Requirement,
   supports,
 } from "./capability.ts"
@@ -82,7 +82,7 @@ export function optional<H extends Host, A, P>(
             capability,
             access,
           )
-        if (supports({ name: access.target ?? runtimeTarget }, capability))
+        if (supports({ name: access.target ?? runtimeTarget }, capability, host))
           return handle[acquire](host)
         if (access.mode === "plan") access.omit(capability, access.field)
         return Effect.succeed(undefined)
@@ -282,8 +282,11 @@ export const link = (
   Registry.use((graph) =>
     Effect.gen(function* () {
       const host = context.host ?? "worker"
+      const charged: Permission[] = []
+      let requiresUserGesture = false
       for (const permission of permissions) {
-        if (!supports(graph.target, permission) || !permissionAllowed(permission, host))
+        const access = permissionAccess(graph.target, permission, host)
+        if (!access)
           return yield* new PlanError({
             message: `${from} cannot request ${permission} in ${host} on ${graph.target.name}`,
             details: {
@@ -295,10 +298,18 @@ export const link = (
               ...(context.field && { field: context.field }),
             },
           })
+        if (access === "userGesture") requiresUserGesture = true
+        else charged.push(permission)
       }
-      const edge = { from, operation, to, ...context }
+      const edge = {
+        from,
+        operation,
+        to,
+        ...context,
+        ...(requiresUserGesture && { requiresUserGesture: true as const }),
+      }
       graph.edges.set(JSON.stringify(edge), edge)
-      for (const name of permissions) {
+      for (const name of charged) {
         const reasons = graph.permissions.get(name) ?? new Set<string>()
         reasons.add(`${from} → ${operation} → ${to}`)
         graph.permissions.set(name, reasons)
@@ -316,7 +327,8 @@ export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, n
         mode: "plan",
         host,
         target: graph.target.name,
-        omit: (capability, field) => omit(graph, capability, id, field),
+        omit: (capability, field) =>
+          omit(graph, capability, id, field, supports(graph.target, capability) ? host : undefined),
         ...(scriptId && { scriptId }),
         field: id.split("/").at(-1) ?? id,
         record: (capability) => capabilities.push(capability),
@@ -343,9 +355,13 @@ export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, n
           },
         })
       }
-      if (capability.requires && !supports(graph.target, capability.requires))
+      if (capability.requires && !supports(graph.target, capability.requires, host)) {
+        const advice =
+          capability.requires === "openShortcuts" && graph.target.name === "safari"
+            ? ". Use Browser.whenSupported(Browser.Capability.openShortcuts, Browser.openShortcuts) and show instructions for Safari Settings when unavailable."
+            : ""
         return yield* new PlanError({
-          message: `${id} requires ${capability.requires} on ${graph.target.name} at ${field}`,
+          message: `${id} requires ${capability.requires} on ${graph.target.name} at ${field}${advice}`,
           details: {
             ...details,
             code: "LAPEL_TARGET_UNSUPPORTED",
@@ -353,6 +369,7 @@ export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, n
             capability: capability.requires,
           },
         })
+      }
       if (owner) yield* owner
       if (target && localTo) {
         const locals = graph.scripts.get(localTo)?.locals

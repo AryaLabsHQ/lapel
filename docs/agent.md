@@ -17,6 +17,8 @@ Inspection evaluates the extension plan and reads `lapel.tests.ts` if present. K
 
 Use `bun lapel inspect --target firefox --json` and `bun lapel check --target firefox --changed --json` to review the [Firefox build](tooling.md#choose-a-browser) of Markdown It. Read the menu permission as `menus` on Firefox and `contextMenus` on Chrome. A registered Chrome test gives no evidence about an installed Firefox extension.
 
+For [Safari](tooling.md#build-for-safari-on-macos), use `--target safari` with `inspect` and `check`. Inspect `omissions` for optional bindings and `nodes[].uses[].requiresUserGesture` for content clipboard writes. A content script can copy during a user gesture even when the manifest omits `clipboardWrite`.
+
 ## Edit with one browser
 
 Start a disposable browser and leave the process running. Use `--headless` to run without a window.
@@ -46,7 +48,7 @@ Each command except `api` also accepts an entry path, for example `bun lapel che
 
 - `changed` lists added, edited and removed files relative to the entry directory.
 - `resources.added` and `resources.removed` list declared IDs that entered or left the plan. `affected.actions` includes actions reached by changed shortcuts and menus, even if their implementation stayed the same.
-- `coverage.missingChrome` or `coverage.missingFirefox` lists affected popup commands without an applicable toolbar fixture for the selected target. Legacy Chrome fixtures also count on Chrome.
+- `coverage.missingChrome`, `coverage.missingFirefox` or `coverage.missingSafari` lists affected popup commands without an applicable toolbar fixture for the selected target. Legacy Chrome fixtures also count on Chrome.
 - `coverage.unverifiedTriggers` lists affected native shortcuts and menus that still need a real browser event. A toolbar fixture clicks a popup control. Use a browser scenario to check the actual shortcut or menu.
 - `affected.ids` follows imports and resource dependencies back to callers in both the old and new plans. A helper can change callers even when its file also declares a resource. A changed file or extension entry without a known owner conservatively selects the whole plan. If the edit reaches the extension entry, the report also includes declarations without a unique source file, such as private or re-exported commands. A standalone test importing a resource does not widen an edit to unrelated commands. `affected.tests` lists current registrations to rerun. Editing `lapel.tests.ts` selects every registered case.
 - `affected.permissions` names permissions used by affected resources. `permissions.added` and `permissions.removed` describe changes to the requested permission set.
@@ -62,7 +64,7 @@ Stories, scenes, plays, toolbar cases and browser scenarios apply to all targets
 
 A Story checks model transitions and issued commands. An HTML Scene checks how controls respond and what they render. An HTML Play runs the commands with test services and checks their effects. The author supplies those Effects and chooses the layer.
 
-Use `Test.toolbar` with `--layer toolbar` for a popup interaction on either target. A focused run drives the installed popup in the development session with a fresh fixture document and cleared extension storage. Its clipboard fixture counts attempted writes. Use the `browser` layer to check the resulting text on a private system clipboard.
+Use `Test.toolbar` with `--layer toolbar` for a popup interaction on Chrome or Firefox. A focused run drives the installed popup in the development session with a fresh fixture document and cleared extension storage. Its clipboard fixture counts attempted writes. Use the `browser` layer to check the resulting text on a private system clipboard.
 
 A [browser scenario](browser-tests.md) runs a scoped Effect against a fresh installation. Ask for the services the scenario needs. For a keyboard command, press its assigned shortcut and assert what changed. From a configured Linux host, run the relevant cases by ID.
 

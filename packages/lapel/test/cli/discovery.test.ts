@@ -63,6 +63,8 @@ test("api reports the installed versions, examples and public test tools", () =>
   expect(api("Chrome.Command")).toEqual(api("Browser.Command"))
   expect(api("ChromeTest.popup")).toEqual(api("BrowserTest.popup"))
   expect(api("Firefox.Target")).toMatchObject({ module: "lapel/firefox" })
+  expect(api("Safari.Target")).toMatchObject({ module: "lapel/safari" })
+  expect(api("Safari.compile")).toMatchObject({ module: "lapel/safari" })
   const menu = api("Browser.ContextMenu")
   if (!("testTools" in menu)) throw new Error("Missing context menu reference")
   expect(menu.testTools).toEqual(["BrowserTest.scenario"])
@@ -97,6 +99,7 @@ test("installed TypeScript signatures and examples agree with the public API", a
     import * as Browser from "lapel/browser"
     import * as Chrome from "lapel/chrome"
     import * as Firefox from "lapel/firefox"
+    import * as Safari from "lapel/safari"
     import * as BrowserTest from "lapel/browser/testing"
     import * as Test from "lapel/testing"
     import { Effect, Schema } from "effect"
@@ -354,6 +357,32 @@ test("inspect follows the shared binding in its caller's host and reports only r
     consumers: ["Binding/Shared"],
   })
   expect(() => inspect(graph, import.meta.path, tests, "missing")).toThrow(Diagnostic)
+})
+
+test("Safari charges a shared clipboard binding only in the popup and reports the content gesture", () => {
+  const safari: Plan = {
+    ...graph,
+    target: { name: "safari" },
+    bindings: bindings.map((edge) =>
+      edge.to === "Clipboard/write" && edge.host === "content"
+        ? { ...edge, requiresUserGesture: true }
+        : edge,
+    ),
+  }
+  const page = inspect(safari, import.meta.path, tests, "Page/Copy")
+  if (!("dependencies" in page)) throw new Error("Missing dependencies")
+  expect(page.permissions).toEqual([])
+  expect(page.dependencies[0]?.uses).toContainEqual(
+    expect.objectContaining({
+      id: "Clipboard/write",
+      host: "content",
+      requiresUserGesture: true,
+      permissions: [],
+    }),
+  )
+  expect(inspect(safari, import.meta.path, tests, "Panel/Copy")).toMatchObject({
+    permissions: ["activeTab", "clipboardWrite", "scripting"],
+  })
 })
 
 test("the full graph retains plan fields, localizes paths and agrees with check", () => {

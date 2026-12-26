@@ -33,6 +33,7 @@ export interface FirefoxFields {
     readonly type?: never
   }
   readonly browser_specific_settings: {
+    readonly safari?: never
     readonly gecko: {
       readonly id: string
       readonly strict_min_version: "153.0"

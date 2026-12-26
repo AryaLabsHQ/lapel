@@ -1,6 +1,6 @@
 import type { MenuContext } from "../plan.ts"
 
-// Bun replaces this module for a Firefox build. The default also supports unbundled Chrome tests.
+// Bun substitutes the selected runtime. Unbundled tests default to Chrome.
 export { api, menus, openShortcutSettings, removeMenus, target } from "../chrome/runtime.ts"
 
 type Tab = { id?: number }

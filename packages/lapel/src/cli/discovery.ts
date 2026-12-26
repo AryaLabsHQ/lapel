@@ -30,8 +30,12 @@ function index(plan: Plan, entry: string) {
   for (const [permission, reasons] of Object.entries(plan.permissions)) {
     for (const reason of reasons) charges.set(reason, [...(charges.get(reason) ?? []), permission])
   }
-  function charged({ from, operation, to }: Edge) {
-    return charges.get(`${from} → ${operation} → ${to}`) ?? []
+  function charged({ from, operation, to, requiresUserGesture }: Edge) {
+    const permissions = charges.get(`${from} → ${operation} → ${to}`) ?? []
+    // A popup and a content script can share the same binding and permission reason.
+    return requiresUserGesture
+      ? permissions.filter((name) => name !== "clipboardWrite")
+      : permissions
   }
   function hostOf(id: string) {
     switch (types.get(id)) {
@@ -60,6 +64,7 @@ function index(plan: Plan, entry: string) {
           transport: transport(edge),
           ...(target && { host: target }),
           ...(edge.field && { field: edge.field }),
+          ...(edge.requiresUserGesture && { requiresUserGesture: true }),
           permissions: charged(edge),
         }
       })

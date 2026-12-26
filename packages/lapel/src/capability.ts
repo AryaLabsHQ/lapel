@@ -41,14 +41,17 @@ const support = {
     serviceWorker: false,
     eventPage: true,
   },
+  safari: {
+    ...permissions,
+    openShortcuts: false,
+    chromeosShortcut: false,
+    serviceWorker: false,
+    eventPage: true,
+  },
 } satisfies Record<TargetName, Support>
 
 export function isCapability(name: unknown): name is Capability {
   return typeof name === "string" && Object.hasOwn(Capability, name)
-}
-
-export function supports(target: Pick<Target, "name">, capability: Capability): boolean {
-  return isCapability(capability) && Boolean(support[target.name]?.[capability])
 }
 
 type Host = BindingHost | "worker"
@@ -63,8 +66,28 @@ const hosts: Record<Permission, readonly Host[]> = {
   clipboardWrite: ["content", "popup"],
 }
 
-export function permissionAllowed(permission: Permission, host: Host): boolean {
-  return Object.hasOwn(hosts, permission) && hosts[permission].includes(host)
+function isPermission(capability: Capability): capability is Permission {
+  return Object.hasOwn(permissions, capability)
+}
+
+export function supports(
+  target: Pick<Target, "name">,
+  capability: Capability,
+  host?: Host,
+): boolean {
+  if (!isCapability(capability) || !support[target.name]?.[capability]) return false
+  if (!host) return true
+  if (capability === "openShortcuts") return host === "popup"
+  return !isPermission(capability) || hosts[capability].includes(host)
+}
+
+// Safari propagates gestures to content scripts, but the manifest permission
+// grants clipboard access only to extension pages.
+export function permissionAccess(target: Target, permission: Permission, host: Host) {
+  if (!isPermission(permission) || !supports(target, permission, host)) return
+  if (target.name === "safari" && host === "content" && permission === "clipboardWrite")
+    return "userGesture"
+  return "permission"
 }
 
 export function permissionFor(target: Target, requirement: string) {

@@ -1,5 +1,5 @@
 {
-  "exclude": ["node_modules", "dist", "dist-firefox", ".lapel"],
+  "exclude": ["node_modules", "dist", "dist-firefox", "dist-safari", ".lapel"],
   "compilerOptions": {
     "target": "ES2024",
     "module": "Preserve",

@@ -1,19 +1,24 @@
 import { supports } from "./capability.ts"
 import type { CommandProps } from "./registration.ts"
 import { PlanError } from "./resource.ts"
-import type { Target, TargetName } from "./target.ts"
+import { isTargetName, type Target, type TargetName, targetLabels } from "./target.ts"
 
 const normal =
   /^([A-Z0-9]|Comma|Period|Home|End|PageUp|PageDown|Space|Insert|Delete|Up|Down|Left|Right)$/
 const media = /^Media(NextTrack|PlayPause|PrevTrack|Stop)$/
 
-function validFirefoxKey(key: string, modifiers: readonly string[]) {
+function validFirefoxOrSafariKey(
+  key: string,
+  modifiers: readonly string[],
+  target: "firefox" | "safari",
+) {
   const functionKey = /^F([1-9]|1[0-2])$/.test(key)
-  if (!normal.test(key) && !functionKey) return false
-  if (!modifiers.length) return functionKey
+  const lowercase = target === "safari" && /^[a-z]$/.test(key)
+  if (!normal.test(key) && !functionKey && !lowercase) return false
+  if (!modifiers.length) return target === "firefox" && functionKey
   if (modifiers.length > 2) return false
 
-  // Firefox treats Ctrl and Command as the same accelerator. MacCtrl is distinct.
+  // Both browsers treat Ctrl and Command as the same accelerator. MacCtrl is distinct.
   const allowed = ["Ctrl", "Alt", "Command", "MacCtrl", "Shift"]
   if (!modifiers.every((modifier) => allowed.includes(modifier))) return false
   const [first, second] = modifiers.map((modifier) => (modifier === "Command" ? "Ctrl" : modifier))
@@ -45,17 +50,22 @@ export function shortcutProblem(
   target: TargetName,
 ) {
   if (!shortcut?.default) return "Missing default shortcut"
+  // Safari desktop reads only the Mac suggestion, falling back to default.
+  const macPlatform = shortcut.mac === undefined ? "default" : "mac"
   for (const [platform, value] of Object.entries(shortcut)) {
     if (!["default", "windows", "mac", "chromeos", "linux"].includes(platform)) {
       return `Unknown shortcut platform ${platform}`
     }
     if (typeof value !== "string") return `Invalid ${platform} shortcut`
-    if (media.test(value)) continue
+    if (target === "safari" && platform !== macPlatform) continue
+    if (target !== "safari" && media.test(value)) continue
     const parts = value.split("+")
     const key = parts.pop()
     if (
       !key ||
-      !(target === "chrome" ? validChromeKey(key, parts, platform) : validFirefoxKey(key, parts))
+      !(target === "chrome"
+        ? validChromeKey(key, parts, platform)
+        : validFirefoxOrSafariKey(key, parts, target))
     ) {
       return `Invalid ${platform} shortcut "${value}"`
     }
@@ -79,7 +89,7 @@ export function* shortcutFor(target: Target, name: string, props: CommandProps) 
     )
       return yield* invalid("Expected a browser shortcut map", "shortcutOverrides")
     for (const [browser, override] of Object.entries(shortcutOverrides)) {
-      if (browser !== "chrome" && browser !== "firefox")
+      if (!isTargetName(browser))
         return yield* invalid(`Unknown shortcut target ${browser}`, "shortcutOverrides")
       if (!override || typeof override !== "object" || Array.isArray(override))
         return yield* invalid("Expected shortcut overrides by OS", `shortcutOverrides.${browser}`)
@@ -89,7 +99,7 @@ export function* shortcutFor(target: Target, name: string, props: CommandProps) 
   const keys = { ...shortcut, ...shortcutOverrides?.[target.name] }
   if (keys.chromeos !== undefined && !supports(target, "chromeosShortcut")) {
     return yield* new PlanError({
-      message: `${name}: ChromeOS shortcuts cannot run on Firefox desktop`,
+      message: `${name}: ChromeOS shortcuts cannot run on ${targetLabels[target.name]} desktop`,
       details: {
         code: "LAPEL_TARGET_UNSUPPORTED",
         target: target.name,

@@ -49,6 +49,36 @@ test("a rejected host names the implementation, field, expected host and next lo
   expect(JSON.stringify(result)).not.toContain(temp.path)
 })
 
+test("Safari diagnostics name the target declaration and shortcut settings fallback", async () => {
+  using temp = project()
+  const entry = join(temp.path, "extension.ts")
+  const inspect = () => projectReport("inspect", entry, undefined, "safari")
+  expect(await inspect()).toMatchObject({
+    code: "LAPEL_TARGET_UNDECLARED",
+    target: "safari",
+    next: expect.stringContaining("Safari.Target"),
+  })
+  const binding = join(import.meta.dir, "../../src/binding.ts")
+  writeFileSync(
+    entry,
+    `
+    import { Extension } from "lapel"
+    import * as Browser from "lapel/browser"
+    import * as Safari from "lapel/safari"
+    import { discover, resolve } from ${JSON.stringify(binding)}
+    export default Extension.make("Settings", {
+      name: "Settings", version: "1", targets: [Safari.Target()]
+    }, discover("Panel/Settings", "popup", resolve({ open: Browser.openShortcuts }, "popup")))
+  `,
+  )
+  expect(await inspect()).toMatchObject({
+    code: "LAPEL_TARGET_UNSUPPORTED",
+    target: "safari",
+    capability: "openShortcuts",
+    next: expect.stringContaining("Browser.whenSupported"),
+  })
+})
+
 test("a missing implementation never discloses the absolute module URL", async () => {
   using temp = project()
   writeFileSync(join(temp.path, "page.ts"), "export default {}")

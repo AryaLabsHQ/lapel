@@ -3,6 +3,8 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { resolveThroughParent } from "../build/paths.ts"
 import type { Plan } from "../plan.ts"
+import { targetNames } from "../target.ts"
+import { defaultOutdir } from "./cache.ts"
 import { Diagnostic } from "./protocol.ts"
 
 export function digest(data: Uint8Array | string) {
@@ -13,7 +15,12 @@ export function digest(data: Uint8Array | string) {
 const transpilers = new Map<string, Bun.Transpiler>(
   (["ts", "tsx", "js", "jsx"] as const).map((loader) => [loader, new Bun.Transpiler({ loader })]),
 )
-const ignored = new Set(["node_modules", "coverage", "test-results", "dist", "dist-firefox"])
+const ignored = new Set([
+  "node_modules",
+  "coverage",
+  "test-results",
+  ...targetNames.map(defaultOutdir),
+])
 export const generatedDirectory = (name: string) => ignored.has(name)
 export const generatedFile = (name: string) =>
   /-[a-f0-9]{12}\.zip$/.test(name) || name.endsWith(".tsbuildinfo")

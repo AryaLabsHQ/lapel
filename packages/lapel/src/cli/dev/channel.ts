@@ -31,7 +31,7 @@ export function recovery(
         ? "Check that you can create private directories and Unix sockets in /tmp."
         : target === "chrome"
           ? "bun lapel dev --json"
-          : "bun lapel dev --target firefox --json"
+          : `bun lapel dev --target ${target} --json`
     }
     return `Check for a running dev process. Move ${root} aside only if the process is gone and the directory is yours.`
   } catch {

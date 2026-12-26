@@ -11,13 +11,18 @@ import * as BrowserTest from "lapel/browser/testing"
 import { build, plan } from "lapel/build"
 import * as Chrome from "lapel/chrome"
 import * as Firefox from "lapel/firefox"
+import * as Safari from "lapel/safari"
 import * as Binding from "../../src/binding.ts"
 import { declarations } from "../../src/plan.ts"
 import { Mark } from "../build/page.ts"
 import { Save } from "./actions.ts"
 
 const firefox = Firefox.Target({ id: "example@lapel.example" })
-const metadata = { name: "Example", version: "1", targets: [Chrome.Target(), firefox] }
+const metadata = {
+  name: "Example",
+  version: "1",
+  targets: [Chrome.Target(), firefox, Safari.Target()],
+}
 const command = Browser.Command("mark", { description: "Mark" }, Mark)
 const menu = Browser.ContextMenu("mark", { title: "Save", contexts: ["page"] }, Save)
 const extension = Extension.make(
@@ -37,22 +42,28 @@ test("a portable graph keeps target-specific declarations and reasons separate",
   const before = JSON.stringify(graph)
   const chrome = await Effect.runPromise(Chrome.compile(graph))
   const fx = await Effect.runPromise(Firefox.compile(graph))
+  const safari = await Effect.runPromise(Safari.compile(graph))
   expect(JSON.stringify(graph)).toBe(before)
   expect(declarations.get(chrome)?.get("mark")).toBe(command)
   expect(declarations.get(fx)?.get("mark")).toBe(menu)
+  expect(declarations.get(safari)?.get("mark")).toBe(menu)
   expect(chrome.resources).toContainEqual({ id: "Example/mark", type: "Browser.Command" })
   expect(fx.resources).toContainEqual({ id: "Example/mark", type: "Browser.ContextMenu" })
   expect(chrome.manifest.permissions).toEqual(["activeTab", "scripting"])
   expect(fx.manifest.permissions).toEqual(["activeTab", "menus", "scripting", "storage"])
   expect(fx.permissions.menus).toEqual(["mark → invoke → Page/Save"])
   expect(fx.permissions.storage).toEqual(["Page/Save → use → test.write"])
+  expect(safari.permissions.contextMenus).toEqual(["mark → invoke → Page/Save"])
+  expect(safari.permissions.menus).toBeUndefined()
+  expect(safari.manifest.permissions).toEqual(["activeTab", "contextMenus", "scripting", "storage"])
   expect(await Effect.runPromise(plan(extension))).toEqual(chrome)
   expect(await Effect.runPromise(plan(extension, "firefox"))).toEqual(fx)
+  expect(await Effect.runPromise(plan(extension, "safari"))).toEqual(safari)
 })
 
 test("builds emit only the chosen content implementation, even with the same file name", async () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "targets-"))
-  for (const target of ["chrome", "firefox"] as const) {
+  for (const { name: target } of metadata.targets) {
     const outdir = join(temp.path, target)
     const graph = await Effect.runPromise(build(extension, { target, outdir }))
     const content = readFileSync(join(outdir, "content/Page.js"), "utf8")
@@ -110,7 +121,7 @@ test("target defaults require omission and selecting an undeclared target fails 
   expect(graph.targets.map(({ target }) => target)).toEqual([Chrome.Target()])
   expect(Browser.Command).toBe(Chrome.Command)
   expect(Browser.Storage).toBe(Chrome.Storage)
-  for (const targets of [[], [firefox, firefox], [Chrome.Target(), Chrome.Target()]]) {
+  for (const targets of [[], ...metadata.targets.map((target) => [target, target])]) {
     const invalid = Extension.make(
       "Example",
       { ...metadata, targets },
@@ -130,6 +141,32 @@ test("target defaults require omission and selecting an undeclared target fails 
     target: "chrome",
     expected: ["firefox"],
   })
+  expect(Effect.runSync(Effect.flip(Safari.compile(graph))).details).toMatchObject({
+    code: "LAPEL_TARGET_UNDECLARED",
+    target: "safari",
+    expected: ["chrome"],
+  })
+})
+
+test("a Safari-only project does not implicitly declare Chrome or accept unknown targets", async () => {
+  const safari = Extension.make("Example", { ...metadata, targets: [Safari.Target()] }, Effect.void)
+  const graph = await Effect.runPromise(Extension.plan(safari))
+  expect(graph.targets.map(({ target }) => target)).toEqual([{ name: "safari" }])
+  expect((await Effect.runPromise(Effect.flip(plan(safari)))).details).toMatchObject({
+    code: "LAPEL_TARGET_UNDECLARED",
+    target: "chrome",
+    expected: ["safari"],
+  })
+  for (const name of ["Safari", "toString", "__proto__", "constructor"]) {
+    const invalid = Extension.make(
+      "Example",
+      // @ts-expect-error Unchecked JavaScript target declarations must fail before registration.
+      { ...metadata, targets: [{ name }] },
+      Effect.die("unexpected setup"),
+    )
+    const error = await Effect.runPromise(Effect.flip(Extension.plan(invalid)))
+    expect(error.details?.code).toBe("LAPEL_TARGET")
+  }
 })
 
 test("optional popup uses agree with the fixture target and skip unneeded permissions", async () => {
@@ -181,7 +218,7 @@ test("optional popup uses agree with the fixture target and skip unneeded permis
               capability: "serviceWorker",
               resource: "Popup/Copy",
               field: "Copy.uses.copy",
-              reason: "firefox does not support serviceWorker",
+              reason: `${target.name} does not support serviceWorker`,
             },
           ],
     )

@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url"
 import { Data, Effect, Schema } from "effect"
+import { supports } from "../capability.ts"
 import { Revision } from "../cli/trace-protocol.ts"
 import type { Definition } from "../extension.ts"
 import { type Plan, PlanError, plan, type ScriptPlan } from "../plan.ts"
@@ -45,7 +46,8 @@ async function bundle(
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
   const host = scriptId !== undefined ? "content" : file === "popup.js" ? "popup" : "worker"
-  const classic = host === "content" || (target === "firefox" && host === "worker")
+  const classic =
+    host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
   if (revision !== undefined) {
     if (!Schema.is(Revision)(revision)) throw new Error("Expected a SHA-256 development revision")
     source = `
@@ -171,7 +173,7 @@ export const build = Effect.fn("Lapel.build")(function* (
   if (
     packaging &&
     graph.target.name === "firefox" &&
-    !graph.manifest.browser_specific_settings?.gecko.data_collection_permissions
+    !graph.manifest.browser_specific_settings?.gecko?.data_collection_permissions
   ) {
     return yield* new PlanError({
       message: "Declare dataCollection in Firefox.Target before packaging the extension",
