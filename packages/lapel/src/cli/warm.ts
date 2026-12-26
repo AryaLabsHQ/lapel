@@ -1,10 +1,14 @@
 import { lstatSync } from "node:fs"
 import { resolve } from "node:path"
-import { endpoint, exchange } from "./dev/channel.ts"
+import { endpoint, exchange, InactiveSession, recovery } from "./dev/channel.ts"
 import type { Command } from "./dev/ipc.ts"
 import { schemaVersion } from "./version.ts"
 
-type Status = { readonly source: string; readonly loaded: string | null; readonly stale: boolean }
+type Status = {
+  readonly source: string | null
+  readonly loaded: string | null
+  readonly stale: boolean
+}
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -157,7 +161,18 @@ async function runTask(entry: string, task: SessionTask) {
       Array.isArray(value.affected.ids)
     )
       return value
-  } catch {
+  } catch (cause) {
+    if (cause instanceof InactiveSession) {
+      if (task.type === "test") return
+      return {
+        ok: false,
+        code: "LAPEL_SESSION_UNAVAILABLE",
+        phase: "dev",
+        message:
+          "The development session is not available. Run bun lapel check --json for a full report.",
+        next: recovery(entry),
+      }
+    }
     // A lost reply may hide an executed test or an advanced baseline. Never retry.
   }
   return {

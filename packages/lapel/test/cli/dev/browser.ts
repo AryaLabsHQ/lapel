@@ -6,6 +6,7 @@ import { writeOutput } from "../../../src/build/output.ts"
 import { requestChrome, sessionStatus } from "../../../src/cli/dev/client.ts"
 import { dev, launchBrowser } from "../../../src/cli/dev/index.ts"
 import { Diagnostic } from "../../../src/cli/protocol.ts"
+import { sourceRevision } from "../../../src/cli/revision.ts"
 
 using tmp = mkdtempDisposableSync(join(import.meta.dir, "browser-"))
 const root = join(tmp.path, "nested/project")
@@ -22,10 +23,12 @@ writeFileSync(entry, 'import "../../dependency.ts"')
 writeFileSync(
   join(root, "lapel.tests.ts"),
   `
-  import {writeFileSync} from "node:fs"
+  import {writeFileSync,unlinkSync} from "node:fs"
   import {join} from "node:path"
   writeFileSync(join(import.meta.dir,".started"),"")
   while (!(await Bun.file(join(import.meta.dir,".continue")).exists())) await Bun.sleep(10)
+  unlinkSync(join(import.meta.dir,".started"))
+  unlinkSync(join(import.meta.dir,".continue"))
   export default [{id:"Check",layer:"chrome",source:import.meta.url,fixture:{
     html:"<p>Fixture</p>",click:"#check",expect:{selector:"#check",text:"Updated"}
   }}]
@@ -69,8 +72,21 @@ const browser = context.browser()
 assert.ok(browser)
 const session = await browser.newBrowserCDPSession()
 const errors: string[] = []
+let readable = true
 const fiber = Effect.runFork(
-  dev({ entry, outdir, rebuild, headless: true }, async () => context).pipe(
+  dev(
+    {
+      entry,
+      outdir,
+      rebuild,
+      headless: true,
+      readRevision(entry, outdir) {
+        if (!readable) throw new Error("Transient file race")
+        return sourceRevision(entry, outdir)
+      },
+    },
+    async () => context,
+  ).pipe(
     Effect.provideService(Console.Console, {
       ...console,
       error: (message) => errors.push(String(message)),
@@ -199,6 +215,27 @@ try {
     return !!next && !next.stale && next.loaded !== updated.loaded
   }, "reload after an edit to an imported file outside the root")
   assert.equal((await installed())?.id, original.id)
+  const previous = await sessionStatus(entry)
+  assert.ok(previous?.loaded)
+  const builds = attempts.length
+  const uncertain = requestChrome(entry, previous.loaded, "Check")
+  await waitUntil(
+    () => Bun.file(join(root, ".started")).exists(),
+    "second registered test beginning",
+  )
+  readable = false
+  writeFileSync(join(root, ".continue"), "")
+  const completed = await uncertain
+  assert.equal(completed.passed, 1)
+  assert.equal(completed.stale, true)
+  assert.deepEqual(await sessionStatus(entry), { ...previous, stale: true })
+  assert.equal((await installed())?.id, original.id)
+  readable = true
+  await waitUntil(
+    async () => attempts.length > builds && (await sessionStatus(entry))?.stale === false,
+    "same revision after a transient read error",
+  )
+  assert.deepEqual(await sessionStatus(entry), previous)
   await context.close()
   await Effect.runPromise(Fiber.join(fiber).pipe(Effect.timeout("3 seconds")))
   assert.equal(await sessionStatus(entry), null)

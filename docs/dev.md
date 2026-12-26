@@ -23,7 +23,7 @@ Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. The event 
 
 | Field            | Meaning                                                                                            |
 | ---------------- | -------------------------------------------------------------------------------------------------- |
-| `source`         | Current digest of tracked files                                                                    |
+| `source`         | Last readable digest of tracked files, or null before the first successful scan                    |
 | `built`          | Source digest of the last successful build, even if Chrome rejected it                             |
 | `loaded`         | Source digest of the last build accepted by Chrome                                                 |
 | `artifactSha256` | SHA-256 of the accepted installation's file inventory, including its session-specific manifest key |
@@ -32,6 +32,8 @@ Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. The event 
 | `stale`          | The running extension cannot currently prove the requested revision                                |
 
 Before the first success, fields that require a build or installation are null. A successful build alone does not make a session current. Check that `stale` is false and `source`, `built`, and `loaded` agree. Chrome tests refuse stale sessions. An edit observed during a test marks the receipt stale and delays the reload until that run finishes. Rerun the affected case after the next successful reload. Reload existing manual tabs to discard DOM changes made by old content scripts.
+
+If a save interrupts a source scan, the browser keeps the last accepted build. Lapel marks the session stale and checks again automatically, even when the files return to their previous contents. Failed scans delay further rebuild attempts by up to 30 seconds. A completed test keeps its counts and reports `stale: true` when the source cannot be verified.
 
 ## Reuse the accepted plan
 
@@ -55,4 +57,8 @@ Each build runs in a fresh Bun process. The watcher polls the same content diges
 
 Machine mode writes to `.lapel/dev` by default. Interactive text mode uses `dist`. A custom `--outdir` applies to both. Chrome reads a separate private copy for each candidate. A temporary public key keeps its ID and storage stable across successful reloads. On rejection, the previous copy remains available and Lapel restores the previous accepted output if it can safely replace the generated directory. Use `build` or `zip` for a production artifact.
 
-The CLI uses an owner-only Unix socket for the entry path. It supports status, inspection, incremental checks, registered tests and the latest trace. Chrome debugging stays on Playwright's private pipe. No TCP listener is required. Closing Chrome, Ctrl+C or SIGTERM ends the session and removes its socket, private installation and temporary profile. A forced kill can leave a stale directory in `/tmp`. Lapel refuses to take it over. Check that the previous process is gone and the directory belongs to your account before moving it aside.
+The CLI uses an owner-only Unix socket for the entry path. It supports status, inspection, incremental checks, registered tests and the latest trace. Chrome debugging stays on Playwright's private pipe. No TCP listener is required. The [trace debugger](trace.md#read-the-events) can keep the service worker alive longer.
+
+Closing Chrome or sending Ctrl+C, SIGTERM or SIGHUP ends the session and removes its socket, private installation and temporary profile. A forced kill can leave an owner-only directory behind. Lapel refuses to take it over. Use the exact `/tmp/lapel-<uid>-<hash>` directory named by the diagnostic. Verify that the previous dev process has stopped and that the directory belongs to your account before moving it aside.
+
+If the private socket is missing or refuses a connection, `check --json` can still report a fresh plan with `session: null` and a `sessionDiagnostic`. Local test layers can run independently when the connection fails before dispatch. Chrome tests and traces still require a live session.

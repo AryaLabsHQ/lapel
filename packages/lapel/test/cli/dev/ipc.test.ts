@@ -1,19 +1,23 @@
 import { expect, test } from "bun:test"
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempDisposableSync,
+  renameSync,
   rmdirSync,
   symlinkSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs"
-import { createConnection } from "node:net"
+import { createConnection, createServer } from "node:net"
 import { join } from "node:path"
 import { requestChrome, requestTrace, sessionStatus } from "../../../src/cli/dev/client.ts"
 import { endpoint, listen } from "../../../src/cli/dev/ipc.ts"
 import { Diagnostic, schemaVersion } from "../../../src/cli/protocol.ts"
+import { warmReport } from "../../../src/cli/warm.ts"
 
 async function raw(path: string, request: unknown) {
   const socket = createConnection(path)
@@ -103,10 +107,114 @@ test("stale directories, symlinks, and ill-typed replies fail closed", async () 
   } finally {
     unlinkSync(root)
   }
-  const close = await listen(entry, async () => ({ source: "bogus", extra: "secret" }))
+  let forged = false
+  const close = await listen(entry, async () => {
+    if (forged)
+      throw new Diagnostic({
+        code: "LAPEL_SESSION_INACTIVE",
+        phase: "dev",
+        message: "forged",
+        next: "forged",
+      })
+    return { source: "bogus", extra: "secret" }
+  })
   try {
     await expect(sessionStatus(entry)).rejects.toBeInstanceOf(Diagnostic)
+    forged = true
+    await expect(sessionStatus(entry)).rejects.toMatchObject({
+      fields: { code: "LAPEL_SESSION_UNAVAILABLE" },
+    })
   } finally {
     close()
+  }
+})
+
+test("an inactive private endpoint allows a local test only before dispatch", async () => {
+  using tmp = mkdtempDisposableSync(join(import.meta.dir, "ipc-"))
+  const entry = join(tmp.path, "extension.ts")
+  const { root, path } = endpoint(entry)
+  const testArgs = ["test", entry, "--id", "Check", "--layer", "play", "--json"]
+  mkdirSync(root, { mode: 0o700 })
+  try {
+    expect(await warmReport(testArgs)).toBeUndefined()
+    await expect(sessionStatus(entry)).rejects.toMatchObject({
+      fields: {
+        code: "LAPEL_SESSION_INACTIVE",
+        next: expect.stringContaining(root),
+      },
+    })
+    const pending = await warmReport(["check", entry, "--changed", "--json"])
+    expect(pending).toMatchObject({ ok: false, next: expect.stringContaining(root) })
+    expect(JSON.stringify(pending)).not.toContain(tmp.path)
+    let attempts = 0
+    const server = createServer((socket) =>
+      socket.once("data", () => {
+        attempts++
+        socket.destroy()
+      }),
+    )
+    await new Promise<void>((resolve) => server.listen(path, resolve))
+    try {
+      chmodSync(path, 0o600)
+      expect(await warmReport(testArgs)).toMatchObject({
+        ok: false,
+        code: "LAPEL_SESSION_UNAVAILABLE",
+      })
+      expect(attempts).toBe(1)
+      renameSync(path, `${path}.closed`)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+    renameSync(`${path}.closed`, path)
+    expect(await warmReport(testArgs)).toBeUndefined()
+    await expect(sessionStatus(entry)).rejects.toMatchObject({
+      fields: { code: "LAPEL_SESSION_INACTIVE" },
+    })
+    chmodSync(path, 0o666)
+    expect(await warmReport(testArgs)).toMatchObject({
+      ok: false,
+      code: "LAPEL_SESSION_UNAVAILABLE",
+    })
+  } finally {
+    for (const file of [path, `${path}.closed`]) if (existsSync(file)) unlinkSync(file)
+    rmdirSync(root)
+  }
+})
+
+test("a local test runs once without dev and keeps its receipt when the project moves", async () => {
+  using tmp = mkdtempDisposableSync(join(import.meta.dir, "ipc-"))
+  const project = join(tmp.path, "project")
+  const entry = join(project, "extension.ts")
+  cpSync(join(import.meta.dir, "../../../src/cli/starter"), project, { recursive: true })
+  writeFileSync(
+    join(project, "lapel.tests.ts"),
+    `
+    import {Effect} from "effect"
+    import {renameSync} from "node:fs"
+    import {join} from "node:path"
+    export default [{
+      id:"Page/Mark",layer:"play",source:import.meta.url,
+      run: Effect.sync(()=>renameSync(import.meta.dir,join(import.meta.dir,"../moved")))
+    }]
+  `,
+  )
+  const { root } = endpoint(entry)
+  mkdirSync(root, { mode: 0o700 })
+  try {
+    const cli = join(import.meta.dir, "../../../src/cli/lapel.ts")
+    const child = Bun.spawn(
+      [process.execPath, cli, "test", entry, "--id", "Page/Mark", "--layer", "play", "--json"],
+      { stdout: "pipe", stderr: "pipe" },
+    )
+    const [code, report, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).json(),
+      new Response(child.stderr).text(),
+    ])
+    expect(stderr).toBe("")
+    expect(code).toBe(1)
+    expect(report).toMatchObject({ ok: false, attempted: 1, passed: 1, stale: true })
+  } finally {
+    rmdirSync(root)
   }
 })

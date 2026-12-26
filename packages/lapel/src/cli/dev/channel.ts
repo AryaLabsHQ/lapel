@@ -1,3 +1,4 @@
+import { once } from "node:events"
 import { lstatSync, realpathSync } from "node:fs"
 import { createConnection, type Socket } from "node:net"
 import { basename, dirname, join, resolve } from "node:path"
@@ -16,6 +17,18 @@ export function endpoint(entry: string) {
   const root = `/tmp/lapel-${uid}-${project.slice(0, 40)}`
   return { uid, project, root, path: join(root, "dev.sock") }
 }
+
+// Only the synthesized socket directory is safe to disclose, never project paths
+// or the native connection error (which can contain paths).
+export function recovery(entry: string) {
+  try {
+    return `Check for a running dev process. Move ${endpoint(entry).root} aside only if the process is gone and the directory is yours.`
+  } catch {
+    return "Check the entry directory and its permissions before starting dev."
+  }
+}
+
+export class InactiveSession extends Error {}
 
 export function readLine(socket: Socket, limit: number, timeout: number) {
   return new Promise<unknown>((resolve, reject) => {
@@ -52,12 +65,30 @@ export async function exchange(entry: string, command: Command) {
   if (!directory.isDirectory() || directory.uid !== uid || (directory.mode & 0o777) !== 0o700) {
     throw new Error("Untrusted session directory")
   }
-  const file = lstatSync(path)
+  const file = lstatSync(path, { throwIfNoEntry: false })
+  if (!file) throw new InactiveSession()
   if (!file.isSocket() || file.uid !== uid || (file.mode & 0o777) !== 0o600) {
     throw new Error("Untrusted session endpoint")
   }
   const socket = createConnection(path)
   try {
+    // Do not queue writes before connection. Only this pre-dispatch boundary
+    // can establish that a missing server could not have received a test.
+    const expire = () => socket.destroy(new Error("Connection timed out"))
+    try {
+      socket.setTimeout(5000, expire)
+      await once(socket, "connect")
+    } catch (cause) {
+      if (
+        cause instanceof Error &&
+        "code" in cause &&
+        (cause.code === "ENOENT" || cause.code === "ECONNREFUSED")
+      )
+        throw new InactiveSession()
+      throw cause
+    } finally {
+      socket.off("timeout", expire)
+    }
     const timeout = command.type === "chrome" ? 120000 : command.type === "test" ? 35000 : 5000
     const response = readLine(socket, 256 * 1024, timeout)
     socket.write(`${JSON.stringify({ schemaVersion, project, command })}\n`)

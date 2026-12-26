@@ -5,6 +5,7 @@ import { Effect } from "effect"
 import { build } from "../../build/index.ts"
 import { inspect } from "../discovery.ts"
 import { load } from "../load.ts"
+import { Diagnostic } from "../protocol.ts"
 import { assertInputs, digest, snapshot } from "../revision.ts"
 import { testRefs } from "../tests.ts"
 import { watchParent } from "../worker.ts"
@@ -26,9 +27,19 @@ await Effect.runPromise(
       ],
       { concurrency: 2 },
     )
-    const source = snapshot(entry, outdir)
-    assertInputs(entry, graph, outdir, source.files)
-    if (source.revision !== devRevision) throw new Error("Sources changed during build")
+    try {
+      const source = snapshot(entry, outdir)
+      if (source.revision !== devRevision) {
+        process.send?.("rescan")
+        return
+      }
+      assertInputs(entry, graph, outdir, source.files)
+    } catch (cause) {
+      // A permanently untracked entry is a plan error, not a transient file race.
+      if (cause instanceof Diagnostic) throw cause
+      process.send?.("rescan")
+      return
+    }
     // A broken optional test catalog should still let the author load the extension.
     const inspection = tests
       ? { ...inspect(graph, entry, tests), ok: true, revision: devRevision }

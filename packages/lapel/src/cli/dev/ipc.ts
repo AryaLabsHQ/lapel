@@ -3,7 +3,7 @@ import { createServer, type Socket } from "node:net"
 import * as Schema from "effect/Schema"
 import { Diagnostic, DiagnosticFields, schemaVersion } from "../protocol.ts"
 import { Revision, TraceContext } from "../trace-protocol.ts"
-import { endpoint, exchange, readLine } from "./channel.ts"
+import { endpoint, exchange, InactiveSession, readLine, recovery } from "./channel.ts"
 
 export { endpoint } from "./channel.ts"
 
@@ -27,7 +27,7 @@ export type Command = typeof Request.Type.command
 const decodeRequest = Schema.decodeUnknownSync(Request, { onExcessProperty: "error" })
 
 export const Status = Schema.Struct({
-  source: Revision,
+  source: Schema.NullOr(Revision),
   built: Schema.NullOr(Revision),
   loaded: Schema.NullOr(Revision),
   extensionId: Schema.NullOr(Schema.String),
@@ -36,19 +36,20 @@ export const Status = Schema.Struct({
   contexts: Schema.Array(TraceContext),
 })
 
-export function sessionError(code: string, message: string) {
+export function sessionError(code: string, message: string, next = "bun lapel dev --json") {
   return new Diagnostic({
     code: `LAPEL_SESSION_${code}`,
     phase: "dev",
     message,
-    next: "bun lapel dev --json",
+    next,
   })
 }
 
-function unavailable() {
+function unavailable(entry: string) {
   return sessionError(
     "UNAVAILABLE",
     "No trusted development session is available for this project.",
+    recovery(entry),
   )
 }
 
@@ -61,11 +62,11 @@ export async function listen(entry: string, run: (command: Command) => Promise<u
     socket.on("close", () => sockets.delete(socket))
     try {
       const request = decodeRequest(await readLine(socket, 4096, 2000))
-      if (request.project !== project) throw unavailable()
+      if (request.project !== project) throw unavailable(entry)
       const result = await run(request.command)
       socket.end(`${JSON.stringify({ schemaVersion, project, result })}\n`)
     } catch (cause) {
-      const error = cause instanceof Diagnostic ? cause.fields : unavailable().fields
+      const error = cause instanceof Diagnostic ? cause.fields : unavailable(entry).fields
       socket.end(`${JSON.stringify({ schemaVersion, project, error })}\n`)
     }
   })
@@ -96,11 +97,20 @@ export async function request<T>(
   try {
     const value = await exchange(entry, command)
     const strict = { onExcessProperty: "error" } as const
-    if ("error" in value)
+    if ("error" in value) {
+      // Only a local connection failure can establish an inactive endpoint.
+      if (command.type === "status") throw unavailable(entry)
       throw new Diagnostic(Schema.decodeUnknownSync(DiagnosticFields, strict)(value.error))
+    }
     return Schema.decodeUnknownSync(schema, strict)(value.result)
   } catch (cause) {
+    if (cause instanceof InactiveSession)
+      throw sessionError(
+        "INACTIVE",
+        "The private socket is missing or refused the connection.",
+        recovery(entry),
+      )
     if (cause instanceof Diagnostic) throw cause
-    throw unavailable()
+    throw unavailable(entry)
   }
 }

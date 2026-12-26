@@ -7,6 +7,7 @@ import { runChrome, type TestReceipt } from "../tests.ts"
 import { collectTraces } from "../trace.ts"
 import { inspectionCache } from "../warm.ts"
 import { launchBrowser } from "./browser.ts"
+import { recovery } from "./channel.ts"
 import { candidateFiles, Installation } from "./install.ts"
 import { listen, sessionError } from "./ipc.ts"
 import { TestWorkers } from "./test-worker.ts"
@@ -16,6 +17,7 @@ interface DevOptions {
   readonly outdir: string
   readonly headless?: boolean
   readonly json?: boolean
+  readonly readRevision?: typeof sourceRevision
   readonly rebuild?: (signal: AbortSignal) => Promise<void>
 }
 
@@ -35,6 +37,7 @@ async function compile(entry: string, outdir: string, revision: string, signal: 
   const [status, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
   if (status !== 0) throw new Error(errors.trim() || `Build exited with status ${status}`)
   const [result] = outputs
+  if (outputs.length === 1 && result === "rescan") return null
   if (
     outputs.length !== 1 ||
     !Schema.is(Schema.Struct({ hash: Schema.String, inspection: Schema.NullOr(Inspection) }))(
@@ -47,17 +50,30 @@ async function compile(entry: string, outdir: string, revision: string, signal: 
 
 export { launchBrowser }
 
+// Register before the IPC directory exists. Playwright only begins handling
+// terminal hangup once the first build succeeds and a browser starts.
+const hangup = Effect.callback<void>((resume) => {
+  const stop = () => resume(Effect.void)
+  process.on("SIGHUP", stop)
+  return Effect.sync(() => {
+    process.off("SIGHUP", stop)
+  })
+})
+
 export function dev(
-  { entry, outdir, rebuild, headless = false, json = false }: DevOptions,
+  {
+    entry,
+    outdir,
+    rebuild,
+    readRevision = sourceRevision,
+    headless = false,
+    json = false,
+  }: DevOptions,
   launch = launchBrowser,
 ): Effect.Effect<void, DevError> {
-  return Effect.scoped(
+  const run = Effect.scoped(
     Effect.gen(function* () {
-      const revision = () => sourceRevision(entry, outdir)
-      let observed = yield* Effect.try({
-        try: revision,
-        catch: failure("Cannot read project sources"),
-      })
+      let observed: string | null = null
       let built: string | null = null
       let loaded: string | null = null
       let extensionId: string | null = null
@@ -69,17 +85,36 @@ export function dev(
         (workers) => Effect.promise(() => workers.close()),
       )
       let edits = 0
+      // A save can invalidate any scan, including the one after a test. Latch
+      // uncertainty through the next reload, even if the same digest returns.
+      let retryAt = 0
+      let delay = 250
+      const rescan = () => {
+        if (retryAt) return
+        changing = true
+        edits++
+        retryAt = Date.now() + delay
+        delay = Math.min(delay * 2, 30000)
+      }
+      const revision = () => {
+        try {
+          return readRevision(entry, outdir)
+        } catch {
+          rescan()
+          return null
+        }
+      }
       let context: Awaited<ReturnType<typeof launch>> | undefined
       let traces: Awaited<ReturnType<typeof collectTraces>> | undefined
       const status = () => {
         const current = revision()
         return {
-          source: current,
+          source: current ?? observed,
           built,
           loaded,
           extensionId,
           artifactSha256,
-          stale: changing || current !== loaded || built !== loaded,
+          stale: changing || !!retryAt || !current || current !== loaded || built !== loaded,
           contexts: traces?.contexts() ?? [],
         }
       }
@@ -152,9 +187,7 @@ export function dev(
                 testing = undefined
               }
             }),
-          catch: failure(
-            "Cannot start a private session. Close any other dev session for this entry.",
-          ),
+          catch: failure(`Cannot start a private session. ${recovery(entry)}`),
         }),
         (close) => Effect.sync(close),
       )
@@ -164,15 +197,16 @@ export function dev(
       yield* Effect.acquireRelease(
         Effect.sync(() =>
           setInterval(() => {
-            try {
-              const current = revision()
-              if (current === observed) return
-              observed = current
-              edits++
-              Queue.offerUnsafe(changes, undefined)
-            } catch {
-              // A file can disappear between directory enumeration and reading it.
-            }
+            const current = revision()
+            if (current === null) return
+            if (current === observed) {
+              if (!retryAt || Date.now() < retryAt) return
+            } else delay = 250
+            observed = current
+            retryAt = 0
+            changing = true
+            edits++
+            Queue.offerUnsafe(changes, undefined)
           }, 250),
         ),
         (timer) => Effect.sync(() => clearInterval(timer)),
@@ -182,10 +216,13 @@ export function dev(
         changing = true
         if (testing) yield* Effect.promise(() => Promise.resolve(testing).catch(() => undefined))
         yield* Effect.promise(() => workers.close())
-        const source = yield* Effect.try({
-          try: revision,
-          catch: failure("Cannot read project sources"),
-        })
+        const source = revision()
+        if (source === null) {
+          yield* report("failed")(
+            failure("Cannot read project sources")("Waiting for a readable snapshot"),
+          )
+          return null
+        }
         observed = source
         const start = edits
         if (json) yield* emit("building")
@@ -195,8 +232,13 @@ export function dev(
               await rebuild(signal)
               return { files: candidateFiles(outdir), inspection: null }
             }
-            const { hash, inspection } = await compile(entry, outdir, source, signal)
+            const result = await compile(entry, outdir, source, signal)
+            if (result === null) {
+              rescan()
+              throw new Error("Cannot verify build inputs")
+            }
             if (edits !== start) throw new Error("Sources changed during build")
+            const { hash, inspection } = result
             return { files: candidateFiles(outdir, hash), inspection }
           },
           catch: failure("Build failed"),
@@ -263,6 +305,7 @@ export function dev(
             if (json) yield* emit(reload ? "reloaded" : "loaded")
             else
               yield* Console.log(`${reload ? "Reloaded" : "Loaded"} extension ${id} from ${outdir}`)
+            if (!retryAt) delay = 250
           }
           candidate = yield* nextBuild
         }
@@ -273,4 +316,5 @@ export function dev(
       )
     }),
   )
+  return Effect.raceFirst(hangup, run)
 }

@@ -109,8 +109,13 @@ const test = Command.make(
       const { revision, tests } = await validatedCatalog(path, { dev: true })
       const expected = tests.filter((test) => test.id === id && test.layer === layer).length
       const receipt = await runTests({ entry: path, id, layer, revision })
-      const stale =
-        receipt.stale || receipt.revision !== revision || sourceRevision(path) !== revision
+      let stale = receipt.stale || receipt.revision !== revision
+      try {
+        stale ||= sourceRevision(path) !== revision
+      } catch {
+        // The test already ran. Keep its evidence even if a concurrent edit prevents verification.
+        stale = true
+      }
       return {
         ...receipt,
         stale,

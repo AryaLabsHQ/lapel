@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test"
 import { mkdtempDisposableSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { Effect, Fiber } from "effect"
+import { Console, Effect, Fiber } from "effect"
 import { sessionStatus } from "../../../src/cli/dev/client.ts"
 import { dev } from "../../../src/cli/dev/index.ts"
+import { sourceRevision } from "../../../src/cli/revision.ts"
 
 test("edits during a failed initial build coalesce and interruption cancels the next build", async () => {
   using tmp = mkdtempDisposableSync(join(import.meta.dir, "watch-"))
@@ -46,47 +47,154 @@ test("edits during a failed initial build coalesce and interruption cancels the 
   }
 })
 
-test("dev --json reports a redacted build failure across processes and cleans up on SIGTERM", async () => {
+test.each(["SIGTERM", "SIGHUP"] as const)(
+  "dev --json redacts failures and cleans up on %s before launching Chrome",
+  async (signal) => {
+    using tmp = mkdtempDisposableSync(join(import.meta.dir, "watch-"))
+    const entry = join(tmp.path, "extension.ts")
+    writeFileSync(
+      entry,
+      'console.log("CANARY_PRIVATE_LOG"); throw new Error("CANARY_PRIVATE_CAUSE")',
+    )
+    const cli = join(import.meta.dir, "../../../src/cli/lapel.ts")
+    const child = Bun.spawn([process.execPath, cli, "dev", entry, "--json", "--headless"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const timer = setTimeout(() => child.kill("SIGTERM"), 4000)
+    const stderr = new Response(child.stderr).text()
+    let output = ""
+    try {
+      const reader = child.stdout.getReader()
+      const decoder = new TextDecoder()
+      while (!output.includes('"event":"failed"')) {
+        const { value, done } = await reader.read()
+        if (done) break
+        output += decoder.decode(value, { stream: true })
+      }
+      const events = output
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+      expect(events.map(({ event }) => event)).toEqual(["building", "failed"])
+      const state = await sessionStatus(entry)
+      expect(state).toMatchObject({ loaded: null, built: null, stale: true })
+      expect(events[1]).toMatchObject({
+        schemaVersion: 1,
+        command: "dev",
+        ok: false,
+        source: state?.source,
+        diagnostic: { code: "LAPEL_DEV_BUILD" },
+      })
+      expect(output).not.toContain("CANARY")
+      expect(output).not.toContain(tmp.path)
+    } finally {
+      clearTimeout(timer)
+      child.kill(signal)
+      await child.exited
+    }
+    expect(await stderr).not.toContain("CANARY")
+    expect(await sessionStatus(entry)).toBeNull()
+  },
+)
+
+test("a failed scan during build and error reporting leaves dev running for the same revision", async () => {
   using tmp = mkdtempDisposableSync(join(import.meta.dir, "watch-"))
   const entry = join(tmp.path, "extension.ts")
-  writeFileSync(entry, 'console.log("CANARY_PRIVATE_LOG"); throw new Error("CANARY_PRIVATE_CAUSE")')
-  const cli = join(import.meta.dir, "../../../src/cli/lapel.ts")
-  const child = Bun.spawn([process.execPath, cli, "dev", entry, "--json", "--headless"], {
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  const timer = setTimeout(() => child.kill("SIGTERM"), 4000)
-  const stderr = new Response(child.stderr).text()
-  let output = ""
+  const outdir = join(tmp.path, "build")
+  writeFileSync(entry, "source")
+  const source = sourceRevision(entry)
+  const recovered = Promise.withResolvers<void>()
+  const first = Promise.withResolvers<void>()
+  let readable = false
+  const failures: (string | null)[] = []
+  let attempts = 0
+  const fiber = Effect.runFork(
+    dev({
+      entry,
+      outdir,
+      json: true,
+      readRevision() {
+        if (!readable) throw new Error("CANARY_READ_FAILURE")
+        return source
+      },
+      async rebuild(signal) {
+        if (++attempts === 1) {
+          readable = false
+          throw new Error("CANARY_BUILD_FAILURE")
+        }
+        recovered.resolve()
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()))
+      },
+    }).pipe(
+      Effect.provideService(Console.Console, {
+        ...console,
+        log(message) {
+          const data = JSON.parse(String(message))
+          if (data.event !== "failed") return
+          failures.push(data.source)
+          if (failures.length === 1) first.resolve()
+          else readable = true
+        },
+      }),
+    ),
+  )
   try {
-    const reader = child.stdout.getReader()
-    const decoder = new TextDecoder()
-    while (!output.includes('"event":"failed"')) {
-      const { value, done } = await reader.read()
-      if (done) break
-      output += decoder.decode(value, { stream: true })
-    }
-    const events = output
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line))
-    expect(events.map(({ event }) => event)).toEqual(["building", "failed"])
-    const state = await sessionStatus(entry)
-    expect(state).toMatchObject({ loaded: null, built: null, stale: true })
-    expect(events[1]).toMatchObject({
-      schemaVersion: 1,
-      command: "dev",
-      ok: false,
-      source: state?.source,
-      diagnostic: { code: "LAPEL_DEV_BUILD" },
-    })
-    expect(output).not.toContain("CANARY")
-    expect(output).not.toContain(tmp.path)
+    await first.promise
+    expect(await sessionStatus(entry)).toMatchObject({ source: null, stale: true })
+    await Bun.sleep(550)
+    expect(failures).toEqual([null])
+    readable = true
+    await recovered.promise
+    expect(failures).toEqual([null, source])
+    expect(attempts).toBe(2)
   } finally {
-    clearTimeout(timer)
-    child.kill("SIGTERM")
-    await child.exited
+    await Effect.runPromise(Fiber.interrupt(fiber))
   }
-  expect(await stderr).not.toContain("CANARY")
-  expect(await sessionStatus(entry)).toBeNull()
 })
+
+test("a child-only snapshot mismatch retries after the temporary file disappears", async () => {
+  using tmp = mkdtempDisposableSync(join(import.meta.dir, "watch-"))
+  const entry = join(tmp.path, "extension.ts")
+  const outdir = join(tmp.path, "dist")
+  writeFileSync(
+    entry,
+    `
+    import {existsSync, writeFileSync} from "node:fs"
+    import {join} from "node:path"
+    import {Effect} from "effect"
+    import {Extension} from "lapel"
+    if (!existsSync(join(import.meta.dir,".first"))) writeFileSync(join(import.meta.dir,"temporary"),"")
+    export default Extension.make("Example",{name:"Browser",version:"1"}, Effect.void)
+  `,
+  )
+  const source = sourceRevision(entry)
+  const events: string[] = []
+  let launched = false
+  await Effect.runPromiseExit(
+    dev(
+      {
+        entry,
+        outdir,
+        json: true,
+        readRevision: () => source,
+      },
+      async () => {
+        launched = true
+        throw new Error("Stop at the first successful build")
+      },
+    ).pipe(
+      Effect.provideService(Console.Console, {
+        ...console,
+        log(message) {
+          const { event } = JSON.parse(String(message))
+          events.push(event)
+          if (event === "failed") renameSync(join(tmp.path, "temporary"), join(tmp.path, ".first"))
+        },
+      }),
+      Effect.timeout("6 seconds"),
+    ),
+  )
+  expect(events).toEqual(["building", "failed", "building"])
+  expect(launched).toBe(true)
+}, 8000)
