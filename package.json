@@ -14,6 +14,7 @@
     "format": "biome check --write .",
     "test": "bun test packages",
     "build:example": "bun run examples/shortcut/build.ts",
+    "test:runtime": "bun packages/lapel/test/ui/browser.ts && bun tests/browser/runtime-build.ts && sh tests/browser/runtime.sh",
     "test:browser": "bun run build:example && sh tests/browser/shortcut.sh"
   },
   "devDependencies": {
