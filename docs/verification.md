@@ -15,6 +15,8 @@ Pass an entry path after `verify` to use another project. A running `lapel dev` 
 
 If you see `VerifyEntryExcluded`, add the files named in `source` and `related` to `files` or `include` in the adjacent config. A solution config with only project references can succeed without checking any source. A typecheck marked `incomplete` means the compiler accepted the definition but verification stopped before it could confirm all browser entries.
 
+If your extension definition is JavaScript and the project has a `tsconfig.json`, enable `allowJs` and include the definition in the compiler's file list. Enable `checkJs` as well if you want TypeScript to report errors in JavaScript files.
+
 The `revision` identifies the tracked project sources. Updating a dependency or the compiler can change the ZIP without changing that revision. Use `artifact.sha256` to identify the exact package Chrome checked.
 
 Read `checks` to distinguish passed, failed and unattempted steps. `checks.chrome` records installation and enablement. Look for a `chrome` layer in `receipts` for evidence of an interaction. If no tests are registered, `checks.scenarios` is `skipped-no-scenarios` and `receipts` is empty. Unregistered tests, including standalone browser suites and Bun test files, still need their own commands.
