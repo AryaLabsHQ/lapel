@@ -19,7 +19,7 @@ const alias = join(temp.path, "alias")
 symlinkSync(parent, alias)
 const run = (cwd: string, ...args: string[]) => {
   const result = Bun.spawnSync([process.execPath, ...args], { cwd })
-  assert.equal(result.exitCode, 0, result.stderr.toString())
+  assert.equal(result.exitCode, 0, `${result.stdout}${result.stderr}`)
   return result.stdout.toString().trim()
 }
 run(root, "create-lapel", join(alias, "shortcut"))
@@ -62,6 +62,26 @@ try {
 const archive = run(project, cli, "zip").replace(/^Packaged /, "")
 const unpacked = join(temp.path, "unpacked")
 await new Bun.Archive(Bun.file(archive)).extract(unpacked)
+// Check the actual guide in the installed project, without workspace-only dependencies or types.
+const guide = readFileSync(join(root, "docs/runtime.md"), "utf8")
+const modules = [...guide.matchAll(/^`{3}ts (\w+\.ts)\n([\s\S]+?)^`{3}/gm)]
+assert.deepEqual(modules.map(([, file]) => file).sort(), [
+  "extension.ts",
+  "page.ts",
+  "popup.ts",
+  "resources.ts",
+])
+for (const [, file, source] of modules) {
+  assert.ok(file && source)
+  writeFileSync(join(project, file), source)
+}
+run(project, "run", "typecheck")
+run(project, cli, "build")
+const manifest = await Bun.file(join(project, "dist/manifest.json")).json()
+assert.deepEqual(manifest.permissions, ["activeTab", "clipboardWrite", "contextMenus", "scripting"])
+assert.equal(manifest.action.default_popup, "popup.html")
+console.log("Standalone project typechecked and built the runtime guide")
+
 await using context = await launchBrowser(true)
 const browser = context.browser()
 assert.ok(browser)

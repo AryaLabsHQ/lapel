@@ -1,7 +1,6 @@
-import { Effect } from "effect"
 import { Extension } from "lapel"
 import * as Chrome from "lapel/chrome"
-import { Mark } from "./page.ts"
+import { Page } from "./resources.ts"
 
 export const Shortcut = Chrome.Command(
   "mark-page",
@@ -9,13 +8,7 @@ export const Shortcut = Chrome.Command(
     description: "Mark the current page",
     shortcut: { default: "Ctrl+Shift+Y", mac: "Command+Shift+Y" },
   },
-  Mark,
+  Page.Mark,
 )
 
-export default Extension.make(
-  "Shortcut",
-  { name: "Lapel Shortcut", version: "1.0.0" },
-  Effect.gen(function* () {
-    yield* Shortcut
-  }),
-)
+export default Extension.make("Shortcut", { name: "Lapel Shortcut", version: "1.0.0" }, Shortcut)

@@ -38,6 +38,7 @@ const installed = await worker.evaluate(async () => ({
   granted: (await chrome.permissions.getAll()).origins,
   manifest: chrome.runtime.getManifest(),
 }))
+assert.deepEqual(installed.manifest.permissions, ["activeTab", "scripting"])
 assert.deepEqual(installed.granted ?? [], [])
 assert.deepEqual(installed.manifest.host_permissions ?? [], [])
 assert.deepEqual(installed.manifest.optional_host_permissions ?? [], [])
@@ -87,3 +88,21 @@ for (const count of ["1", "2"]) {
   assert.deepEqual(await marks(decoy), {})
   console.log(`Ctrl+Shift+Y (${count === "1" ? "cold" : "warm"}) → ${title}, count ${count}`)
 }
+
+// Both actions run for a shortcut, but only the command target should accept messages.
+const live = context.serviceWorkers()[0]
+assert.ok(live)
+const replies = await live.evaluate(async () => {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+  if (tab?.id === undefined) throw new Error("No active fixture tab")
+  const id = tab.id
+  const send = (action: string) =>
+    chrome.tabs.sendMessage(id, { _tag: "lapel/Action", action, payload: null }, { frameId: 0 })
+  const local = await send("Page/ReadTitle")
+  const command = await send("Page/Mark")
+  return { local, command }
+})
+assert.equal(replies.local, undefined)
+assert.deepEqual(replies.command, { _tag: "Success", value: null })
+assert.deepEqual(await marks(active), { lapelCount: "3", lapelTitle: "Active page 2" })
+console.log("The command target accepted a message while ReadTitle stayed local")

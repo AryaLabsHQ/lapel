@@ -1,19 +1,14 @@
 import { Effect } from "effect"
 import * as Chrome from "lapel/chrome"
+import { Page } from "./resources.ts"
 
-const Page = Chrome.ContentScript("Page", {
-  entry: import.meta.url,
-  injection: "on-demand",
-  world: "isolated",
+export default Page.implement({
+  Mark: {
+    uses: { doc: Chrome.document },
+    run: ({ doc }) =>
+      Effect.sync(() => {
+        const root = doc.documentElement
+        root.style.outline = root.style.outline ? "" : "4px solid #008265"
+      }),
+  },
 })
-
-export const Mark = Page.action(
-  "Mark",
-  {},
-  Effect.succeed(() =>
-    Effect.sync(() => {
-      const root = document.documentElement
-      root.style.outline = root.style.outline ? "" : "4px solid #008265"
-    }),
-  ),
-)

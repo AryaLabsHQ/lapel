@@ -1,22 +1,21 @@
 import { Effect } from "effect"
 import * as Chrome from "lapel/chrome"
+import { Page } from "./resources.ts"
 
-export const Page = Chrome.ContentScript("Page", {
-  entry: import.meta.url,
-  injection: "on-demand",
-  world: "isolated",
+export default Page.implement({
+  ReadTitle: {
+    uses: { doc: Chrome.document },
+    run: ({ doc }) => Effect.sync(() => doc.title),
+  },
+  Mark: {
+    uses: { doc: Chrome.document, read: Page.ReadTitle },
+    run: ({ doc, read }) =>
+      Effect.gen(function* () {
+        const title = yield* read()
+        const root = doc.documentElement
+        root.dataset.lapelCount = String(Number(root.dataset.lapelCount ?? 0) + 1)
+        root.dataset.lapelTitle = title
+        root.style.outline = "4px solid #008265"
+      }),
+  },
 })
-
-export const Mark = Page.action(
-  "Mark",
-  {},
-  Effect.succeed(() =>
-    Effect.sync(() => {
-      const { dataset } = document.documentElement
-      const count = Number(dataset.lapelCount ?? 0) + 1
-      dataset.lapelCount = String(count)
-      dataset.lapelTitle = document.title
-      document.documentElement.style.outline = "4px solid #008265"
-    }),
-  ),
-)
