@@ -162,7 +162,8 @@ The example uses the default Chrome target. To build the same four modules for d
 ## Targets and failures
 
 - A popup captures the active tab when it opens. An event uses its supplied tab and frame. The browser must grant access to the target, including the clicked frame. A cross-origin frame can be inaccessible.
-- Calls use the document ID returned by injection. Navigation after injection fails delivery without replay. A menu click identifies a frame. Navigation before injection can change the document in that frame.
+- On every browser, popup requests use the document ID returned by injection. Chrome and Firefox use the same path for shortcuts and menus. On Safari, shortcuts and menus start the action during injection to preserve the gesture. The background script uses a one-time receipt to collect the reply from that same document.
+- Navigation before injection can change the document in the selected frame. Navigation after injection can prevent delivery or hide the result of an action that already ran. Lapel never retries either operation.
 - A popup call returns a decoded success or raises a declared error, `Browser.TransportError` or `Browser.ActionDefect`. A background action that fails logs the route and sets a per-tab `!` badge where possible. A successful action clears it.
 - Use a command declaration’s `.shortcut` handle, `Browser.openShortcuts` or `Browser.closePopup` in a popup command to read the assigned shortcut, open keyboard settings or close the panel. An unassigned shortcut returns `undefined`. Make the settings binding [optional on Safari](tooling.md#build-for-safari-on-macos).
 

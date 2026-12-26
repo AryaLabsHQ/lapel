@@ -62,7 +62,7 @@ bun lapel zip --target firefox
 | `firefox` | 153 desktop     | Event page                         | `menus`         | `dist-firefox/` |
 | `safari`  | 27 on macOS     | Event page                         | `contextMenus`  | `dist-safari/`  |
 
-Use the same on-demand content scripts, popup commands, context menus, shortcuts, local storage and overlays across targets. Lapel addresses the injected document by ID. Each build includes only the selected browser’s runtime and the permissions needed by reachable resources.
+Use the same on-demand content scripts, popup commands, context menus, shortcuts, local storage and overlays across targets. Each build includes only the selected browser’s runtime and the permissions needed by reachable resources.
 
 ### Build for Safari on macOS
 
@@ -84,7 +84,7 @@ Lapel targets desktop Safari only. It produces unsigned web extension files and 
 Use these rules when sharing declarations with Safari.
 
 - **Shortcuts.** Safari uses the `mac` suggestion when present. Use `shortcutOverrides.safari.mac` to change it for Safari alone. In a popup’s `uses`, wrap the keyboard settings binding with `Browser.whenSupported(Browser.Capability.openShortcuts, Browser.openShortcuts)`. It resolves to `undefined` on Safari, so hide the link there. The command’s `.shortcut` binding still reads the assigned key.
-- **Clipboard.** A Safari content script needs a user gesture to write. Inspection marks that binding with `requiresUserGesture: true`. Only a popup write requests `clipboardWrite`. Handle [clipboard errors](runtime.md#share-a-binding-across-hosts) without automatically retrying.
+- **Clipboard.** A Safari content script needs a user gesture to write. Inspection marks that binding with `requiresUserGesture: true`. Shortcuts and menus run the selected action during script injection to preserve the gesture. Inspection reports `script-injection` for these routes. Popup calls to a page use `document-rpc` and cannot transfer a clipboard gesture. Write from the focused popup instead. Only a popup write requests `clipboardWrite`. Handle [clipboard errors](runtime.md#share-a-binding-across-hosts) without automatically retrying.
 - **Testing.** Run Story, Scene and Play cases locally and use [`verify --all --clean --plan --json`](verification.md#verify-every-declared-target) to inspect the required checks. Safari has no Lapel driver for development, traces or installed tests. Verification that needs the driver reports `LAPEL_DRIVER_UNAVAILABLE`.
 
 ### Share resources and handle differences

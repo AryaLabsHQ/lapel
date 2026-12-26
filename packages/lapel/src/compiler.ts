@@ -3,7 +3,7 @@ import { permissionFor } from "./capability.ts"
 import { type ChromeFields, chromeFields } from "./chrome/manifest.ts"
 import type { Metadata } from "./extension.ts"
 import { type FirefoxFields, firefoxFields } from "./firefox/manifest.ts"
-import type { Graph, Plan, TargetGraph } from "./plan.ts"
+import type { CommandPlan, Graph, Plan, TargetGraph } from "./plan.ts"
 import { type CommandProps, declarations } from "./registration.ts"
 import { PlanError } from "./resource.ts"
 import { type SafariFields, safariFields } from "./safari/manifest.ts"
@@ -135,6 +135,26 @@ export function undeclaredTarget(id: string, target: TargetName, expected: reado
   })
 }
 
+function safariRoutes({ commands, menus }: TargetGraph) {
+  // A command and a menu may invoke the same action. Only case variants need
+  // disambiguation on a case-insensitive filesystem.
+  const paths = new Map<string, string>()
+  const counts = new Map<string, number>()
+  function route<T extends CommandPlan>(entry: T) {
+    const { action } = entry
+    let invocation = paths.get(action)
+    if (!invocation) {
+      const key = action.toLowerCase()
+      const index = counts.get(key) ?? 0
+      invocation = `content/invoke/${action}${index ? `.${index}` : ""}.js`
+      paths.set(action, invocation)
+      counts.set(key, index + 1)
+    }
+    return { ...entry, invocation }
+  }
+  return { commands: commands.map(route), menus: menus.map(route) }
+}
+
 export const compileTarget = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(function* (
   graph: Graph,
   name: TargetName,
@@ -183,7 +203,12 @@ export const compileTarget = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(fu
     }),
     permissions: Object.keys(permissions).sort(),
   }
-  const plan = { ...view, permissions, manifest }
+  const plan = {
+    ...view,
+    ...(target.name === "safari" && safariRoutes(view)),
+    permissions,
+    manifest,
+  }
   const owners = declarations.get(view)
   if (owners) declarations.set(plan, owners)
   return plan

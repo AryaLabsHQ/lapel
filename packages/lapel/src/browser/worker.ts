@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import type { CommandPlan, MenuPlan } from "../plan.ts"
-import { dispatchContent } from "./dispatch.ts"
+import { type DirectInvocation, dispatchContent } from "./dispatch.ts"
 import { api, menus as menuApi, removeMenus } from "./platform.ts"
 
 // Menu entries survive both service worker and event page restarts.
@@ -17,7 +17,12 @@ const replaceMenus = (menus: readonly MenuPlan[]) =>
     }
   })
 
-function invoke(route: CommandPlan, tabId: number | undefined, frameId: number) {
+function invoke(
+  route: CommandPlan,
+  tabId: number | undefined,
+  frameId: number,
+  direct?: DirectInvocation,
+) {
   const badge = (text: string) =>
     tabId === undefined || tabId < 0
       ? Effect.void
@@ -25,7 +30,7 @@ function invoke(route: CommandPlan, tabId: number | undefined, frameId: number) 
           Effect.catch(() => Effect.logError("Could not update action badge", route.name)),
         )
   Effect.runFork(
-    dispatchContent(tabId, route, null, frameId).pipe(
+    dispatchContent(tabId, route, null, frameId, direct).pipe(
       Effect.matchEffect({
         onSuccess: () => badge(""),
         onFailure: (error) =>
@@ -45,12 +50,13 @@ function invoke(route: CommandPlan, tabId: number | undefined, frameId: number) 
 export function installWorker(
   commands: readonly CommandPlan[],
   menus: readonly MenuPlan[] = [],
+  direct?: DirectInvocation,
 ): void {
   if (commands.length) {
     const routes = new Map(commands.map((command) => [command.name, command]))
     api().commands.onCommand.addListener((name, tab) => {
       const route = routes.get(name)
-      if (route) invoke(route, tab?.id, 0)
+      if (route) invoke(route, tab?.id, 0, direct)
     })
   }
   if (menus.length) {
@@ -70,7 +76,7 @@ export function installWorker(
       const inFrame =
         info.frameUrl !== undefined ||
         (route.contexts.length === 1 && route.contexts[0] === "frame")
-      invoke(route, tab?.id, info.frameId ?? (inFrame ? -1 : 0))
+      invoke(route, tab?.id, info.frameId ?? (inFrame ? -1 : 0), direct)
     })
   }
 }

@@ -28,6 +28,8 @@ export interface CommandPlan {
   readonly name: string
   readonly action: string
   readonly file: string
+  /** A static action entry executed during the same injection as the content script. */
+  readonly invocation?: string
 }
 
 export type MenuContext = "page" | "frame" | "selection"

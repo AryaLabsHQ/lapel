@@ -280,6 +280,19 @@ test("Safari inspection distinguishes gesture-bound writes from manifest permiss
   expect(output).not.toContain("clipboardWrite")
   const graph = JSON.parse(run(root, [...args, "--json"]))
   expect(graph.manifest.permissions).not.toContain("clipboardWrite")
+  for (const name of ["copy-menu", "copy-sample"]) {
+    expect(graph.nodes).toContainEqual(
+      expect.objectContaining({
+        id: name,
+        uses: [expect.objectContaining({ id: "Page/Copy", transport: "script-injection" })],
+      }),
+    )
+  }
+  const page = JSON.parse(run(root, [...args, "--id", "Page/Copy", "--json"]))
+  expect(page.callers).toMatchObject([
+    { from: "copy-menu", transport: "script-injection" },
+    { from: "copy-sample", transport: "script-injection" },
+  ])
   expect(graph.bindings).toContainEqual(
     expect.objectContaining({ to: "Clipboard/write", host: "content", requiresUserGesture: true }),
   )

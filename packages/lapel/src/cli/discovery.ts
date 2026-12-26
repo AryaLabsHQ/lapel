@@ -5,14 +5,16 @@ import { appliesTo, Diagnostic, type TestRef } from "./protocol.ts"
 
 export { api } from "./discovery/api.ts"
 
-function transport(edge: Edge) {
-  return edge.operation === "document-rpc" || edge.operation === "invoke" ? "document-rpc" : "local"
-}
-
 const sorted = (values: Iterable<string>) => [...new Set(values)].sort()
 
 function index(plan: Plan, entry: string) {
   const { root, metadata } = sources(plan, entry)
+  function transport(edge: Edge) {
+    if (edge.operation === "invoke" && plan.target.name === "safari") return "script-injection"
+    return edge.operation === "document-rpc" || edge.operation === "invoke"
+      ? "document-rpc"
+      : "local"
+  }
   const types = new Map(plan.resources.map(({ id, type }) => [id.slice(id.indexOf("/") + 1), type]))
   const outgoing = new Map<string, Edge[]>()
   const incoming = new Map<string, Edge[]>()

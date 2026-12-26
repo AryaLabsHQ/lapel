@@ -99,13 +99,17 @@ export function installTrace(
       )
     })
   }
-  function action(trace: string, id: string, effect: Effect.Effect<Reply>) {
-    return Effect.sync(() => emit({ trace, id, kind: "action", event: "started" })).pipe(
+  function action(parent: string | undefined, id: string, effect: Effect.Effect<Reply>) {
+    // A static Safari invocation cannot carry the worker's per-call trace id.
+    const trace = parent ?? newTrace()
+    const detail = { trace, id, kind: "action" } as const
+    return Effect.sync(() =>
+      emit({ ...detail, event: "started", ...(!parent && { root: true as const }) }),
+    ).pipe(
       Effect.andThen(effect),
       Effect.provideService(current, trace),
       Effect.onExit((exit) =>
         Effect.sync(() => {
-          const detail = { trace, id, kind: "action" } as const
           if (Exit.isFailure(exit)) emit({ ...detail, event: "failed", reason: failed(exit.cause) })
           else if (exit.value._tag === "Success") emit({ ...detail, event: "ok" })
           else

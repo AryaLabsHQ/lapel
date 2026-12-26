@@ -29,7 +29,7 @@ export interface WebExtension {
       target: { tabId: number; frameIds: number[] }
       files: string[]
       world: "ISOLATED"
-    }): Promise<{ frameId: number; documentId?: string; error?: unknown }[]>
+    }): Promise<{ frameId: number; documentId?: string; error?: unknown; result?: unknown }[]>
   }
   tabs: {
     query(options: { active: true; currentWindow: true }): Promise<Tab[]>
