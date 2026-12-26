@@ -1,6 +1,7 @@
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import { Bindings } from "../../src/binding.ts"
 import { ContentUI, type ContentUISession } from "../../src/chrome/ui.ts"
+import { cancellation, sessions } from "./session.ts"
 
 export const show = (id: string) =>
   Effect.runSync(
@@ -205,6 +206,8 @@ export async function exercise(reinjected: typeof show) {
     }).pipe(Effect.timeout("2 seconds")),
   )
   return {
+    sessions: await Effect.runPromise(sessions),
+    cancellation: await Effect.runPromise(cancellation),
     notice: await replaceNotice(reinjected),
     reentry: await reentry(reinjected),
     isolated,

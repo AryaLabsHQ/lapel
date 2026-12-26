@@ -26,6 +26,18 @@ const result = await page.evaluate(
 )
 
 assert.deepEqual(result, {
+  sessions: {
+    pending: true,
+    mounted: true,
+    preserved: true,
+    completed: true,
+    failed: "unavailable",
+    defect: "Error: ContentUI/Forgot completed before ready()",
+    attempts: 1,
+    diagnostic: "ContentUI/Notice failed after ready()",
+    remaining: 0,
+  },
+  cancellation: { replaced: true, waiting: true, aborted: true },
   notice: { events: ["old notice released", "cycle rejected", "new notice mounted"], hosts: 1 },
   reentry: {
     errors: [

@@ -1,15 +1,17 @@
-import { Context, Deferred, Effect, Fiber, type Scope } from "effect"
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Schema, type Scope } from "effect"
 import * as Binding from "../binding.ts"
 
 export interface ContentUISession {
   readonly root: ShadowRoot
   /** Pass to addEventListener to remove the listener when this session ends. */
   readonly signal: AbortSignal
+  /** Acknowledge startup once the UI can accept input. Safe to call from a DOM callback. */
+  readonly ready: () => void
   /** Safe to use as an event listener. Only dismisses this instance. */
   readonly dismiss: () => void
 }
 
-type Setup = (session: ContentUISession) => Effect.Effect<void, never, Scope.Scope>
+type Run<E> = (session: ContentUISession) => Effect.Effect<void, E, Scope.Scope>
 
 interface Session {
   readonly id: string
@@ -35,10 +37,10 @@ function waitsFor(previous: Session, caller: Session) {
   return false
 }
 
-function runSession(
+function runSession<E>(
   session: Session,
-  setup: Setup,
-  ready: Deferred.Deferred<void>,
+  run: Run<E>,
+  started: Deferred.Deferred<void, E>,
   caller: Session | undefined,
 ) {
   const { id } = session
@@ -53,9 +55,17 @@ function runSession(
         new Error(`ContentUI/${caller.id} cannot replace ContentUI/${id} in a cycle`),
       )
     }
-    const dismiss = () => self.interruptUnsafe()
     const controller = new AbortController()
     const { signal } = controller
+    const dismiss = () => {
+      self.interruptUnsafe()
+      controller.abort()
+    }
+    const ready = () => {
+      if (!signal.aborted && current.get(id)?.session === session) {
+        Deferred.doneUnsafe(started, Effect.void)
+      }
+    }
     const host = page.createElement("div")
     const root = host.attachShadow({ mode: "closed" })
 
@@ -75,9 +85,10 @@ function runSession(
 
     yield* Effect.gen(function* () {
       page.documentElement.append(host)
-      yield* setup({ root, signal, dismiss })
-      yield* Deferred.succeed(ready, undefined)
-      yield* Effect.never
+      yield* run({ root, signal, dismiss, ready })
+      if (!Deferred.isDoneUnsafe(started)) {
+        return yield* Effect.die(new Error(`ContentUI/${id} completed before ready()`))
+      }
     }).pipe(
       Effect.interruptible,
       Effect.ensuring(
@@ -90,37 +101,97 @@ function runSession(
   }).pipe(
     Effect.scoped,
     Effect.provideService(CurrentSession, session),
-    Effect.onExit((exit) => Deferred.done(ready, exit)),
+    Effect.onExit((exit) => {
+      if (!Deferred.isDoneUnsafe(started)) return Deferred.done(started, exit)
+      if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+        // The caller has already returned. Do not expose page data in diagnostics.
+        return Effect.logError(`ContentUI/${id} failed after ready()`)
+      }
+      return Effect.void
+    }),
   )
 }
 
-/**
- * Mount one UI per document and id. The request waits for setup, then the page owns
- * its scope until dismissal, replacement or pagehide. Use forkScoped for timers
- * and addFinalizer for other resources that must outlive the request.
- *
- * UI sessions may replace independent UIs. A mount that would wait on its own
- * setup, scoped work or cleanup (even indirectly) is a defect. Use dismiss to
- * close the current instance and replace it from outside that session.
- */
-export const ContentUI = (id: string) =>
-  Binding.define(`ContentUI/${id}`, {
+function start<E>(id: string, run: Run<E>) {
+  return Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const caller = yield* CurrentSession
+      const started = yield* Deferred.make<void, E>()
+      const session: Session = { id, waiting: new Set() }
+      caller?.waiting.add(session)
+      const fiber = yield* Effect.forkDetach(runSession(session, run, started, caller), {
+        startImmediately: true,
+        uninterruptible: true,
+      })
+      yield* restore(Deferred.await(started)).pipe(
+        Effect.onInterrupt(() =>
+          Deferred.isDoneUnsafe(started) ? Effect.void : Fiber.interrupt(fiber),
+        ),
+        Effect.ensuring(Effect.sync(() => caller?.waiting.delete(session))),
+      )
+    }),
+  )
+}
+
+function mountBinding(id: string) {
+  return Binding.define(`ContentUI/${id}`, {
     hosts: ["content"],
-    run: (setup: Setup) =>
-      Effect.uninterruptibleMask((restore) =>
+    run: (setup: Run<never>) =>
+      start(id, (session) =>
         Effect.gen(function* () {
-          const caller = yield* CurrentSession
-          const ready = yield* Deferred.make<void>()
-          const session: Session = { id, waiting: new Set() }
-          caller?.waiting.add(session)
-          const fiber = yield* Effect.forkDetach(runSession(session, setup, ready, caller), {
-            startImmediately: true,
-            uninterruptible: true,
-          })
-          yield* restore(Deferred.await(ready)).pipe(
-            Effect.onInterrupt(() => Fiber.interrupt(fiber)),
-            Effect.ensuring(Effect.sync(() => caller?.waiting.delete(session))),
-          )
+          yield* setup(session)
+          session.ready()
+          yield* Effect.never
         }),
       ),
   })
+}
+
+interface Definition<U extends Binding.Uses<"content">, P, E> {
+  readonly payload?: Schema.Schema<P>
+  readonly uses: U
+  readonly run: (
+    uses: Binding.Resolved<U, "content">,
+    session: ContentUISession,
+    payload: NoInfer<P>,
+  ) => Effect.Effect<void, E, Scope.Scope>
+}
+
+/** Mount with a setup callback. Setup completion acknowledges the mount. */
+export function ContentUI(id: string): ReturnType<typeof mountBinding>
+/**
+ * Start one session per document and id. Startup waits for ready() or a failure.
+ * After ready(), the document owns the run effect until it ends, is dismissed,
+ * is replaced or the page hides. Completing before ready() is a defect.
+ * Replacing a UI that would wait on this session's own work is also a defect.
+ */
+export function ContentUI<const U extends Binding.Uses<"content">, P = void, E = never>(
+  id: string,
+  definition: Definition<U, P, E>,
+): { readonly start: Binding.Handle<"content", (payload: P) => Effect.Effect<void, E>> }
+export function ContentUI<const U extends Binding.Uses<"content">, P, E>(
+  id: string,
+  definition?: Definition<U, P, E>,
+) {
+  if (!definition) return mountBinding(id)
+  const check = definition.payload
+    ? Schema.decodeUnknownEffect(Schema.toType(definition.payload), { onExcessProperty: "error" })
+    : (value: P) =>
+        value === undefined
+          ? Effect.succeed(value)
+          : Effect.die(new Error(`ContentUI/${id} takes no payload`))
+  return {
+    start: Binding.compose(
+      `ContentUI/${id}`,
+      ["content"],
+      definition.uses,
+      (uses) => (payload: P) =>
+        check(payload).pipe(
+          Effect.orDie,
+          Effect.andThen((checked) =>
+            start(id, (session) => definition.run(uses, session, checked)),
+          ),
+        ),
+    ),
+  }
+}
