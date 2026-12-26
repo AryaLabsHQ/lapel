@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test"
-import { mkdirSync, mkdtempDisposableSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempDisposableSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { dirname, join } from "node:path"
 import { Effect } from "effect"
 import { build } from "../../src/build/index.ts"
@@ -11,6 +18,45 @@ import { Mark } from "../build/page.ts"
 const extension = Extension.make("Icons", { name: "Icons", version: "1.0.0" }, Effect.void)
 const shortcut = Chrome.Command("mark-page", { description: "Mark page" }, Mark)
 const app = Extension.make("Shortcut", { name: "Shortcut", version: "1" }, shortcut)
+
+test.each([
+  ["project/public", "assets/dist"],
+  ["project/public", "assets/missing/child/dist"],
+  ["alias/public", "project/public/dist"],
+  ["alias/missing/public", "project/missing/public/dist"],
+  ["project/missing/public", "alias/missing/public"],
+  ["project/Public", "alias/public/dist"],
+])("refuses to build under %s through %s before writing anything", async (source, destination) => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "assets-"))
+  const project = join(temp.path, "project")
+  const assets = join(project, "public")
+  mkdirSync(assets, { recursive: true })
+  symlinkSync(project, join(temp.path, "alias"), "dir")
+  symlinkSync(assets, join(temp.path, "assets"), "dir")
+  const outdir = join(temp.path, destination)
+  const publicDir = join(temp.path, source)
+  const result = await Effect.runPromise(Effect.flip(build(extension, { publicDir, outdir })))
+  expect(result.message).toContain("outside the public directory")
+  expect(existsSync(outdir)).toBe(false)
+})
+
+test("accepts an aliased sibling with the same prefix but refuses a final symlink", async () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "assets-"))
+  const project = join(temp.path, "project")
+  const publicDir = join(project, "public")
+  mkdirSync(publicDir, { recursive: true })
+  symlinkSync(project, join(temp.path, "alias"), "dir")
+  const outdir = join(temp.path, "alias", "public-build")
+  await Effect.runPromise(build(extension, { publicDir, outdir }))
+  const before = readOutput(outdir)
+  const link = join(temp.path, "link")
+  symlinkSync(outdir, link, "dir")
+  const failure = await Effect.runPromise(
+    Effect.flip(build(extension, { publicDir, outdir: link })),
+  )
+  expect(failure.message).toContain("Expected an output directory")
+  expect(readOutput(outdir)).toEqual(before)
+})
 
 test.each(["Content/logo.png", "CONTENT", "Worker.js/icon.png"])(
   "rejects ambiguous generated file or directory prefixes in public/%s",

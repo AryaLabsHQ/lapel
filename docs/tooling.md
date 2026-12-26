@@ -57,6 +57,6 @@ Build creates an unpacked Manifest V3 extension in `dist/`. For static files, pu
 
 Programmatic builds opt in with `build(extension, { outdir: "dist", publicDir: "public" })`.
 
-Keep output separate from your sources. Lapel replaces an intact generated directory on successful builds, removing stale files. The hidden `.lapel` file records the generated paths and hashes. If you add or edit output files, move your work aside or choose a fresh `--outdir` before rebuilding.
+Choose an output directory outside `public/`, including when a symbolic link points into it. Otherwise subsequent builds could copy earlier bundles and ZIPs as assets. Lapel replaces an intact generated directory on successful builds, removing stale files. The hidden `.lapel` file records the generated paths and hashes. If you add or edit output files, move your work aside or choose a fresh `--outdir` before rebuilding.
 
 Zip builds again, verifies the inventory and writes a sibling file such as `dist-6bc294f9b1fb.zip`. The suffix comes from the archive bytes. The manifest is at the root, and the inventory stays out. Identical inputs with the same toolchain produce the same archive. A changed build gets its own filename. Extract the archive to an empty folder to load it unpacked in Chrome.

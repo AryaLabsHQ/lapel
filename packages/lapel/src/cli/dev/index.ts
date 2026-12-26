@@ -1,7 +1,8 @@
-import { existsSync, realpathSync, watch } from "node:fs"
-import { dirname, relative, resolve, sep } from "node:path"
+import { realpathSync, watch } from "node:fs"
+import { dirname, resolve, sep } from "node:path"
 import { Cause, Console, Data, Effect, Queue } from "effect"
 import { chromium } from "playwright"
+import { resolveThroughParent } from "../../build/paths.ts"
 
 interface DevOptions {
   readonly entry: string
@@ -30,10 +31,7 @@ function ignored(name: string) {
 
 function watchSources(entryDir: string, outdir: string, changes: Queue.Queue<void, DevError>) {
   const root = realpathSync(entryDir)
-  // Output parents can be aliases or not exist yet. Never follow the final output symlink.
-  let parent = dirname(outdir)
-  while (!existsSync(parent) && parent !== dirname(parent)) parent = dirname(parent)
-  const output = resolve(realpathSync(parent), relative(parent, outdir))
+  const output = resolveThroughParent(outdir)
   let timer: ReturnType<typeof setTimeout> | undefined
   const watcher = watch(root, { recursive: true }, (_, file) => {
     if (file) {

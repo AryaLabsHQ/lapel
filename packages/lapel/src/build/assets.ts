@@ -1,6 +1,13 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs"
 import { join, resolve, sep } from "node:path"
 import type { Plan } from "../plan.ts"
+import { resolveThroughParent } from "./paths.ts"
+
+const pathKey = (path: string) => path.normalize("NFC").toLowerCase()
+
+function contains(root: string, path: string) {
+  return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
+}
 
 export function withAssets(
   generated: ReadonlyMap<string, string>,
@@ -12,7 +19,7 @@ export function withAssets(
   // Each prefix must denote the same directory on case-sensitive and case-insensitive hosts.
   const names = new Map<string, string>()
   function reserve(name: string, directory: boolean) {
-    const key = name.normalize("NFC").toLowerCase()
+    const key = pathKey(name)
     const previous = names.get(key)
     if (previous !== undefined && (!directory || previous !== `${name}/`)) {
       throw new Error(`Conflicting output file or directory: ${name} and ${previous}`)
@@ -41,7 +48,11 @@ export function withAssets(
   }
   if (publicDir !== undefined) {
     const root = resolve(publicDir)
-    if (resolve(outdir) === root || resolve(outdir).startsWith(root + sep)) {
+    // Reject before the first build creates directories that a later build would copy.
+    if (
+      contains(root, resolve(outdir)) ||
+      contains(pathKey(resolveThroughParent(root)), pathKey(resolveThroughParent(outdir)))
+    ) {
       throw new Error("The output directory must be outside the public directory")
     }
     const current = lstatSync(root, { throwIfNoEntry: false })
