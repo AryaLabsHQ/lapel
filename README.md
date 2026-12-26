@@ -1,6 +1,6 @@
 # Lapel
 
-Build Chrome extensions with Effect and Bun. Describe a shortcut, the action it invokes and where the action runs. Lapel generates the Manifest V3 extension, service worker and isolated scripts.
+Build Manifest V3 extensions for Chrome and desktop Firefox with Effect and Bun. Describe a shortcut, the action it invokes and where the action runs. Lapel generates the manifest, background code and isolated scripts for the selected browser.
 
 ## Start a project
 
@@ -15,14 +15,14 @@ bun lapel inspect
 bun lapel build
 ```
 
-See the [tooling guide](docs/tooling.md) for live reload in an isolated Chrome profile, public assets and reproducible ZIPs.
+The starter targets Chrome by default. See [Choose a browser](docs/tooling.md#choose-a-browser) to declare desktop Firefox and compare builds. Live development and installed-extension tests currently use Chrome.
 
 ## Check an edit
 
 Use the [agent guide](docs/agent.md) to find a resource, see which tests and permissions an edit affects, and follow a command across the popup and page. From the extension directory run
 
 ```sh
-bun lapel api Chrome.ContentScript --json
+bun lapel api Browser.ContentScript --json
 bun lapel inspect --json
 bun lapel check --changed --json
 ```
@@ -45,9 +45,9 @@ The [resource declaration](examples/shortcut/resources.ts) describes the two act
 ```ts
 import { Schema } from "effect"
 import { Action } from "lapel"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 
-export const Page = Chrome.ContentScript("Page", {
+export const Page = Browser.ContentScript("Page", {
   entry: "./page.ts",
   injection: "on-demand",
   world: "isolated",
@@ -58,23 +58,24 @@ export const Page = Chrome.ContentScript("Page", {
 })
 ```
 
-In [page.ts](examples/shortcut/page.ts), `Page.implement` requires a handler for each action. `Mark` declares `uses: { doc: Chrome.document, read: Page.ReadTitle }`. Lapel gives it the current document and a typed `read()` function. That call stays inside the page. Only `Mark` accepts messages from the worker.
+In [page.ts](examples/shortcut/page.ts), `Page.implement` requires a handler for each action. `Mark` declares `uses: { doc: Browser.document, read: Page.ReadTitle }`. Lapel gives it the current document and a typed `read()` function. That call stays inside the page. Only `Mark` accepts messages from the worker.
 
 See the [runtime guide](docs/runtime.md) to share actions between a popup and page, target a context menu, migrate stored values and mount a page overlay.
 
 ## Try Markdown It
 
-From the repository root, install the dependencies and Chrome for Testing before the first run.
+[Markdown It](examples/markdown-it/extension.ts) declares both targets. Build a Firefox ZIP or run the same popup and content actions in a disposable Chrome profile. From the repository root run
 
 ```sh
 bun install --frozen-lockfile
+bun lapel zip examples/markdown-it/extension.ts --target firefox
 bunx playwright@1.66.1 install --no-shell chromium
 bun lapel dev examples/markdown-it/extension.ts
 ```
 
 Open an HTTPS article in the disposable Chrome profile. Use **Copy page** to preview Markdown, right-click selected text to copy a passage, or choose **Pick element** to capture a heading, link or code block. The popup keeps the latest clip for copying again or downloading as a Markdown file.
 
-The [popup component](examples/markdown-it/src/Panel.ts) runs on Effect UI. Its [command table](examples/markdown-it/src/PanelCommands.ts) declares each Chrome binding and turns results into messages. See the [popup guide](docs/runtime.md#render-a-popup-with-effect-ui) for a complete example, including how to test commands with isolated bindings.
+The [popup component](examples/markdown-it/src/Panel.ts) runs on Effect UI. Its [command table](examples/markdown-it/src/PanelCommands.ts) declares each browser binding and turns results into messages. See the [popup guide](docs/runtime.md#render-a-popup-with-effect-ui) for a complete example, including how to test commands with isolated bindings.
 
 The [WXT porting guide](examples/markdown-it/PORTING.md) traces each route from its trigger to its Effect handler and explains which document gets the request.
 
@@ -82,8 +83,8 @@ The [WXT porting guide](examples/markdown-it/PORTING.md) traces each route from 
 
 - **Bun** imports the definition and evaluates the reachable resources. A resource has one identity per extension plan. Two consumers can share a declaration. Separate declarations with the same ID fail the build.
 - **Planning** follows each handler’s named dependencies in `uses` and collects permissions from reachable bindings. Lapel resolves the dependencies in the browser when it needs to run the handler. Keep module initialization and setup free of side effects. Code runs with the privileges of the build process, so only build trusted projects.
-- **The worker** registers its listener at startup. A shortcut grants access to the event tab. Lapel injects the script on demand and sends one schema-checked request to the returned document ID. It never redirects or replays a request when a page disappears.
-- **The isolated script** initializes the handler lazily and runs it for every invocation. Use Effect schemas for `payload`, `success` and `error`. Omitting them means a void request, a void reply and no declared error. A void value crosses Chrome’s JSON message boundary as `null`.
+- **The background script** registers listeners at startup in a Chrome service worker or a Firefox event page. A shortcut grants access to the event tab. Lapel injects the script on demand and sends one schema-checked request to the returned document ID. It never redirects or replays a request when a page disappears.
+- **The isolated script** initializes the handler lazily and runs it for every invocation. Use Effect schemas for `payload`, `success` and `error`. Omitting them means a void request, a void reply and no declared error. Lapel sends a void value as `null` on both targets.
 
 Export `Page.implement({ ... })` as the default from the content entry. Keep DOM work inside `run`. Use `bun lapel inspect examples/shortcut/extension.ts` to see why the extension needs each permission.
 

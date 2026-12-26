@@ -1,16 +1,16 @@
 import { Context, Data, Effect, Effectable } from "effect"
-import type {
-  CommandRegistration,
-  PopupRegistration,
-  ScriptRegistration,
-} from "./chrome/manifest.ts"
+import type { Capability, Permission } from "./capability.ts"
 import type { Edge, MenuPlan } from "./plan.ts"
+import type { CommandRegistration, PopupRegistration, ScriptRegistration } from "./registration.ts"
+import { chromeTarget, type Target, type TargetName } from "./target.ts"
 
 export class PlanError extends Data.TaggedError("PlanError")<{
   readonly message: string
   readonly cause?: unknown
   readonly details?: {
     readonly code: string
+    readonly target?: TargetName
+    readonly capability?: string
     readonly resource?: string
     readonly binding?: string
     readonly field?: string
@@ -29,8 +29,17 @@ interface Node {
   readonly value: unknown
 }
 
-export const createRegistry = (namespace: string) => ({
+export interface Omission {
+  readonly capability: Capability
+  readonly resource?: string
+  readonly field?: string
+  readonly reason: string
+}
+
+export const createRegistry = (namespace: string, target: Target = chromeTarget()) => ({
+  target,
   namespace,
+  omissions: [] as Omission[],
   nodes: new Map<string, Node>(),
   resolving: new Set<string>(),
   identities: new Map<string, object>(),
@@ -38,13 +47,27 @@ export const createRegistry = (namespace: string) => ({
   menus: new Map<string, MenuPlan>(),
   commands: new Map<string, CommandRegistration>(),
   scripts: new Map<string, ScriptRegistration>(),
-  permissions: new Map<chrome.runtime.ManifestPermission, Set<string>>(),
+  permissions: new Map<Permission, Set<string>>(),
   edges: new Map<string, Edge>(),
 })
 
 export class Registry extends Context.Service<Registry, ReturnType<typeof createRegistry>>()(
   "lapel/Registry",
 ) {}
+
+export function omit(
+  graph: Registry["Service"],
+  capability: Capability,
+  resource?: string,
+  field?: string,
+) {
+  graph.omissions.push({
+    capability,
+    ...(resource && { resource }),
+    ...(field && { field }),
+    reason: `${graph.target.name} does not support ${capability}`,
+  })
+}
 
 export type Declare<A> = Effect.Effect<A, PlanError, Registry>
 

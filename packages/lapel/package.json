@@ -5,6 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./browser": "./src/browser/index.ts",
+    "./browser/testing": "./src/chrome/testing.ts",
+    "./firefox": "./src/firefox/index.ts",
     "./chrome": "./src/chrome/index.ts",
     "./chrome/testing": "./src/chrome/testing.ts",
     "./build": "./src/build/index.ts",

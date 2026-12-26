@@ -82,6 +82,7 @@ test("only canonical requests attach and an ambiguous check is never repeated", 
   const revision = "d".repeat(64)
   const accepted = {
     ok: true,
+    target: "chrome",
     revision,
     stale: false,
     planOrigin: "dev",

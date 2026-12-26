@@ -43,7 +43,7 @@ test("a rejected host names the implementation, field, expected host and next lo
     binding: "Popup/close",
     expected: ["popup"],
     actual: "content",
-    next: "bun lapel api Chrome.closePopup --json",
+    next: "bun lapel api Browser.closePopup --json",
   })
   expect(JSON.stringify(result)).not.toContain("PRIVATE")
   expect(JSON.stringify(result)).not.toContain(temp.path)

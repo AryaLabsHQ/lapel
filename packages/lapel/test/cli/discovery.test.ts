@@ -40,31 +40,34 @@ test("api reports the installed versions, examples and public test tools", () =>
     for (const related of [...row.testTools, ...row.related]) expect(names).toContain(related)
     expect(api(row.symbol)).toMatchObject(row)
   }
-  expect(run(["api", "Chrome.ContentScript"])).toMatchObject({
+  expect(run(["api", "Browser.ContentScript"])).toMatchObject({
     ok: true,
     schemaVersion: 1,
     version,
     effectVersion,
-    module: "lapel/chrome",
+    module: "lapel/browser",
     hosts: ["content"],
     permissions: ["activeTab", "scripting"],
-    testTools: ["ChromeTest.action", "Test.chrome"],
+    testTools: ["BrowserTest.action", "Test.chrome"],
   })
-  const command = run(["api", "Chrome.Command"])
-  expect(command.testTools).toEqual(["ChromeTest.shortcut"])
+  const command = run(["api", "Browser.Command"])
+  expect(command.testTools).toEqual(["BrowserTest.shortcut"])
   expect(command).toMatchObject({
-    source: "src/chrome/index.ts",
-    signature: "Chrome.Command(name: string, props: Chrome.CommandProps, action: CommandAction)",
+    source: "src/browser/index.ts",
+    signature: "Browser.Command(name: string, props: Browser.CommandProps, action: CommandAction)",
     example: expect.stringContaining('shortcut: { default: "Ctrl+Shift+Y"'),
     description: expect.stringContaining("press the assigned keys"),
-    related: expect.arrayContaining(["Chrome.ContentScript"]),
+    related: expect.arrayContaining(["Browser.ContentScript"]),
     commonErrors: expect.arrayContaining([expect.stringContaining("four suggested shortcuts")]),
   })
-  const menu = api("Chrome.ContextMenu")
+  expect(api("Chrome.Command")).toEqual(api("Browser.Command"))
+  expect(api("ChromeTest.popup")).toEqual(api("BrowserTest.popup"))
+  expect(api("Firefox.Target")).toMatchObject({ module: "lapel/firefox" })
+  const menu = api("Browser.ContextMenu")
   if (!("testTools" in menu)) throw new Error("Missing context menu reference")
   expect(menu.testTools).toEqual([])
   expect(menu.description).toContain("choose the menu item")
-  expect(api("Chrome.closePopup")).toMatchObject({ hosts: ["popup"], permissions: [] })
+  expect(api("Browser.closePopup")).toMatchObject({ hosts: ["popup"], permissions: [] })
   expect(run(["api", "not-a-symbol"], 1)).toMatchObject({ code: "UnknownSymbol", expected: names })
 }, 20000)
 
@@ -81,14 +84,16 @@ test("installed TypeScript signatures and examples agree with the public API", a
     file,
     `
     import { Action, Binding, Extension } from "lapel"
+    import * as Browser from "lapel/browser"
     import * as Chrome from "lapel/chrome"
-    import * as ChromeTest from "lapel/chrome/testing"
+    import * as Firefox from "lapel/firefox"
+    import * as BrowserTest from "lapel/browser/testing"
     import * as Test from "lapel/testing"
     import { Effect, Schema } from "effect"
     import implementation from "../examples/markdown-it/src/Panel.ts"
-    const Page = ${example("Chrome.ContentScript")}
-    const Shortcut = ${example("Chrome.Command")}
-    const LastTitle = ${example("Chrome.Storage")}
+    const Page = ${example("Browser.ContentScript")}
+    const Shortcut = ${example("Browser.Command")}
+    const LastTitle = ${example("Browser.Storage")}
     const extension = ${example("Extension.make")}
     const story = Effect.void, scene = Effect.void, play = Effect.void
     ${symbols.map((row) => `void (${row.example})`).join("\n")}
@@ -126,22 +131,27 @@ test("installed TypeScript signatures and examples agree with the public API", a
     const row = symbols[i]
     if (!row || !isExpressionStatement(statement)) throw new Error("Missing symbol reference")
     const type = await checker.getTypeAtLocation(statement.expression)
-    const [call] = await checker.getSignaturesOfType(type, SignatureKind.Call)
+    const calls = await checker.getSignaturesOfType(type, SignatureKind.Call)
     const reference = await checker.getSymbolAtLocation(statement.expression)
     const target =
       reference && reference.flags & SymbolFlags.Alias
         ? await checker.getAliasedSymbol(reference)
         : reference
-    const declaration = [call?.declaration, target?.valueDeclaration].find((handle) =>
+    const declaration = [calls[0]?.declaration, target?.valueDeclaration].find((handle) =>
       handle?.path.includes("/packages/lapel/src/"),
     )
     if (!declaration) throw new Error(`Missing declaration for ${row.symbol}`)
     const source = declaration.path.slice(declaration.path.lastIndexOf("/src/") + 1)
     // Large inferred returns expand private implementation details. Keep the call parameters.
-    const signature = call
-      ? (await checker.signatureToString(call, statement, flags)).replace(/\): .{180,}$/s, ")")
-      : `: ${await checker.typeToString(type, statement, flags)}`
-    generated[row.symbol] = { source, signature: row.symbol + signature }
+    const variants: string[] = []
+    for (const call of calls) {
+      const signature = await checker.signatureToString(call, statement, flags)
+      variants.push(row.symbol + signature.replace(/\): .{180,}$/s, ")"))
+    }
+    const signature = variants.length
+      ? variants.join("\n")
+      : `${row.symbol}: ${await checker.typeToString(type, statement, flags)}`
+    generated[row.symbol] = { source, signature }
   }
   expect(generated).toEqual(signatures)
 }, 20000)
@@ -264,15 +274,25 @@ const bindings = [
 ] as const
 
 const graph: Plan = {
+  target: { name: "chrome" },
+  metadata: { name: "Sample", version: "1" },
+  commandProps: {},
+  omissions: [],
   popup,
   bindings,
   scripts: [],
   menus: [],
   commands: [],
-  manifest: { manifest_version: 3, name: "Sample", version: "1" },
+  manifest: {
+    manifest_version: 3,
+    name: "Sample",
+    version: "1",
+    permissions: [],
+    minimum_chrome_version: "106",
+  },
   resources: [
-    { id: "Sample/Panel", type: "Chrome.Popup" },
-    { id: "Sample/Panel/Copy", type: "Chrome.PopupCommand" },
+    { id: "Sample/Panel", type: "Browser.Popup" },
+    { id: "Sample/Panel/Copy", type: "Browser.PopupCommand" },
     { id: "Sample/Page/Copy", type: "Action" },
     { id: "Sample/Page/Read", type: "Action" },
   ],

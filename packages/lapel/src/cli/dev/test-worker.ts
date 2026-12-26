@@ -58,8 +58,8 @@ export class TestWorkers {
   async run(command: TestCommand, graph: Inspection, current: () => boolean) {
     const { id, layer } = command
     const { entry, outdir } = this
-    const { tests, nodes, revision } = graph
-    validateResources(nodes, tests)
+    const { tests, nodes, revision, target } = graph
+    validateResources(nodes, tests, target)
     const selection = { entry, id, layer, revision }
     const count = tests.filter((test) => test.id === id && test.layer === layer).length
     if (!count) return receipt(selection, [])
@@ -72,7 +72,7 @@ export class TestWorkers {
       if (!current()) throw sessionError("STALE", "The project changed while preparing the test.")
       if (!ready || worker.child.exitCode !== null || worker.child.signalCode !== null) return null
       // Nothing can fall back to a repeat after this point, even on a lost reply.
-      worker.child.send({ entry, outdir, revision, tests, id, layer })
+      worker.child.send({ entry, outdir, revision, tests, id, layer, target })
       this.prime(graph)
       const code = await worker.child.exited
       if (code !== 0 || worker.replies.length !== 1) throw invalidCatalog()

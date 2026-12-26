@@ -1,31 +1,33 @@
 import { Effect } from "effect"
 import { Binding } from "lapel"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 import type { Clip, ConversionError } from "./Clip.ts"
 import { LastClip, lastClipKey } from "./Resources.ts"
 
 // Resolved independently in each host. The focused host writes.
 export const CopyAndSave = Binding.make("CopyAndSave", {
-  uses: { write: Chrome.Clipboard.write, save: LastClip.write },
+  uses: { write: Browser.Clipboard.write, save: LastClip.write },
   run: ({ write, save }, clip: Clip) =>
     Effect.gen(function* () {
       yield* write(clip.markdown)
       // Once copied, even an unexpected storage defect is a partial success.
       yield* Effect.suspend(() => save(clip)).pipe(
         Effect.catchDefect(() =>
-          Effect.fail(new Chrome.StorageError({ key: lastClipKey, reason: "WriteFailed" })),
+          Effect.fail(new Browser.StorageError({ key: lastClipKey, reason: "WriteFailed" })),
         ),
       )
     }),
 })
 
+export const shortcutHelp = "Configure the shortcut in your browser’s extension settings."
+
 export function explain(
   error:
-    | Chrome.ClipboardError
-    | Chrome.StorageError
-    | Chrome.TransportError
-    | Chrome.ActionDefect
-    | Chrome.PopupError
+    | Browser.ClipboardError
+    | Browser.StorageError
+    | Browser.TransportError
+    | Browser.ActionDefect
+    | Browser.PopupError
     | ConversionError,
 ) {
   switch (error._tag) {
@@ -45,6 +47,6 @@ export function explain(
     case "ActionDefect":
       return "The page action stopped unexpectedly."
     case "PopupError":
-      return "Open chrome://extensions/shortcuts to configure the shortcut."
+      return shortcutHelp
   }
 }

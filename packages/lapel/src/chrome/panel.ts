@@ -163,7 +163,7 @@ export interface PopupProps {
 /** Declare a toolbar popup. Its entry default-exports the result of panel.implement. */
 export function Popup<const Id extends string>(id: Id, props: PopupProps) {
   const panel = make(
-    "Chrome.Popup",
+    "Browser.Popup",
     id,
     Effect.gen(function* () {
       const graph = yield* Registry

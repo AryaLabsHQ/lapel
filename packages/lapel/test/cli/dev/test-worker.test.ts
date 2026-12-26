@@ -19,18 +19,21 @@ function project(body: string, withScene = false) {
     join(temp.path, file),
     `
     import { appendFileSync, writeFileSync, existsSync } from "node:fs"
-    import { scene, story } from "lapel/testing"
+    import { forTargets, scene, story } from "lapel/testing"
     import { Effect } from "effect"
     appendFileSync(import.meta.dir+"/.imports",process.pid+"\\n")
     const run=Effect.sync(()=>{appendFileSync(import.meta.dir+"/.attempts","1");${body}})
-    export default [story("${id}",import.meta.url,run)${withScene ? `, scene("${id}",import.meta.url,run)` : ""}]
+    export default [
+      forTargets(["firefox"], story("${id}", import.meta.url, Effect.die("wrong target"))),
+      story("${id}",import.meta.url,run)${withScene ? `, scene("${id}",import.meta.url,run)` : ""}]
   `,
   )
   const graph: Inspection = {
+    target: "chrome",
     ok: true,
     revision: sourceRevision(entry),
     permissions: {},
-    nodes: [{ id, type: "Chrome.PopupCommand", permissions: [], uses: [] }],
+    nodes: [{ id, type: "Browser.PopupCommand", permissions: [], uses: [] }],
     tests: [
       { id, layer: command.layer, file },
       ...(withScene ? [{ id, layer: "scene", file }] : []),

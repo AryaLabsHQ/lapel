@@ -1,20 +1,16 @@
 import { Effect } from "effect"
 import type { CommandPlan, MenuPlan } from "../plan.ts"
 import { dispatchContent } from "./dispatch.ts"
+import { api, menus as menuApi, removeMenus } from "./platform.ts"
 
-// Chrome persists menu entries across service worker restarts. Replace them on install/update only.
+// Menu entries survive both service worker and event page restarts.
 const replaceMenus = (menus: readonly MenuPlan[]) =>
   Effect.gen(function* () {
-    yield* Effect.callback<void, string>((resume) => {
-      chrome.contextMenus.removeAll(() => {
-        const error = chrome.runtime.lastError
-        resume(error ? Effect.fail(error.message ?? "Removing menus failed") : Effect.void)
-      })
-    })
+    yield* removeMenus()
     for (const { name, title, contexts } of menus) {
       yield* Effect.callback<void, string>((resume) => {
-        chrome.contextMenus.create({ id: name, title, contexts: [...contexts] }, () => {
-          const error = chrome.runtime.lastError
+        menuApi().create({ id: name, title, contexts: [...contexts] }, () => {
+          const error = api().runtime.lastError
           resume(error ? Effect.fail(error.message ?? `Creating ${name} failed`) : Effect.void)
         })
       })
@@ -25,7 +21,7 @@ function invoke(route: CommandPlan, tabId: number | undefined, frameId: number) 
   const badge = (text: string) =>
     tabId === undefined || tabId < 0
       ? Effect.void
-      : Effect.tryPromise(() => chrome.action.setBadgeText({ tabId, text })).pipe(
+      : Effect.tryPromise(() => api().action.setBadgeText({ tabId, text })).pipe(
           Effect.catch(() => Effect.logError("Could not update action badge", route.name)),
         )
   Effect.runFork(
@@ -52,21 +48,21 @@ export function installWorker(
 ): void {
   if (commands.length) {
     const routes = new Map(commands.map((command) => [command.name, command]))
-    chrome.commands.onCommand.addListener((name, tab) => {
+    api().commands.onCommand.addListener((name, tab) => {
       const route = routes.get(name)
       if (route) invoke(route, tab?.id, 0)
     })
   }
   if (menus.length) {
     const routes = new Map(menus.map((menu) => [menu.name, menu]))
-    chrome.runtime.onInstalled.addListener(() => {
+    api().runtime.onInstalled.addListener(() => {
       Effect.runFork(
         replaceMenus(menus).pipe(
           Effect.catchCause((cause) => Effect.logError("Menu installation failed", cause)),
         ),
       )
     })
-    chrome.contextMenus.onClicked.addListener((info, tab) => {
+    menuApi().onClicked.addListener((info, tab) => {
       if (typeof info.menuItemId !== "string") return
       const route = routes.get(info.menuItemId)
       if (!route) return

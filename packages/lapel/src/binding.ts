@@ -1,10 +1,20 @@
 import { Context, Effect } from "effect"
+import { target as runtimeTarget } from "./browser/platform.ts"
+import {
+  isCapability,
+  type Permission,
+  permissionAllowed,
+  type Capability as Requirement,
+  supports,
+} from "./capability.ts"
 import type { Endpoint } from "./protocol.ts"
-import { PlanError, Registry, type Resource, validId } from "./resource.ts"
+import { omit, PlanError, Registry, type Resource, validId } from "./resource.ts"
+import type { TargetName } from "./target.ts"
 
 export type Host = "content" | "popup"
 
 interface Constraints {
+  readonly requires?: Requirement
   readonly localTo?: string
   readonly owner?: Resource<unknown>
   readonly hosts?: readonly Host[]
@@ -13,7 +23,7 @@ interface Constraints {
 
 interface Capability extends Constraints {
   readonly id: string
-  readonly permissions: readonly chrome.runtime.ManifestPermission[]
+  readonly permissions: readonly Permission[]
   readonly identity?: object
   readonly composite?: boolean
   readonly parent?: string
@@ -26,9 +36,15 @@ type Access = {
   readonly path?: readonly string[]
   readonly field?: string
 } & (
-  | { readonly mode: "plan"; readonly record: (capability: Capability) => void }
+  | {
+      readonly mode: "plan"
+      readonly target: TargetName
+      readonly omit: (capability: Requirement, field?: string) => void
+      readonly record: (capability: Capability) => void
+    }
   | {
       readonly mode: "live"
+      readonly target?: TargetName
       readonly allowed: ReadonlySet<string>
       readonly endpoints?: ReadonlyMap<string, Endpoint>
       readonly tab?: Effect.Effect<number | undefined, unknown>
@@ -46,6 +62,32 @@ export interface Handle<H extends Host, A, Popup = A> {
   readonly _host?: (host: H) => void
   readonly [acquire]: (host: Host) => Effect.Effect<A | Popup, never, Bindings>
   readonly _types?: { readonly content: A; readonly popup: Popup }
+}
+
+export function isHandle(value: object): value is Handle<never, unknown> {
+  return acquire in value
+}
+
+export function optional<H extends Host, A, P>(
+  capability: Requirement,
+  handle: Handle<H, A, P>,
+): Handle<H, A | undefined, P | undefined> {
+  return {
+    [acquire]: (host) =>
+      Bindings.use((access) => {
+        if (!isCapability(capability))
+          return invalid(
+            `Unknown browser capability: ${capability}`,
+            "LAPEL_UNKNOWN_CAPABILITY",
+            capability,
+            access,
+          )
+        if (supports({ name: access.target ?? runtimeTarget }, capability))
+          return handle[acquire](host)
+        if (access.mode === "plan") access.omit(capability, access.field)
+        return Effect.succeed(undefined)
+      }),
+  }
 }
 
 export type Uses<H extends Host> = Readonly<Record<string, Handle<H, unknown>>>
@@ -88,7 +130,7 @@ function check(access: Access, capability: Capability) {
 
 type Leaf<A> = Constraints & {
   readonly id: string
-  readonly permissions?: readonly chrome.runtime.ManifestPermission[]
+  readonly permissions?: readonly Permission[]
   readonly get: (access: Extract<Access, { mode: "live" }>) => A
 }
 
@@ -116,7 +158,7 @@ export const define = <Args extends readonly unknown[], A, E, const H extends Ho
   id: string,
   spec: Constraints & {
     readonly hosts?: readonly H[]
-    readonly permissions?: readonly chrome.runtime.ManifestPermission[]
+    readonly permissions?: readonly Permission[]
     readonly run: (...args: Args) => Effect.Effect<A, E>
   },
 ) => {
@@ -234,11 +276,26 @@ export const link = (
   from: string,
   operation: string,
   to: string,
-  permissions: readonly chrome.runtime.ManifestPermission[] = [],
+  permissions: readonly Permission[] = [],
   context: { readonly host?: Host; readonly field?: string } = {},
 ) =>
   Registry.use((graph) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
+      const host = context.host ?? "worker"
+      for (const permission of permissions) {
+        if (!supports(graph.target, permission) || !permissionAllowed(permission, host))
+          return yield* new PlanError({
+            message: `${from} cannot request ${permission} in ${host} on ${graph.target.name}`,
+            details: {
+              code: "LAPEL_TARGET_UNSUPPORTED",
+              target: graph.target.name,
+              capability: permission,
+              resource: from,
+              binding: to,
+              ...(context.field && { field: context.field }),
+            },
+          })
+      }
       const edge = { from, operation, to, ...context }
       graph.edges.set(JSON.stringify(edge), edge)
       for (const name of permissions) {
@@ -258,6 +315,8 @@ export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, n
       Effect.provideService(Bindings, {
         mode: "plan",
         host,
+        target: graph.target.name,
+        omit: (capability, field) => omit(graph, capability, id, field),
         ...(scriptId && { scriptId }),
         field: id.split("/").at(-1) ?? id,
         record: (capability) => capabilities.push(capability),
@@ -284,6 +343,16 @@ export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, n
           },
         })
       }
+      if (capability.requires && !supports(graph.target, capability.requires))
+        return yield* new PlanError({
+          message: `${id} requires ${capability.requires} on ${graph.target.name} at ${field}`,
+          details: {
+            ...details,
+            code: "LAPEL_TARGET_UNSUPPORTED",
+            target: graph.target.name,
+            capability: capability.requires,
+          },
+        })
       if (owner) yield* owner
       if (target && localTo) {
         const locals = graph.scripts.get(localTo)?.locals

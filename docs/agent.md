@@ -6,7 +6,7 @@ Run these commands in a trusted extension project. The examples below use [Markd
 
 ```sh
 bun lapel api --json
-bun lapel api Chrome.ContentScript --json
+bun lapel api Browser.ContentScript --json
 bun lapel inspect --json
 bun lapel inspect --id Panel/CopyPage --json
 ```
@@ -14,6 +14,8 @@ bun lapel inspect --id Panel/CopyPage --json
 The API catalog works without an extension. Look up the exact `symbol` to see its source file, TypeScript signature, an example, supported hosts, permission costs, common errors and applicable test helpers. Long inferred return types are omitted. The repository checks signatures and examples against the installed TypeScript compiler and public exports.
 
 Inspection evaluates the extension plan and reads `lapel.tests.ts` if present. Keep module initialization and setup free of side effects. They run with local process privileges. Full inspection gives the manifest, permission reasons, reachable nodes and available tests. Use `nodes[].id` for a focused report. Follow `uses` for direct calls, `dependencies` for indirect calls and `consumers` for callers. Missing source or schema names mean Lapel could not identify them uniquely. Test registration shows which checks an author associated with the resource. Only an execution receipt says what ran.
+
+Use `bun lapel inspect --target firefox --json` and `bun lapel check --target firefox --changed --json` to review the [Firefox build](tooling.md#choose-a-browser) of Markdown It. Read the menu permission as `menus` on Firefox and `contextMenus` on Chrome. A registered Chrome test gives no evidence about an installed Firefox extension.
 
 ## Edit with one browser
 
@@ -40,11 +42,12 @@ Each command except `api` also accepts an entry path, for example `bun lapel che
 
 ### Read the change report
 
-`check` evaluates the plan in a fresh process. With `--changed --json`, it can reuse the [plan Chrome accepted](dev.md#reuse-the-accepted-plan) for matching sources. It skips TypeScript, bundling and tests. With `--changed` it compares content hashes against the previous successful check for this entry in `.lapel/`. Without a usable baseline, including on the first run, it reports the entire project. Running `check` without `--changed` also gives a full report and establishes a fresh baseline.
+`check` evaluates the plan in a fresh process. With `--changed --json`, it can reuse the [plan Chrome accepted](dev.md#reuse-the-accepted-plan) for matching sources. It skips TypeScript, bundling and tests. With `--changed` it compares content hashes against the previous successful check for this entry and target in `.lapel/`. Without a usable baseline, including on the first run, it reports the entire project. Running `check` without `--changed` also gives a full report and establishes a fresh baseline.
 
 - `changed` lists added, edited and removed files relative to the entry directory.
 - `resources.added` and `resources.removed` list declared IDs that entered or left the plan. `affected.actions` includes actions reached by changed shortcuts and menus, even if their implementation stayed the same.
-- `coverage.missingChrome` lists affected popup commands without a registered Chrome scenario. `coverage.unverifiedTriggers` lists affected native shortcuts and menus that still need a real browser event. The Chrome fixture clicks a popup control, so a registration alone cannot prove that Chrome delivered a keyboard or menu event.
+- `coverage.missingChrome` lists affected popup commands without a registered Chrome scenario. On Firefox, `coverage.missingFirefox` lists affected popup commands without a Firefox scenario. The Firefox driver is not available yet, so every affected popup command appears there.
+- `coverage.unverifiedTriggers` lists affected native shortcuts and menus that still need a real browser event. The Chrome fixture clicks a popup control, so a registration alone cannot prove that Chrome delivered a keyboard or menu event.
 - `affected.ids` follows imports and resource dependencies back to callers in both the old and new plans. A helper can change callers even when its file also declares a resource. A changed file or extension entry without a known owner conservatively selects the whole plan. If the edit reaches the extension entry, the report also includes declarations without a unique source file, such as private or re-exported commands. A standalone test importing a resource does not widen an edit to unrelated commands. `affected.tests` lists current registrations to rerun. Editing `lapel.tests.ts` selects every registered case.
 - `affected.permissions` names permissions used by affected resources. `permissions.added` and `permissions.removed` describe changes to the requested permission set.
 - If a session directory exists, a full `check` can fall back to an independent plan only after verifying that the directory is private to the current user and the socket is missing or refuses the connection. In that case it returns `session: null` with a `sessionDiagnostic`. An untrusted endpoint, a timeout or an invalid reply fails the check. `check --changed` requires a working connection when a session directory exists. With a session, compare `revision` with `session.loaded`. A stale session or a failed check leaves the previous successful baseline intact.
@@ -54,6 +57,8 @@ Revisions hash project files including tests and distributable public assets. Th
 ### Register tests
 
 Export an array of cases from `lapel.tests.ts` in the entry directory. Reference a project file with `import.meta.url` and supply a scoped Effect for a story, scene or play. For Chrome, describe a local fixture, popup control and expected visible text. See the [Markdown It registrations](../examples/markdown-it/lapel.tests.ts) for examples of all four layers.
+
+Stories, scenes and plays apply to all targets by default. For a case that needs a resource declared only on Firefox, use `Test.forTargets(["firefox"], Test.play("Panel/Copy", import.meta.url, play))` with `import * as Test from "lapel/testing"`. Inspection and checks count only applicable cases. An unknown resource ID still fails validation on a target the case names. Chrome scenarios always require Chrome.
 
 A Story checks model transitions and issued commands. An HTML Scene checks how controls respond and what they render. An HTML Play runs the commands with test services and checks their effects. The author supplies those Effects and chooses the layer. Chrome tests drive the installed popup in the development browser, with fresh fixture documents and cleared extension storage. They replace the popup clipboard writer with a counting fixture by default. Only use `LAPEL_TEST_SYSTEM_CLIPBOARD=1` on a disposable, isolated Linux display when the test should write to the system clipboard.
 

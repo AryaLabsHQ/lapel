@@ -1,7 +1,7 @@
 import type { Edge, Plan } from "../plan.ts"
 import { testLayers } from "../testing.ts"
 import { localPath, sources } from "./discovery/sources.ts"
-import { Diagnostic, type TestRef } from "./protocol.ts"
+import { appliesTo, Diagnostic, type TestRef } from "./protocol.ts"
 
 export { api } from "./discovery/api.ts"
 
@@ -35,15 +35,15 @@ function index(plan: Plan, entry: string) {
   }
   function hostOf(id: string) {
     switch (types.get(id)) {
-      case "Chrome.ContentScript":
+      case "Browser.ContentScript":
       case "Action":
       case "Action.Contract":
         return "content"
-      case "Chrome.Popup":
-      case "Chrome.PopupCommand":
+      case "Browser.Popup":
+      case "Browser.PopupCommand":
         return "popup"
-      case "Chrome.Command":
-      case "Chrome.ContextMenu":
+      case "Browser.Command":
+      case "Browser.ContextMenu":
         return "worker"
     }
   }
@@ -123,12 +123,15 @@ function index(plan: Plan, entry: string) {
   return { ids, node, dependencies, callers, root, nestedPath }
 }
 
-export function inspect(plan: Plan, entry: string, tests: readonly TestRef[], id?: string) {
+export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], id?: string) {
+  const target = plan.target.name
+  const tests = catalog.filter((test) => appliesTo(test, target))
   const { ids, node, dependencies, callers, root, nestedPath } = index(plan, entry)
   if (id === undefined) {
     const { popup } = plan
     return {
       ...plan,
+      target,
       scripts: plan.scripts.map((script) => ({ ...script, entry: localPath(root, script.entry) })),
       ...(popup && {
         popup: {
@@ -146,7 +149,7 @@ export function inspect(plan: Plan, entry: string, tests: readonly TestRef[], id
       phase: "inspect",
       code: "UnknownResource",
       message: "No planned resource or binding has this id.",
-      next: "Run lapel inspect --json and choose a nodes[].id.",
+      next: `Run lapel inspect --target ${target} --json and choose a nodes[].id.`,
       expected: ids,
     })
   }
@@ -154,6 +157,7 @@ export function inspect(plan: Plan, entry: string, tests: readonly TestRef[], id
   const registered = tests.filter((test) => test.id === id)
   return {
     ...current,
+    target,
     callers: callers(id),
     uses: current.uses.map((edge) => {
       const child = node(edge.id, edge.host, nestedPath(edge))
@@ -166,6 +170,8 @@ export function inspect(plan: Plan, entry: string, tests: readonly TestRef[], id
     }),
     dependencies: dependencies(id).map((edge) => node(edge.id, edge.host, nestedPath(edge))),
     tests: registered,
-    missingLayers: testLayers.filter((layer) => !registered.some((test) => test.layer === layer)),
+    missingLayers: testLayers
+      .map((layer) => (layer === "chrome" ? target : layer))
+      .filter((layer) => !registered.some((test) => test.layer === layer)),
   }
 }

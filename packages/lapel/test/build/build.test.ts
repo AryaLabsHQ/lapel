@@ -59,6 +59,10 @@ test("a bundled method calls local siblings but exposes only planned remote rece
 
   const content = readFileSync(join(outdir, "content/Article.js"), "utf8")
   expect(content).not.toContain(import.meta.dir)
+  // Importing Action from the root package must not pull planning and manifest code into pages.
+  expect(content).not.toContain("LAPEL_ENTRY_LOAD")
+  expect(content).not.toContain("browser_specific_settings")
+  expect(content).not.toContain("minimum_chrome_version")
   const { document, sender, receive } = injectTwice(content)
   const request = (action: string, payload: unknown) => ({ _tag: "lapel/Action", action, payload })
   for (const action of ["Article/Unused", "Article/Read"]) {

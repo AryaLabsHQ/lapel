@@ -1,4 +1,4 @@
-# Chrome runtime
+# Browser runtime
 
 Build a popup that reads the page title and a context menu that copies it. Both use the same action. The popup calls it across the extension boundary. The menu’s handler calls it inside the page.
 
@@ -11,19 +11,19 @@ In `resources.ts`, put the schemas alongside the script’s entry. The CLI resol
 ```ts resources.ts
 import { Schema } from "effect"
 import { Action } from "lapel"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 
-export const Page = Chrome.ContentScript("Page", {
+export const Page = Browser.ContentScript("Page", {
   entry: "./page.ts",
   injection: "on-demand",
   world: "isolated",
   actions: {
     Read: Action.make({ success: Schema.String }),
-    Copy: Action.make({ error: Chrome.ClipboardError }),
+    Copy: Action.make({ error: Browser.ClipboardError }),
   },
 })
 
-export const Panel = /* @__PURE__ */ Chrome.Popup("Panel", {
+export const Panel = /* @__PURE__ */ Browser.Popup("Panel", {
   title: "Page title",
   entry: "./popup.ts",
 })
@@ -33,20 +33,20 @@ export const Panel = /* @__PURE__ */ Chrome.Popup("Panel", {
 
 ## Implement the actions
 
-In `page.ts`, default-export one implementation table. Each property of `uses` names a dependency for `run`. The planner follows these dependencies without running the handlers. Missing handlers, cycles and dependencies unavailable in this host fail before Chrome loads the extension.
+In `page.ts`, default-export one implementation table. Each property of `uses` names a dependency for `run`. The planner follows these dependencies without running the handlers. Missing handlers, cycles and dependencies unavailable in this host fail before the browser loads the extension.
 
 ```ts page.ts
 import { Effect } from "effect"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 import { Page } from "./resources.ts"
 
 export default Page.implement({
   Read: {
-    uses: { doc: Chrome.document },
+    uses: { doc: Browser.document },
     run: ({ doc }) => Effect.sync(() => doc.title),
   },
   Copy: {
-    uses: { read: Page.Read, write: Chrome.Clipboard.write },
+    uses: { read: Page.Read, write: Browser.Clipboard.write },
     run: ({ read, write }) => Effect.flatMap(read(), write),
   },
 })
@@ -104,7 +104,7 @@ const Title = Html.component({
 export default Panel.implement({ component: Title, commands: Commands })
 ```
 
-Use the same declaration and message schema in the command table and component. For a command that takes arguments, add `args: { text: Schema.String }`, accept `({ write }, { text })` in its handler, and issue it with `.make({ text })`. The component receives no root props. Keep ordinary Effect UI commands that need no Chrome bindings on `Command.make`.
+Use the same declaration and message schema in the command table and component. For a command that takes arguments, add `args: { text: Schema.String }`, accept `({ write }, { text })` in its handler, and issue it with `.make({ text })`. The component receives no root props. Keep ordinary Effect UI commands that need no browser bindings on `Command.make`.
 
 The planner follows every registered command's `uses` without executing `run`. Only include operations the panel needs. When the popup opens, Lapel builds their Layer once and mounts the component into `#root` with `BrowserHost.mountEffect`. Closing the popup interrupts commands and subscriptions and releases the mount. Keep browser access inside commands or subscriptions so the entry can also load during planning.
 
@@ -112,22 +112,24 @@ Convert typed failures to messages in `run`. Use `onDefect` for unexpected failu
 
 ### Test the component and its commands
 
-[Markdown It's test cases](../examples/markdown-it/test/Panel.cases.ts) exercise three different boundaries. Effect UI Story checks model changes and the commands issued. HTML Scene checks the rendered controls. HTML Play runs the real Layer with isolated bindings supplied by `lapel/chrome/testing`.
+[Markdown It's test cases](../examples/markdown-it/test/Panel.cases.ts) exercise three different boundaries. Effect UI Story checks model changes and the commands issued. HTML Scene checks the rendered controls. HTML Play runs the real Layer with isolated bindings supplied by `lapel/browser/testing`.
 
-Pass the **default export** of `popup.ts` to `ChromeTest.popup` inside an Effect scope. For this panel, a single fixture suffices.
+Pass the **default export** of `popup.ts` to `BrowserTest.popup` inside an Effect scope. For this panel, a single fixture suffices.
 
 ```ts
 import { Effect } from "effect"
-import * as ChromeTest from "lapel/chrome/testing"
+import * as BrowserTest from "lapel/browser/testing"
 import implementation from "./popup.ts"
 import { Page } from "./resources.ts"
 
-const fixture = ChromeTest.popup(implementation, {
-  bindings: [ChromeTest.action(Page.Read, () => Effect.succeed("Example"))],
+const fixture = BrowserTest.popup(implementation, {
+  bindings: [BrowserTest.action(Page.Read, () => Effect.succeed("Example"))],
 })
 ```
 
-The fixture uses the declared request and reply codecs. To simulate a blocked tab, use `ChromeTest.action(Page.Read, { transportFailure: "inject" })`. This fails after request encoding and skips the page handler. A missing, duplicate or unrelated fixture fails setup. For other panels, add `ChromeTest.storage`, `ChromeTest.shortcut` and `ChromeTest.clipboard` as needed. Check toolbar access, permissions, focus and downloads in Chrome.
+The fixture uses the declared request and reply codecs. To simulate a blocked tab, use `BrowserTest.action(Page.Read, { transportFailure: "inject" })`. This fails after request encoding and skips the page handler. A missing, duplicate or unrelated fixture fails setup. For other panels, add `BrowserTest.storage`, `BrowserTest.shortcut` and `BrowserTest.clipboard` as needed. Check toolbar access, permissions, focus and downloads in a real browser.
+
+Fixtures default to Chrome. For a popup with [optional bindings](tooling.md#share-resources-and-handle-differences), import `* as Firefox` from `lapel/firefox`. Pass `target: Firefox.Target({ id: "title@lapel.example" })` alongside `bindings` to exercise the Firefox branch. Supply only the fixtures that branch needs. The test host resolves the command services locally without launching a browser.
 
 ## Connect the triggers
 
@@ -136,7 +138,7 @@ In `extension.ts`, register the popup and a menu targeting `Page.Copy`. For a se
 ```ts extension.ts
 import { Effect } from "effect"
 import { Extension } from "lapel"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "lapel/browser"
 import { Page, Panel } from "./resources.ts"
 
 export default Extension.make(
@@ -144,7 +146,7 @@ export default Extension.make(
   { name: "Page title", version: "1.0.0" },
   Effect.gen(function* () {
     yield* Panel
-    yield* Chrome.ContextMenu(
+    yield* Browser.ContextMenu(
       "copy-title",
       { title: "Copy title", contexts: ["page", "frame"] },
       Page.Copy,
@@ -155,40 +157,42 @@ export default Extension.make(
 
 To include a toolbar icon, add `icons: { 16: "icons/small.png" }` to the metadata and save the PNG at `public/icons/small.png`. The CLI copies [public assets](tooling.md#build-and-package). A missing icon stops the build before it replaces the previous output.
 
+The example uses the default Chrome target. To build the same four modules for desktop Firefox, [declare both targets](tooling.md#choose-a-browser) in the metadata. The page handlers, popup and test fixtures use the same `Browser` resources on both.
+
 ## Targets and failures
 
-- A popup captures the active tab when it opens. An event uses its supplied tab and frame. Chrome must grant access to the target, including the clicked frame. A cross-origin frame can be inaccessible.
-- Calls use the document ID returned by injection. Navigation after injection fails delivery without replay. Chrome does not supply the original document ID on a menu click, so navigation before injection can change the document.
-- A popup call returns a decoded success or raises a declared error, `Chrome.TransportError` or `Chrome.ActionDefect`. Worker failures log the route and set a per-tab `!` badge where possible. A successful worker action clears it.
-- Use a command declaration’s `.shortcut` handle, `Chrome.openShortcuts` or `Chrome.closePopup` in a popup command to read the assigned shortcut, open keyboard settings or close the panel. An unassigned shortcut returns `undefined`.
+- A popup captures the active tab when it opens. An event uses its supplied tab and frame. The browser must grant access to the target, including the clicked frame. A cross-origin frame can be inaccessible.
+- Calls use the document ID returned by injection. Navigation after injection fails delivery without replay. A menu click identifies a frame. Navigation before injection can change the document in that frame.
+- A popup call returns a decoded success or raises a declared error, `Browser.TransportError` or `Browser.ActionDefect`. A background action that fails logs the route and sets a per-tab `!` badge where possible. A successful action clears it.
+- Use a command declaration’s `.shortcut` handle, `Browser.openShortcuts` or `Browser.closePopup` in a popup command to read the assigned shortcut, open keyboard settings or close the panel. An unassigned shortcut returns `undefined`.
 
 ## Share a binding across hosts
 
 Use `Binding.make` when several handlers share a sequence of operations. For example, add these declarations to `resources.ts` with imports for `Effect` from `effect` and `Binding` from `lapel`.
 
 ```ts
-const LastTitle = Chrome.Storage("lastTitle", {
+const LastTitle = Browser.Storage("lastTitle", {
   version: 1,
   schema: Schema.String,
 })
 
 export const CopyAndSave = Binding.make("CopyAndSave", {
-  uses: { write: Chrome.Clipboard.write, save: LastTitle.write },
+  uses: { write: Browser.Clipboard.write, save: LastTitle.write },
   run: ({ write, save }, title: string) => write(title).pipe(Effect.andThen(() => save(title))),
 })
 ```
 
-Add `{ copy: CopyAndSave }` to `uses` in either a page action or a popup command. Each host writes from its own focused, secure document. Handle both `Chrome.ClipboardError` and `Chrome.StorageError` when using this binding. A storage failure means the copy already happened. Retrying the whole operation could overwrite a newer clipboard value.
+Add `{ copy: CopyAndSave }` to `uses` in either a page action or a popup command. Each host writes from its own focused, secure document. Handle both `Browser.ClipboardError` and `Browser.StorageError` when using this binding. A storage failure means the copy already happened. Retrying the whole operation could overwrite a newer clipboard value.
 
-For a format change, supply decoders for earlier versions. For example, with `Chrome.Storage("size", { version: 2, schema: Schema.NumberFromString, migrations: { 1: Schema.Number } })`, a call to the bound `read()` decodes either version to a number. Only an explicit `write(16)` persists the current format. Each migration decodes a single previous version directly to the current value type. Handle `StorageError.reason` to distinguish a missing record, a newer version or damaged data.
+For a format change, supply decoders for earlier versions. For example, with `Browser.Storage("size", { version: 2, schema: Schema.NumberFromString, migrations: { 1: Schema.Number } })`, a call to the bound `read()` decodes either version to a number. Only an explicit `write(16)` persists the current format. Each migration decodes a single previous version directly to the current value type. Handle `StorageError.reason` to distinguish a missing record, a newer version or damaged data.
 
 ## Keep an overlay open after the popup closes
 
 A content action can start a document-owned session. Call `ready()` once the page can handle input. The caller can then close its popup while the session keeps running.
 
 ```ts
-const Notice = Chrome.ContentUI("Notice", {
-  uses: { doc: Chrome.document },
+const Notice = Browser.ContentUI("Notice", {
+  uses: { doc: Browser.document },
   run: ({ doc }, session) =>
     Effect.gen(function* () {
       session.root.textContent = "Press Escape to dismiss"

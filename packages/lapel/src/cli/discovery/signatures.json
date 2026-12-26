@@ -7,65 +7,85 @@
     "source": "src/binding.ts",
     "signature": "Binding.make<const U extends Uses<never>, Args extends readonly unknown[], A, E>(id: string, spec: { readonly uses: U; readonly run: (resolved: Resolved<U, Allowed<U>>, ...args: Args) => Effect.Effect<A, E>; }): Handle<Allowed<U>, (...args: Args) => Effect.Effect<A, E>>"
   },
-  "Chrome.Clipboard.write": {
+  "Browser.Capability": {
+    "source": "src/capability.ts",
+    "signature": "Browser.Capability: Readonly<{ readonly activeTab: \"activeTab\"; readonly scripting: \"scripting\"; readonly storage: \"storage\"; readonly clipboardWrite: \"clipboardWrite\"; readonly contextMenus: \"contextMenus\"; readonly openShortcuts: \"openShortcuts\"; readonly chromeosShortcut: \"chromeosShortcut\"; readonly serviceWorker: \"serviceWorker\"; readonly eventPage: \"eventPage\"; }>"
+  },
+  "Browser.Clipboard.write": {
     "source": "src/chrome/clipboard.ts",
-    "signature": "Chrome.Clipboard.write: Effect.Effect<(text: string) => Effect.Effect<undefined, Chrome.ClipboardError, never>, never, Bindings> & Handle<\"content\" | \"popup\", (text: string) => Effect.Effect<undefined, Chrome.ClipboardError, never>, (text: string) => Effect.Effect<undefined, Chrome.ClipboardError, never>>"
+    "signature": "Browser.Clipboard.write: Effect.Effect<(text: string) => Effect.Effect<undefined, Browser.ClipboardError, never>, never, Bindings> & Handle<\"content\" | \"popup\", (text: string) => Effect.Effect<undefined, Browser.ClipboardError, never>, (text: string) => Effect.Effect<undefined, Browser.ClipboardError, never>>"
   },
-  "Chrome.Command": {
-    "source": "src/chrome/index.ts",
-    "signature": "Chrome.Command(name: string, props: Chrome.CommandProps, action: CommandAction)"
+  "Browser.Command": {
+    "source": "src/browser/index.ts",
+    "signature": "Browser.Command(name: string, props: Browser.CommandProps, action: CommandAction)"
   },
-  "Chrome.ContentScript": {
+  "Browser.ContentScript": {
     "source": "src/chrome/script.ts",
-    "signature": "Chrome.ContentScript<const D extends Definitions>(id: string, props: Chrome.ContentScriptProps<D>)"
+    "signature": "Browser.ContentScript<const D extends Definitions>(id: string, props: Browser.ContentScriptProps<D>)"
   },
-  "Chrome.ContentUI": {
+  "Browser.ContentUI": {
     "source": "src/chrome/ui.ts",
-    "signature": "Chrome.ContentUI<const U extends Uses<\"content\">, P = void, E = never>(id: string, definition: Definition<U, P, E>): { readonly start: Handle<\"content\", (payload: P) => Effect.Effect<void, E>>; }"
+    "signature": "Browser.ContentUI<const U extends Uses<\"content\">, P = void, E = never>(id: string, definition: Definition<U, P, E>): { readonly start: Handle<\"content\", (payload: P) => Effect.Effect<void, E>>; }"
   },
-  "Chrome.ContextMenu": {
-    "source": "src/chrome/index.ts",
-    "signature": "Chrome.ContextMenu(name: string, { title, contexts }: Chrome.ContextMenuProps, action: CommandAction): Resource<{ name: string; }>"
+  "Browser.ContextMenu": {
+    "source": "src/browser/index.ts",
+    "signature": "Browser.ContextMenu(name: string, { title, contexts }: Browser.ContextMenuProps, action: CommandAction): Resource<{ name: string; }>"
   },
-  "Chrome.Popup": {
+  "Browser.Popup": {
     "source": "src/chrome/panel.ts",
-    "signature": "Chrome.Popup<const Id extends string>(id: Id, props: Chrome.PopupProps)"
+    "signature": "Browser.Popup<const Id extends string>(id: Id, props: Browser.PopupProps)"
   },
-  "Chrome.Storage": {
+  "Browser.Storage": {
     "source": "src/chrome/storage.ts",
-    "signature": "Chrome.Storage<A>(key: string, { schema, version, migrations }: Chrome.StorageOptions<A>)"
+    "signature": "Browser.Storage<A>(key: string, { schema, version, migrations }: Browser.StorageOptions<A>)"
   },
-  "Chrome.closePopup": {
+  "Browser.closePopup": {
     "source": "src/chrome/popup.ts",
-    "signature": "Chrome.closePopup: Effect.Effect<() => Effect.Effect<void, never, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<void, never, never>, () => Effect.Effect<void, never, never>>"
+    "signature": "Browser.closePopup: Effect.Effect<() => Effect.Effect<void, never, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<void, never, never>, () => Effect.Effect<void, never, never>>"
   },
-  "Chrome.document": {
-    "source": "src/chrome/index.ts",
-    "signature": "Chrome.document: Handle<\"content\", Document, Document>"
+  "Browser.document": {
+    "source": "src/browser/index.ts",
+    "signature": "Browser.document: Handle<\"content\", Document, Document>"
   },
-  "Chrome.openShortcuts": {
+  "Browser.matchCapability": {
+    "source": "src/browser/index.ts",
+    "signature": "Browser.matchCapability<A, B>(capability: Browser.Capability, branches: { readonly supported: Declare<A>; readonly unsupported: Declare<B>; }): Declare<A | B>"
+  },
+  "Browser.openShortcuts": {
     "source": "src/chrome/popup.ts",
-    "signature": "Chrome.openShortcuts: Effect.Effect<() => Effect.Effect<void, Chrome.PopupError, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<void, Chrome.PopupError, never>, () => Effect.Effect<void, Chrome.PopupError, never>>"
+    "signature": "Browser.openShortcuts: Effect.Effect<() => Effect.Effect<void, Browser.PopupError, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<void, Browser.PopupError, never>, () => Effect.Effect<void, Browser.PopupError, never>>"
   },
-  "ChromeTest.action": {
-    "source": "src/chrome/testing.ts",
-    "signature": "ChromeTest.action<P, S, E>(reference: Pick<Contract<P, S, E>, \"id\" | \"rpc\"> & Handle<\"popup\", unknown>, handler: ((input: NoInfer<P>) => Effect.Effect<NoInfer<S>, NoInfer<E>>) | { readonly transportFailure: \"inject\" | \"document\" | \"send\"; }): Fixture"
+  "Browser.whenSupported": {
+    "source": "src/browser/index.ts",
+    "signature": "Browser.whenSupported<A>(capability: Browser.Capability, declaration: Declare<A>): Declare<A | undefined>\nBrowser.whenSupported<H extends Host, A, P>(capability: Browser.Capability, binding: Handle<H, A, P>): Handle<H, A | undefined, P | undefined>"
   },
-  "ChromeTest.clipboard": {
+  "BrowserTest.action": {
     "source": "src/chrome/testing.ts",
-    "signature": "ChromeTest.clipboard(options?: { readonly failWrites?: Chrome.ClipboardError[\"reason\"]; }): Fixture"
+    "signature": "BrowserTest.action<P, S, E>(reference: Pick<Contract<P, S, E>, \"id\" | \"rpc\"> & Handle<\"popup\", unknown>, handler: ((input: NoInfer<P>) => Effect.Effect<NoInfer<S>, NoInfer<E>>) | { readonly transportFailure: \"inject\" | \"document\" | \"send\"; }): Fixture"
   },
-  "ChromeTest.popup": {
+  "BrowserTest.clipboard": {
     "source": "src/chrome/testing.ts",
-    "signature": "ChromeTest.popup<Name extends string, Model, Message, Events, R, V extends Elements, L>(implementation: Chrome.PanelImplementation<Members<Name, Record<never, never>, Model, Message, Events, R | Host, V, L, never>, R>, options: { readonly bindings: readonly Fixture[]; })"
+    "signature": "BrowserTest.clipboard(options?: { readonly failWrites?: Browser.ClipboardError[\"reason\"]; }): Fixture"
   },
-  "ChromeTest.shortcut": {
+  "BrowserTest.popup": {
     "source": "src/chrome/testing.ts",
-    "signature": "ChromeTest.shortcut(command: ReturnType<typeof Chrome.Command>, value: string | undefined): Fixture"
+    "signature": "BrowserTest.popup<Name extends string, Model, Message, Events, R, V extends Elements, L>(implementation: Browser.PanelImplementation<Members<Name, Record<never, never>, Model, Message, Events, R | Host, V, L, never>, R>, options: { readonly bindings: readonly Fixture[]; readonly target?: Extension.Target; })"
   },
-  "ChromeTest.storage": {
+  "BrowserTest.shortcut": {
     "source": "src/chrome/testing.ts",
-    "signature": "ChromeTest.storage<A>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Chrome.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", () => Effect.Effect<A, Chrome.StorageError, never>, () => Effect.Effect<A, Chrome.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Chrome.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", (input: A) => Effect.Effect<void, Chrome.StorageError, never>, (input: A) => Effect.Effect<void, Chrome.StorageError, never>>; [storageCodec]: { key: string; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Chrome.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Chrome.StorageError, never>; }; }, options?: { readonly initial?: NoInfer<A>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): Fixture"
+    "signature": "BrowserTest.shortcut(command: ReturnType<typeof Browser.Command>, value: string | undefined): Fixture"
+  },
+  "BrowserTest.storage": {
+    "source": "src/chrome/testing.ts",
+    "signature": "BrowserTest.storage<A>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", () => Effect.Effect<A, Browser.StorageError, never>, () => Effect.Effect<A, Browser.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", (input: A) => Effect.Effect<void, Browser.StorageError, never>, (input: A) => Effect.Effect<void, Browser.StorageError, never>>; [storageCodec]: { key: string; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Browser.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Browser.StorageError, never>; }; }, options?: { readonly initial?: NoInfer<A>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): Fixture"
+  },
+  "Chrome.Target": {
+    "source": "src/target.ts",
+    "signature": "Chrome.Target(): { readonly name: \"chrome\"; }"
+  },
+  "Chrome.compile": {
+    "source": "src/compiler.ts",
+    "signature": "Chrome.compile(graph: Extension.Graph): Effect.Effect<Plan, PlanError, never>"
   },
   "Extension.at": {
     "source": "src/extension.ts",
@@ -75,9 +95,25 @@
     "source": "src/extension.ts",
     "signature": "Extension.make(id: string, metadata: Extension.Metadata, roots: Extension.Definition[\"roots\"]): Extension.Definition"
   },
+  "Extension.plan": {
+    "source": "src/plan.ts",
+    "signature": "Extension.plan(definition: Extension.Definition): Effect.Effect<Extension.Graph, PlanError, never>"
+  },
+  "Firefox.Target": {
+    "source": "src/target.ts",
+    "signature": "Firefox.Target(options: FirefoxOptions): { readonly id: string; readonly dataCollection?: Firefox.DataCollection; readonly name: \"firefox\"; }"
+  },
+  "Firefox.compile": {
+    "source": "src/compiler.ts",
+    "signature": "Firefox.compile(graph: Extension.Graph): Effect.Effect<Plan, PlanError, never>"
+  },
   "Test.chrome": {
     "source": "src/testing.ts",
     "signature": "Test.chrome(id: string, source: string, fixture: { readonly html: string; readonly click: string; readonly expect: { readonly selector: string; readonly text: string; readonly clipboardAttempts?: number; }; })"
+  },
+  "Test.forTargets": {
+    "source": "src/testing.ts",
+    "signature": "Test.forTargets<T extends { readonly layer: string; }>(targets: T[\"layer\"] extends \"chrome\" ? readonly [\"chrome\"] : readonly [Extension.TargetName, ...Extension.TargetName[]], test: T): T & { targets: T[\"layer\"] extends \"chrome\" ? readonly [\"chrome\"] : readonly [\"chrome\" | \"firefox\", ...(\"chrome\" | \"firefox\")[]]; }"
   },
   "Test.play": {
     "source": "src/testing.ts",

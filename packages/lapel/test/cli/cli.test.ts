@@ -19,7 +19,7 @@ const cli = join(root, "node_modules/.bin/lapel")
 function run(cwd: string, args: string[], status = 0) {
   const result = Bun.spawnSync([process.execPath, ...args], { cwd })
   expect(result.exitCode, result.stderr.toString()).toBe(status)
-  return (status ? result.stderr : result.stdout).toString()
+  return (status && !args.includes("--json") ? result.stderr : result.stdout).toString()
 }
 
 test("create in an empty working directory preserves the directory itself", () => {
@@ -116,4 +116,149 @@ test("diagnoses missing definitions and invalid plans without emitting output", 
   )
   expect(run(temp.path, [cli, "inspect"], 1)).toContain("Extension.make")
   expect(readdirSync(temp.path)).toEqual(["extension.ts"])
+})
+
+test("a Firefox ZIP follows the selected manifest and leaves Chrome output alone", async () => {
+  using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
+  run(root, [cli, "create", temp.path])
+  const entry = join(temp.path, "extension.ts")
+  const starter = readFileSync(entry, "utf8")
+  const firefox = ["--target", "firefox"]
+  const inspect = (...args: string[]) =>
+    JSON.parse(run(root, [cli, "inspect", entry, ...args, "--json"]))
+  expect(JSON.parse(run(root, [cli, "inspect", entry, ...firefox, "--json"], 1))).toMatchObject({
+    code: "LAPEL_TARGET_UNDECLARED",
+    target: "firefox",
+    expected: ["chrome"],
+  })
+  const dual = `
+    import * as Chrome from "lapel/chrome"
+    import * as Firefox from "lapel/firefox"
+    ${starter.replace('name: "Page Outline"', 'name: "Page Outline", targets: [Chrome.Target(), Firefox.Target({ id: "outline@example.org" })]')}
+  `
+  writeFileSync(entry, dual)
+  const chrome = inspect()
+  expect(chrome).toEqual(inspect("--target", "chrome"))
+  expect(chrome).toMatchObject({
+    target: "chrome",
+    manifest: { background: { service_worker: "worker.js" } },
+  })
+  run(root, [cli, "build", entry])
+  const chromeManifest = join(temp.path, "dist", "manifest.json")
+  const firefoxManifest = join(temp.path, "dist-firefox", "manifest.json")
+  expect(run(root, [cli, "zip", entry, ...firefox], 1)).toContain("Declare dataCollection")
+  expect(existsSync(firefoxManifest)).toBe(false)
+  run(root, [cli, "build", entry, ...firefox])
+  expect(JSON.parse(readFileSync(firefoxManifest, "utf8"))).toEqual(inspect(...firefox).manifest)
+  writeFileSync(
+    entry,
+    dual.replace(
+      'id: "outline@example.org"',
+      'id: "outline@example.org", dataCollection: {required: ["none"]}',
+    ),
+  )
+  const planned = inspect(...firefox)
+  expect(planned).toMatchObject({
+    target: "firefox",
+    manifest: {
+      background: { scripts: ["worker.js"] },
+      browser_specific_settings: {
+        gecko: { id: "outline@example.org", data_collection_permissions: { required: ["none"] } },
+      },
+    },
+  })
+  expect(inspect("--id", "Page/Mark", ...firefox)).toMatchObject({
+    target: "firefox",
+    definition: "resources.ts",
+    implementation: "page.ts",
+    missingLayers: ["story", "scene", "play", "firefox"],
+  })
+  const packaged = run(root, [cli, "zip", entry, ...firefox])
+    .trim()
+    .replace(/^Packaged /, "")
+  expect(packaged).toStartWith(join(temp.path, "dist-firefox-"))
+  const archive = await new Bun.Archive(readFileSync(packaged)).files()
+  expect(await archive.get("manifest.json")?.text()).toBe(readFileSync(firefoxManifest, "utf8"))
+  expect(JSON.parse(readFileSync(firefoxManifest, "utf8"))).toEqual(planned.manifest)
+  expect(JSON.parse(readFileSync(chromeManifest, "utf8"))).toEqual(chrome.manifest)
+  expect(inspect(...firefox).revision).toBe(planned.revision)
+}, 20000)
+
+test("Firefox driver commands stop before loading the project or touching a profile", () => {
+  using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
+  writeFileSync(
+    join(temp.path, "extension.ts"),
+    'import { writeFileSync } from "node:fs"; writeFileSync("loaded",""); throw Error()',
+  )
+  for (const args of [
+    ["dev"],
+    ["verify", "--clean"],
+    ["trace", "--last"],
+    ["test", "--id", "Page/Mark", "--layer", "play"],
+  ]) {
+    expect(
+      JSON.parse(run(temp.path, [cli, ...args, "--target", "firefox", "--json"], 1)),
+    ).toMatchObject({
+      ok: false,
+      code: "LAPEL_DRIVER_UNAVAILABLE",
+      target: "firefox",
+      command: args[0],
+    })
+  }
+  expect(readdirSync(temp.path)).toEqual(["extension.ts"])
+})
+
+test("inspection distinguishes unsupported requirements from optional omissions", () => {
+  using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
+  run(root, [cli, "create", temp.path])
+  const entry = join(temp.path, "extension.ts")
+  const source = `
+    import * as Firefox from "lapel/firefox"
+    ${readFileSync(entry, "utf8")
+      .replace(
+        'name: "Page Outline"',
+        'name: "Page Outline", targets: [Firefox.Target({ id: "outline@example.org" })]',
+      )
+      .replace("shortcut: { default:", 'shortcut: { chromeos: "Ctrl+Shift+U", default:')}
+  `
+  writeFileSync(entry, source)
+  const inspect = [cli, "inspect", entry, "--target", "firefox"]
+  expect(JSON.parse(run(root, [cli, "inspect", entry, "--json"], 1))).toMatchObject({
+    code: "LAPEL_TARGET_UNDECLARED",
+    target: "chrome",
+    expected: ["firefox"],
+    next: expect.stringContaining("inspect --target firefox --json"),
+  })
+  expect(JSON.parse(run(root, [...inspect, "--json"], 1))).toMatchObject({
+    target: "firefox",
+    code: "LAPEL_TARGET_UNSUPPORTED",
+    field: "shortcut.chromeos",
+    capability: "chromeosShortcut",
+    resource: "mark-page",
+  })
+  writeFileSync(
+    entry,
+    source.replace(
+      ", shortcut)",
+      ", Browser.whenSupported(Browser.Capability.serviceWorker, shortcut))",
+    ),
+  )
+  const omitted = JSON.parse(run(root, [...inspect, "--json"]))
+  expect(omitted).toMatchObject({
+    target: "firefox",
+    scripts: [],
+    commands: [],
+    permissions: {},
+    manifest: { permissions: [] },
+    omissions: [
+      {
+        resource: "mark-page",
+        capability: "serviceWorker",
+        reason: "firefox does not support serviceWorker",
+      },
+    ],
+  })
+  expect(run(root, inspect)).toContain(
+    "mark-page  serviceWorker  firefox does not support serviceWorker",
+  )
 })

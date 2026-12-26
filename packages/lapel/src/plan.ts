@@ -1,18 +1,26 @@
 import { Cause, Effect, Exit } from "effect"
 import { Table } from "./action.ts"
 import * as Binding from "./binding.ts"
-import { manifestFor, type PopupRegistration, type ScriptRegistration } from "./chrome/manifest.ts"
 import { PanelImplementation } from "./chrome/panel.ts"
-import type { Definition } from "./extension.ts"
+import { compileChrome, compileFirefox, type Manifest, undeclaredTarget } from "./compiler.ts"
+import type { Definition, Metadata } from "./extension.ts"
+import {
+  type CommandProps,
+  declarations,
+  type PopupRegistration,
+  type ScriptRegistration,
+} from "./registration.ts"
 import {
   createRegistry,
   type Declare,
   make,
+  type Omission,
   PlanError,
   Registry,
   Resource,
   validId,
 } from "./resource.ts"
+import { chromeTarget, type Target, type TargetName } from "./target.ts"
 
 export { PlanError } from "./resource.ts"
 
@@ -56,9 +64,18 @@ export interface PopupPlan extends Omit<PopupRegistration, "declaration"> {
   readonly exportName: string
 }
 
-export interface Plan {
+export interface Graph {
+  readonly id: string
+  readonly metadata: Metadata
+  readonly targets: readonly TargetGraph[]
+}
+
+export interface TargetGraph {
+  readonly omissions: readonly Omission[]
+  readonly target: Target
+  readonly metadata: Metadata
+  readonly commandProps: Readonly<Record<string, CommandProps>>
   readonly popup?: PopupPlan
-  readonly manifest: chrome.runtime.ManifestV3
   readonly menus: readonly MenuPlan[]
   readonly commands: readonly CommandPlan[]
   readonly scripts: readonly ScriptPlan[]
@@ -67,8 +84,11 @@ export interface Plan {
   readonly resources: readonly { readonly id: string; readonly type: string }[]
 }
 
-// Keep live declarations out of the serializable plan and generated browser bundles.
-export const declarations = new WeakMap<Plan, ReadonlyMap<string, object>>()
+export interface Plan extends TargetGraph {
+  readonly manifest: Manifest
+}
+
+export { declarations } from "./registration.ts"
 
 const resolveEntry = (entry: string, source?: string) =>
   Effect.try({
@@ -183,7 +203,7 @@ function* registerTable(
 
   // Validate every declaration independently of reachability. Only the actual graph below
   // contributes permissions, bindings, resources or receivers to the extension.
-  const validation = createRegistry(graph.namespace)
+  const validation = createRegistry(graph.namespace, graph.target)
   validation.identities = graph.identities
   for (const action of Object.values(table.actions)) {
     yield* register(validation, action, entry)
@@ -253,7 +273,7 @@ const scriptPlan = (graph: Registry["Service"], invoked: ReadonlySet<string>, so
     return { id: script.id, entry, file: script.file, actions: actions.sort(byId) }
   })
 
-const popupPlan = Effect.fn("Lapel.popup")(function* (
+const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* (
   graph: Registry["Service"],
   { declaration, ...popup }: PopupRegistration,
   source?: string,
@@ -281,7 +301,7 @@ const popupPlan = Effect.fn("Lapel.popup")(function* (
   const commands: { id: string; bindings: readonly string[] }[] = []
   for (const { id, uses } of panel.definitions) {
     const command = make(
-      "Chrome.PopupCommand",
+      "Browser.PopupCommand",
       id,
       Effect.gen(function* () {
         yield* Binding.link(popup.id, "command", id)
@@ -302,12 +322,12 @@ const popupPlan = Effect.fn("Lapel.popup")(function* (
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 const byId = (a: { id: string }, b: { id: string }) => compare(a.id, b.id)
 
-export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = Effect.fn(
-  "Lapel.plan",
-)(function* (definition: Definition) {
-  if (!validId(definition.id))
-    return yield* new PlanError({ message: `Invalid extension id: ${definition.id}` })
-  const graph = createRegistry(definition.id)
+const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function* (
+  definition: Definition,
+  metadata: Metadata,
+  target: Target,
+): Effect.fn.Return<TargetGraph, PlanError> {
+  const graph = createRegistry(definition.id, target)
   yield* register(graph, definition.roots)
   const [panel] = graph.popups.values()
   const popup = panel
@@ -318,9 +338,10 @@ export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = 
       )
     : undefined
   const menus = [...graph.menus.values()].sort((a, b) => compare(a.name, b.name))
-  const commands = [...graph.commands.values()]
-    .map((c) => c.route)
-    .sort((a, b) => compare(a.name, b.name))
+  const registrations = [...graph.commands.values()].sort((a, b) =>
+    compare(a.route.name, b.route.name),
+  )
+  const commands = registrations.map(({ route }) => route)
   const invoked = new Set([...commands, ...menus].map((route) => route.action))
   const scripts: ScriptPlan[] = []
   const resolveScript = scriptPlan(graph, invoked, definition.source)
@@ -328,7 +349,6 @@ export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = 
     if (script.actions.size || script.contracts.size) scripts.push(yield* resolveScript(script))
   }
   scripts.sort(byId)
-  const manifest = yield* manifestFor(definition.metadata, graph)
   if (new Set(scripts.map((s) => s.file.toLowerCase())).size < scripts.length) {
     return yield* new PlanError({
       message: "Content script filenames must be unique ignoring case",
@@ -350,14 +370,17 @@ export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = 
   const resources = [...graph.nodes].map(([id, { type }]) => ({ id, type })).sort(byId)
   const result = {
     ...(popup && { popup }),
-    manifest,
+    metadata,
+    target,
+    omissions: graph.omissions,
+    commandProps: Object.fromEntries(registrations.map(({ route, props }) => [route.name, props])),
     scripts,
     commands,
     menus,
     resources,
     permissions,
     bindings,
-  } satisfies Plan
+  } satisfies TargetGraph
   const owners = new Map<string, object>()
   for (const edge of bindings) {
     const owner = graph.identities.get(edge.to)
@@ -369,4 +392,47 @@ export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = 
   }
   declarations.set(result, owners)
   return result
+})
+
+const resolveGraph = /* @__PURE__ */ Effect.fn("Lapel.plan")(function* (
+  definition: Definition,
+  selected?: TargetName,
+): Effect.fn.Return<Graph, PlanError> {
+  if (!validId(definition.id))
+    return yield* new PlanError({ message: `Invalid extension id: ${definition.id}` })
+  const { targets = [chromeTarget()], ...metadata } = definition.metadata
+  const invalid = (message: string) =>
+    new PlanError({
+      message,
+      details: { code: "LAPEL_TARGET", field: "targets", resource: definition.id },
+    })
+  if (!Array.isArray(targets) || !targets.length)
+    return yield* invalid("Declare at least one browser target")
+  const seen = new Set<TargetName>()
+  for (const target of targets) {
+    if (target?.name !== "chrome" && target?.name !== "firefox")
+      return yield* invalid("Expected Chrome.Target() or Firefox.Target({ id })")
+    if (seen.has(target.name)) return yield* invalid(`Duplicate browser target: ${target.name}`)
+    seen.add(target.name)
+  }
+  if (selected !== undefined && !seen.has(selected))
+    return yield* undeclaredTarget(definition.id, selected, [...seen])
+  const views: TargetGraph[] = []
+  for (const target of targets) {
+    if (selected === undefined || target.name === selected)
+      views.push(yield* resolveTarget(definition, metadata, target))
+  }
+  return { id: definition.id, metadata, targets: views }
+})
+
+/** Resolve each declared target independently, without emitting browser manifests. */
+export const planGraph = (definition: Definition) => resolveGraph(definition)
+
+/** Single-target builds never register or load another target's entries. */
+export const plan = /* @__PURE__ */ Effect.fn("Lapel.compile")(function* (
+  definition: Definition,
+  target: TargetName = "chrome",
+): Effect.fn.Return<Plan, PlanError> {
+  const graph = yield* resolveGraph(definition, target)
+  return yield* target === "chrome" ? compileChrome(graph) : compileFirefox(graph)
 })

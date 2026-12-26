@@ -35,7 +35,7 @@ export function invalidCatalog() {
     phase: "test",
     source: "lapel.tests.ts",
     message: "Could not load or finish the registered tests.",
-    next: "Check the default array export, resource IDs, local source URLs and scoped Effects.",
+    next: "Check the default array export, target selections, resource IDs, local source URLs and scoped Effects.",
   })
 }
 

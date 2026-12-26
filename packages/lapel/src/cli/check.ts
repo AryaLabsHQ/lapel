@@ -3,7 +3,7 @@ import { basename, join } from "node:path"
 import { Schema } from "effect"
 import { workdir } from "./cache.ts"
 import type { Status } from "./dev/ipc.ts"
-import { schemaVersion, TestRef, validateResources } from "./protocol.ts"
+import { schemaVersion, TargetName, TestRef, validateResources } from "./protocol.ts"
 import { digest, snapshot } from "./revision.ts"
 
 const Node = Schema.Struct({
@@ -17,6 +17,7 @@ const Node = Schema.Struct({
 
 export const Inspection = Schema.Struct({
   ok: Schema.Literal(true),
+  target: TargetName,
   revision: Schema.String,
   nodes: Schema.Array(
     Schema.Struct({ ...Node.fields, uses: Schema.Array(Schema.Struct({ id: Schema.String })) }),
@@ -28,6 +29,7 @@ export type Inspection = typeof Inspection.Type
 
 const Baseline = Schema.Struct({
   version: Schema.Literal(schemaVersion),
+  target: TargetName,
   revision: Schema.String,
   files: Schema.Record(Schema.String, Schema.String),
   importers: Schema.Record(Schema.String, Schema.Array(Schema.String)),
@@ -119,7 +121,7 @@ function impact(before: Baseline | null, after: Baseline, entry: string) {
   // Do this after traversing callers so unrelated triggers stay out of the result.
   const actions = new Set(nodes.filter((node) => node.type === "Action").map((node) => node.id))
   const native = (node: typeof Node.Type) =>
-    node.type === "Chrome.Command" || node.type === "Chrome.ContextMenu"
+    node.type === "Browser.Command" || node.type === "Browser.ContextMenu"
   for (const node of nodes) {
     if (!native(node) || !ids.has(node.id)) continue
     for (const id of node.uses) if (actions.has(id)) ids.add(id)
@@ -127,7 +129,7 @@ function impact(before: Baseline | null, after: Baseline, entry: string) {
 
   const affected = after.nodes.filter((node) => ids.has(node.id))
   const registered = new Set(
-    after.tests.filter((test) => test.layer === "chrome").map((test) => test.id),
+    after.tests.filter((test) => test.layer === after.target).map((test) => test.id),
   )
   const resources = (graph: Baseline | null) =>
     (graph?.nodes ?? []).filter((node) => node.type !== "Capability" && node.type !== "Binding")
@@ -148,13 +150,13 @@ function impact(before: Baseline | null, after: Baseline, entry: string) {
     },
     coverage: {
       // A browser registration drives a popup click. Even a matching id cannot
-      // establish delivery by Chrome's native command or context menu.
+      // establish delivery by a native command or context menu.
       unverifiedTriggers: affected
         .filter(native)
         .map(({ id }) => id)
         .sort(),
-      missingChrome: affected
-        .filter((node) => node.type === "Chrome.PopupCommand" && !registered.has(node.id))
+      [after.target === "chrome" ? "missingChrome" : "missingFirefox"]: affected
+        .filter((node) => node.type === "Browser.PopupCommand" && !registered.has(node.id))
         .map(({ id }) => id)
         .sort(),
     },
@@ -203,18 +205,20 @@ export function fastCheck(
 }
 
 export function check({ entry, incremental, source, inspection, session, origin }: CheckOptions) {
-  const { nodes: graph, tests } = inspection
-  validateResources(graph, tests)
+  const { target, nodes: graph, tests } = inspection
+  validateResources(graph, tests, target)
   const stale =
     session !== null &&
     (session.stale ||
       session.source !== source.revision ||
       session.loaded !== source.revision ||
       session.built !== source.revision)
-  const path = join(workdir(entry), `check-${digest(basename(entry))}.json`)
-  const before = incremental ? previous(path) : null
+  const path = join(workdir(entry, target), `check-${digest(basename(entry))}.json`)
+  const cached = incremental ? previous(path) : null
+  const before = cached?.target === target ? cached : null
   const after: Baseline = {
     version: schemaVersion,
+    target,
     ...source,
     nodes: graph.map(({ id, type, definition, implementation, uses, permissions }) => ({
       id,
@@ -235,6 +239,7 @@ export function check({ entry, incremental, source, inspection, session, origin 
   }
   return {
     ok: !stale,
+    target,
     revision: source.revision,
     session,
     stale,
@@ -244,7 +249,7 @@ export function check({ entry, incremental, source, inspection, session, origin 
     ...(stale && {
       code: "LAPEL_STALE",
       phase: "dev",
-      message: "Chrome has not accepted this source revision.",
+      message: "The browser has not accepted this source revision.",
       next: "Check the development stream and retry after a successful reload.",
     }),
   }

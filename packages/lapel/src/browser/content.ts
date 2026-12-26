@@ -1,5 +1,6 @@
 import { Effect, Exit, Option, Schema } from "effect"
 import { type Endpoint, Reply, Request } from "../protocol.ts"
+import { api } from "./platform.ts"
 
 const decodeRequest = Schema.decodeUnknownOption(Request, { onExcessProperty: "error" })
 
@@ -9,8 +10,9 @@ export function installContent(id: string, endpoints: readonly Endpoint[]): void
   if (Object.hasOwn(globalThis, installed)) return
 
   const actions = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint]))
-  chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
-    if (!sender.id || sender.id !== chrome.runtime.id) return
+  const { runtime } = api()
+  runtime.onMessage.addListener((message: unknown, sender, respond) => {
+    if (!sender.id || sender.id !== runtime.id) return
     const envelope = globalThis.__LAPEL_TRACE__
       ? Option.getOrUndefined(globalThis.__LAPEL_TRACE__.receive(message))
       : undefined
