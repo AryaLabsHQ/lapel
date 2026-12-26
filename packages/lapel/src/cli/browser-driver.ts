@@ -45,7 +45,7 @@ export async function openBrowser(
 ): Promise<BrowserSession> {
   if (target === "firefox") {
     const { firefoxSession } = await import("./browser-firefox.ts")
-    return firefoxSession(unpacked)
+    return firefoxSession(unpacked, menus)
   }
   let display: NativeDisplay | undefined
   let context: BrowserContext | undefined

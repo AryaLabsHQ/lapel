@@ -1,5 +1,5 @@
 import type { ToolbarFixture } from "../../testing.ts"
-import { Diagnostic } from "../protocol.ts"
+import { Diagnostic, firefoxNativeSetup } from "../protocol.ts"
 import { exercisePopup } from "../test-fixture.ts"
 import type { Firefox } from "./launch.ts"
 import { controls, openPage } from "./native.ts"
@@ -10,7 +10,7 @@ export function missingDisplay() {
     phase: "test",
     target: "firefox",
     message: "Firefox toolbar automation requires the disposable Linux runner.",
-    next: "Run bun run test:firefox in the Lapel workspace.",
+    next: firefoxNativeSetup,
   })
 }
 
@@ -23,11 +23,11 @@ export async function firefoxFixture(
   if (!firefox.display) throw missingDisplay()
   const ui = await controls(firefox, id)
   await ui.clearStorage()
-  await using _page = await openPage(firefox, fixture.html)
+  await using page = await openPage(firefox, fixture.html)
   try {
-    await ui.openPopup()
+    await ui.openPopup(page)
     return await exercisePopup(fixture, revision, (expression) => ui.popup(expression))
   } finally {
-    if (await ui.hasPopup()) await ui.closePopup()
+    await ui.dismissPopup()
   }
 }

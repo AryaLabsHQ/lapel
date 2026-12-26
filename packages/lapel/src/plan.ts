@@ -395,7 +395,7 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
 })
 
 /** Read and validate the declared targets before loading any target's resources. */
-export const declaredTargets = Effect.fn("Lapel.declaredTargets")(function* (
+export const declaredTargets = /* @__PURE__ */ Effect.fn("Lapel.declaredTargets")(function* (
   definition: Definition,
 ) {
   if (!validId(definition.id))

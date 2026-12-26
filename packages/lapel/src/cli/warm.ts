@@ -181,8 +181,7 @@ async function runTask(entry: string, task: SessionTask, target: TargetName) {
         ok: false,
         code: "LAPEL_SESSION_UNAVAILABLE",
         phase: "dev",
-        message:
-          "The development session is not available. Run bun lapel check --json for a full report.",
+        message: `The development session is not available. Run bun lapel check --target ${target} --json for a full report.`,
         next: recovery(entry, "connect", target),
       }
     }
@@ -199,7 +198,7 @@ async function runTask(entry: string, task: SessionTask, target: TargetName) {
     next:
       task.type === "test"
         ? "Check the development session before running this test again."
-        : "Check the dev session and run bun lapel check --json for a full report.",
+        : `Check the dev session and run bun lapel check --target ${target} --json for a full report.`,
   }
 }
 

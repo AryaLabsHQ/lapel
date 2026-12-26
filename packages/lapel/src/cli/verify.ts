@@ -22,7 +22,7 @@ import {
   type VerificationPlan,
 } from "./change-select.ts"
 import { assess, receiptGrade, receiptStatus, requirements, type Status } from "./proof.ts"
-import { Diagnostic } from "./protocol.ts"
+import { Diagnostic, firefoxNativeSetup } from "./protocol.ts"
 import { digest, sourceRevision } from "./revision.ts"
 import { runTests, type TestReceipt } from "./tests.ts"
 
@@ -149,10 +149,7 @@ const chromeSetup =
   "Run lapel verify --clean --json on isolated Linux with Xvfb, xauth, xdotool, xclip and Playwright Chromium installed."
 
 export async function verify(entry: string, { base, target, plan: planOnly }: VerifyOptions) {
-  const nativeSetup =
-    target === "firefox"
-      ? "Run the disposable Linux Firefox checks with bun run test:firefox."
-      : chromeSetup
+  const nativeSetup = target === "firefox" ? firefoxNativeSetup : chromeSetup
   const root = dirname(entry)
   const revision = sourceRevision(entry)
   const checks: Partial<Record<Check, Outcome>> = {
@@ -240,7 +237,7 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
         code: "VerifyManifest",
         phase,
         message: "The inspected manifest differs from the packaged extension.",
-        next: "Use deterministic declarations and check the selected target with lapel inspect --json.",
+        next: `Use deterministic declarations and check lapel inspect --target ${target} --json.`,
       })
     plan =
       base === undefined
@@ -291,17 +288,36 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
           break
         }
         const { id, layer } = first
-        const receipt = await runTests({
-          entry,
-          revision,
-          id,
-          layer,
-          target,
-          session,
-          tests: catalog.tests,
+        // A missing display blocks this fixture alone. Preserve earlier failures
+        // and let later groups contribute their own receipts and evidence.
+        const blocked = target === "firefox" && layer === "toolbar" && !session.native
+        const receipt: TestReceipt = blocked
+          ? {
+              id,
+              layer: "toolbar",
+              revision,
+              attempted: 0,
+              passed: 0,
+              failed: 0,
+              failedCases: [],
+              stale: false,
+            }
+          : await runTests({
+              entry,
+              revision,
+              id,
+              layer,
+              target,
+              session,
+              tests: catalog.tests,
+            })
+        const status = blocked ? "blocked" : receiptStatus(receipt, group, revision)
+        receipts.push({
+          ...receipt,
+          proof,
+          grade: blocked ? "not-run" : receiptGrade(receipt),
+          status,
         })
-        const status = receiptStatus(receipt, group, revision)
-        receipts.push({ ...receipt, proof, grade: receiptGrade(receipt), status })
         if (status === "stale") {
           stale = true
           break
@@ -377,7 +393,7 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
       phase: "verify",
       message:
         "Sources, registrations or the Git base changed or became unreadable during verification.",
-      next: "Run lapel verify --clean --json on a stable revision.",
+      next: `Run lapel verify --target ${target} --clean --json on a stable revision.`,
     })
   }
   return {

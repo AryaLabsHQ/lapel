@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { assertNativeVerification } from "../../examples/markdown-it/test/native.ts"
-import { type agentProject, commitFixture } from "../agent-project.ts"
+import { agentProject, commitFixture } from "../agent-project.ts"
 
 // Run only on an agentProject copy in the offline dual-browser image. Its
 // private repository provides a real, immutable baseline with no Git remote.
@@ -93,4 +93,53 @@ export function verifyBoth(project: ReturnType<typeof agentProject>, cli: string
     writeFileSync(entry, source)
   }
   return clean.results[1]
+}
+
+// A displayless toolbar must not erase an earlier failure or suppress later tests.
+export function verifyDisplayless(cli: string) {
+  using project = agentProject()
+  const cwd = project.path
+  const file = join(cwd, "lapel.tests.ts")
+  const source = readFileSync(file, "utf8")
+  writeFileSync(
+    file,
+    `
+    import { Effect } from "effect"
+    import { forTargets } from "lapel/testing"
+    ${source.replace("export default [", 'export default [forTargets(["firefox"],story(id,source,Effect.fail("broken"))),')}
+  `,
+  )
+  const env = { ...process.env, LAPEL_FIREFOX_NATIVE: "0" }
+  const child = Bun.spawnSync([process.execPath, cli, "verify", "--all", "--clean", "--json"], {
+    cwd,
+    env,
+  })
+  assert.equal(child.exitCode, 1, child.stderr.toString())
+  const report = JSON.parse(child.stdout.toString())
+  const [chrome, firefox] = report.results
+  assert.equal(report.status, "failed")
+  assert.equal(chrome.status, "passed")
+  assert.equal(firefox.status, "failed")
+  assert.equal(firefox.browser.native, false)
+  const outcome = (layer: string, id = "Panel/CopyPage") =>
+    firefox.receipts.find(
+      (item: { layer: string; id: string }) => item.layer === layer && item.id === id,
+    )
+  assert.equal(outcome("story").status, "failed")
+  const blocked = outcome("toolbar")
+  assert.equal(blocked.status, "blocked")
+  assert.equal(blocked.grade, "not-run")
+  assert.equal(blocked.attempted, 0)
+  assert.equal(outcome("play", "Panel/StartPicker").status, "passed")
+  assert.equal(outcome("browser", "copy-as-markdown").status, "blocked")
+  assert.equal(firefox.evidence.length, firefox.required.length)
+  assert.ok(firefox.evidence.length > 0)
+  assert.ok(firefox.evidence.every((item: { status: string }) => item.status === "blocked"))
+  assert.ok(
+    firefox.diagnostics.some(
+      (item: { code: string; next: string }) =>
+        item.code === "VerifyBlocked" && item.next.includes("LAPEL_FIREFOX_NATIVE=1"),
+    ),
+  )
+  console.log("Displayless Firefox kept failed, blocked and passed groups in the same report")
 }

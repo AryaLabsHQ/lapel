@@ -119,6 +119,7 @@ for (const target of ["chrome", "firefox"] as const) {
       expect(script).not.toContain(target === "chrome" ? "browser." : "chrome.")
       expect(script).not.toContain("__LAPEL_DEV_REVISION__")
       expect(script).not.toContain("__LAPEL_TRACE__")
+      expect(script).not.toContain("Lapel.declaredTargets")
       expect(script).not.toContain("file://")
       expect(script).not.toContain("Bun.")
     }

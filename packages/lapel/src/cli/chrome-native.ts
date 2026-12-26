@@ -28,18 +28,9 @@ const chromeNames = new Map([
   ["Down Arrow", "Down"],
 ])
 
-function ordered(keys: string) {
-  const parts = keys.split("+")
-  const key = parts.pop()
-  return [...parts.sort(), key].join("+")
-}
-
 export function chromeShortcut(id: string, registered: string, expected?: string) {
   const manifest = registered.replace(/[^+]+$/, (name) => chromeNames.get(name) ?? name)
-  if (expected !== undefined && ordered(manifest) !== ordered(expected)) {
-    throw new Error("Shortcut unavailable")
-  }
-  return shortcutKeys(id, manifest)
+  return shortcutKeys(id, manifest, "chrome", expected)
 }
 
 export function menuKeys(menus: Menus, id: string, kind: MenuContext, inFrame: boolean) {

@@ -3,9 +3,13 @@ import { mkdtempDisposableSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { openFirefox } from "../../src/cli/firefox/extension.ts"
-import { controls, scenario } from "../../src/cli/firefox/native.ts"
+import { controls, openPage, scenario } from "../../src/cli/firefox/native.ts"
 
 const id = "controls@lapel.example"
+const menus = [
+  { name: "capture", contexts: ["page", "frame"] },
+  { name: "selected", contexts: ["selection"] },
+]
 using project = mkdtempDisposableSync(join(tmpdir(), "lapel-firefox-native-"))
 writeFileSync(
   join(project.path, "manifest.json"),
@@ -15,19 +19,36 @@ writeFileSync(
     version: "1",
     browser_specific_settings: { gecko: { id, strict_min_version: "153.0" } },
     permissions: ["storage"],
-    commands: { capture: { description: "Capture", suggested_key: { default: "Alt+Shift+Y" } } },
+    commands: {
+      capture: { description: "Capture", suggested_key: { default: "Alt+Shift+Y" } },
+      functionKey: { description: "Function", suggested_key: { default: "F8" } },
+      combined: { description: "Combined", suggested_key: { default: "Ctrl+Alt+K" } },
+    },
+    background: { scripts: ["background.js"] },
     action: { default_popup: "popup.html" },
   }),
 )
 writeFileSync(
+  join(project.path, "background.js"),
+  `
+  browser.commands.onCommand.addListener(command => {
+    browser.storage.local.set({command: {version:1,value:command}})
+  })
+`,
+)
+writeFileSync(
   join(project.path, "popup.html"),
-  '<!doctype html><button>Capture</button><script src="popup.js"></script>',
+  '<!doctype html><button id="capture">Capture</button><button>Another</button><script src="popup.js"></script>',
 )
 writeFileSync(
   join(project.path, "popup.js"),
   `
-  document.querySelector("button").addEventListener("click", event => {
-    browser.storage.local.set({ click: { version: 1, value: event.isTrusted } })
+  const {local,session,sync} = browser.storage
+  document.querySelector("#capture").addEventListener("click", async event => {
+    await session.set({saved:true})
+    await sync.set({saved:true})
+    const saved = (await session.get("saved")).saved && (await sync.get("saved")).saved
+    await local.set({click: {version:1,value:event.isTrusted && saved}})
   })
 `,
 )
@@ -39,7 +60,7 @@ const wrong = await controls(firefox, "other@lapel.example")
 await assert.rejects(wrong.clearStorage(), /identity changed/)
 const ui = await controls(firefox, id)
 {
-  await using driver = await scenario(firefox, id)
+  await using driver = await scenario(firefox, id, menus)
   const step = driver.step
   await assert.rejects(step({ op: "popup.open", popup: "Panel" }), /Expected Firefox fixture/)
   await step({
@@ -66,23 +87,70 @@ const ui = await controls(firefox, id)
     /srcdoc frame/,
   )
   await assert.rejects(
-    step({ op: "menu.choose", menu: "capture", kind: "selection", selector: "p", frame: "#frame" }),
+    step({
+      op: "menu.choose",
+      menu: "selected",
+      kind: "selection",
+      selector: "p",
+      frame: "#frame",
+    }),
     /visible selection/,
   )
   await assert.rejects(
     step({ op: "menu.choose", menu: "capture", kind: "page", selector: "p", frame: "#frame" }),
     /Wrong menu context/,
   )
+  await step({ op: "page.selectText", selector: "p", frame: "#frame" })
+  await assert.rejects(
+    step({ op: "menu.choose", menu: "capture", kind: "selection", selector: "p", frame: "#frame" }),
+    /unavailable for this context/,
+  )
+  await step({ op: "background.terminate" })
+  await step({ op: "background.terminate" })
+  for (const [command, keys] of [
+    ["capture", "Shift+Alt+Y"],
+    ["functionKey", "F8"],
+    ["combined", "Ctrl+Alt+K"],
+  ] as const) {
+    await step({ op: "keyboard.press", command, keys })
+    await step({ op: "background.expectRunning" })
+    await step({ op: "storage.expect", key: "command", record: { version: 1, value: command } })
+  }
   await assert.rejects(step({ op: "popup.click", selector: "button" }), /No Firefox action popup/)
   await step({ op: "popup.open", popup: "Panel" })
-  await step({ op: "popup.click", selector: "button" })
+  await assert.rejects(
+    step({ op: "popup.click", selector: "button" }),
+    /Ambiguous Firefox popup selector/,
+  )
+  await assert.rejects(step({ op: "page.click", selector: "p" }), /foreground/)
+  await assert.rejects(step({ op: "keyboard.press", command: "capture" }), /foreground/)
+  assert.equal(await ui.hasPopup(), true)
+  await step({ op: "popup.click", selector: "#capture" })
   await step({ op: "storage.expect", key: "click", record: { version: 1, value: true } })
   await step({ op: "popup.close" })
+  await ui.dismissPopup()
+  // Another foreground tab must not receive the fixture's input.
+  await using _other = await openPage(firefox, "<button>Other tab</button>")
+  await assert.rejects(step({ op: "page.click", selector: "p" }), /foreground/)
+  await assert.rejects(step({ op: "keyboard.press", command: "capture" }), /foreground/)
+  await assert.rejects(step({ op: "popup.open", popup: "Panel" }), /foreground/)
+  await assert.rejects(
+    step({ op: "menu.choose", menu: "capture", kind: "page", selector: "p" }),
+    /foreground/,
+  )
+  assert.deepEqual(await ui.readStorage("command"), { version: 1, value: "combined" })
 }
 {
-  await using _driver = await scenario(firefox, id)
+  await using _driver = await scenario(firefox, id, menus)
   assert.equal(await ui.readStorage("click"), null)
   assert.equal(await ui.hasPopup(), false)
+  await using page = await openPage(firefox, "<p>New scenario</p>")
+  await ui.openPopup(page)
+  assert.deepEqual(
+    await ui.popup("Promise.all([browser.storage.session.get(), browser.storage.sync.get()])"),
+    [{}, {}],
+  )
+  await ui.closePopup()
 }
 console.log(
   `Firefox ${firefox.version} rejected invalid targets and recorded a trusted popup click`,

@@ -9,7 +9,7 @@ import { archive } from "./archive.ts"
 import { workdir } from "./cache.ts"
 import { create } from "./create.ts"
 import { load } from "./load.ts"
-import { Diagnostic, targetNames } from "./protocol.ts"
+import { Diagnostic, firefoxNativeSetup, targetNames } from "./protocol.ts"
 import { emit, failure, projectReport, report, required, validatedCatalog } from "./report.ts"
 import { sourceRevision } from "./revision.ts"
 
@@ -147,7 +147,7 @@ const test = Command.make(
           message: "Native browser input requires an isolated display.",
           next:
             target === "firefox"
-              ? "Use the disposable Linux runner with bun run test:firefox."
+              ? firefoxNativeSetup
               : "Run on Linux with Xvfb, xdotool, xclip and Playwright Chromium installed.",
         }),
         stale,

@@ -93,6 +93,9 @@ export async function openPage(firefox: Firefox, html: string) {
       "lapel-fixture",
     )
   let url: string
+  const focused = async () =>
+    (await evaluate(`document.hasFocus() && document.visibilityState === "visible" &&
+      location.href === ${JSON.stringify(url)}`)) === true
   async function navigate(body: string) {
     const path = `/${crypto.randomUUID()}`
     const server = Bun.serve({
@@ -113,12 +116,7 @@ export async function openPage(firefox: Firefox, html: string) {
       url = new URL(path, server.url).href
       await firefox.send("browsingContext.navigate", { context, url, wait: "complete" })
       await firefox.send("browsingContext.activate", { context })
-      await observe(
-        "fixture focus",
-        async () =>
-          (await evaluate(`document.hasFocus() && location.href === ${JSON.stringify(url)}`)) ===
-          true,
-      )
+      await observe("fixture focus", focused)
     } finally {
       await server.stop(true)
     }
@@ -126,7 +124,11 @@ export async function openPage(firefox: Firefox, html: string) {
   try {
     await navigate(html)
     return {
+      context,
       navigate,
+      async requireFocus() {
+        if (!(await focused())) throw new Error("Firefox fixture is not in the foreground")
+      },
       async verify() {
         if ((await evaluate("location.href")) !== url)
           throw new Error("Firefox fixture navigated unexpectedly")

@@ -1,11 +1,13 @@
 import { Schema } from "effect"
 import { type BrowserStep, matchesStorage } from "../../testing/protocol.ts"
-import type { ScenarioDriver } from "../browser-driver.ts"
+import type { Menus, ScenarioDriver } from "../browser-driver.ts"
 import { shortcutKeys } from "../native-display.ts"
 import type { Firefox } from "./launch.ts"
 import { observe, openPage, Point } from "./page.ts"
 
 export { openPage }
+
+type Page = Awaited<ReturnType<typeof openPage>>
 
 const Windows = Schema.Struct({
   contexts: Schema.Array(Schema.Struct({ context: Schema.String, url: Schema.String })),
@@ -32,9 +34,13 @@ export async function controls(firefox: Firefox, id: string) {
     const extension = WebExtensionPolicy.getByID(${JSON.stringify(id)})?.extension
     if (!extension || extension.baseURL !== ${JSON.stringify(`${firefox.origin}/`)})
       throw new Error("Firefox extension identity changed")
-    const popup = [...extension.views].find(v => v.viewType === "popup" && v.isTopContext &&
+    const popups = [...extension.views].filter(v => v.viewType === "popup" && v.isTopContext &&
       v.uri.spec === extension.baseURL + "popup.html" &&
       v.browsingContext?.embedderElement?.closest("panel")?.state === "open")
+    if (popups.length > 1) throw new Error("Ambiguous Firefox popup")
+    const popup = popups[0]
+    const panel = popup?.browsingContext.embedderElement.closest("panel")
+    const menu = document.getElementById("contentAreaContextMenu")
     return (${expression})
   })()`,
     )
@@ -46,12 +52,50 @@ export async function controls(firefox: Firefox, id: string) {
     try { return await (${expression}) } finally { store.close() }
   })()`)
   const hasPopup = async () => (await ui("!!popup")) === true
+  // X11 input follows the focused window. Never retarget
+  // an action after a popup, tab, or window has taken the foreground.
+  async function foreground(page: Page, surface: "page" | "menu" | "popup") {
+    if (surface === "page") await page.requireFocus()
+    else await page.verify()
+    const ready = await ui(`(()=>{
+      const { NavigableManager } = ChromeUtils.importESModule("chrome://remote/content/shared/NavigableManager.sys.mjs")
+      if (Services.focus.activeWindow !== window ||
+        NavigableManager.getIdForBrowser(gBrowser.selectedBrowser) !== ${JSON.stringify(page.context)}) return false
+      const allowed = ${surface === "popup" ? "panel" : surface === "menu" ? "menu" : "null"}
+      if (${surface !== "page"} && (allowed?.state !== "open" || allowed.ownerDocument !== document)) return false
+      return ![...document.querySelectorAll("panel, menupopup")].some(el =>
+        (el.state === "open" || el.state === "showing") && !allowed?.contains(el))
+    })()`)
+    if (ready !== true) throw new Error("Unexpected Firefox foreground target")
+  }
+  async function dismissPopup(required: boolean) {
+    const closed = await ui(`(()=>{
+      if (!panel) return false
+      panel.hidePopup()
+      return true
+    })()`)
+    if (required && !closed) throw new Error("No Firefox action popup")
+    if (closed) await observe("Firefox popup close", async () => !(await hasPopup()))
+  }
   let registered = false
+  let popupPage: Page | undefined
+  async function requirePopup() {
+    if (!popupPage) throw new Error("No Firefox action popup")
+    await foreground(popupPage, "popup")
+  }
   return {
+    async click(page: Page, x: number, y: number) {
+      await foreground(page, "page")
+      await display.click(x, y, 1)
+    },
     display,
     hasPopup,
-    async openPopup() {
-      if (await hasPopup()) throw new Error("Firefox popup already open")
+    dismissPopup: () => dismissPopup(false),
+    async dismissMenu() {
+      await ui("menu?.hidePopup()")
+    },
+    async openPopup(page: Page) {
+      await foreground(page, "page")
       await ui(`CustomizableUI.addWidgetToArea(${button},CustomizableUI.AREA_NAVBAR)`)
       await observe(
         "Firefox toolbar button",
@@ -66,15 +110,17 @@ export async function controls(firefox: Firefox, id: string) {
         return { x: Math.round(mozInnerScreenX+x), y: Math.round(mozInnerScreenY+y) }
       })()`),
       )
+      await foreground(page, "page")
       await display.click(x, y, 1)
       await observe("Firefox action popup", hasPopup)
+      popupPage = page
     },
     async closePopup() {
-      if (!(await hasPopup())) throw new Error("No Firefox action popup")
-      await display.keys("Escape")
-      await observe("Firefox popup close", async () => !(await hasPopup()))
+      await requirePopup()
+      await dismissPopup(true)
     },
     async popup(expression: string) {
+      await requirePopup()
       if (!registered) {
         // Firefox 153 passes a session ID. Later releases pass the session itself.
         await ui(`(()=>{
@@ -92,6 +138,7 @@ export async function controls(firefox: Firefox, id: string) {
       })()`)
     },
     async clickPopup(target: unknown) {
+      await requirePopup()
       // Let WebDriver click the exact live element. On X11 Firefox grabs the
       // pointer for panels, so a screen click can dismiss an open popup.
       await ui(`(()=>{
@@ -101,23 +148,34 @@ export async function controls(firefox: Firefox, id: string) {
       })()`)
     },
     async clearStorage() {
-      await storage("store.clear()")
+      await storage(`(async()=>{
+        const {extensionStorageSession} = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs")
+        const {extensionStorageSync} = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorageSync.sys.mjs")
+        await store.clear()
+        extensionStorageSession.clear(extension)
+        await extensionStorageSync.clear(extension)
+      })()`)
     },
     async readStorage(key: string) {
       const name = JSON.stringify(key)
       return storage(`(await store.get(${name}))[${name}]`)
     },
-    async shortcut(command: string, keys?: string) {
+    async shortcut(page: Page, command: string, keys?: string) {
       const bound = await ui(
         `(await extension.shortcuts.allCommands()).find(c=>c.name===${JSON.stringify(command)})?.shortcut`,
       )
-      if (typeof bound !== "string" || !bound || (keys !== undefined && bound !== keys))
-        throw new Error("Firefox shortcut unavailable")
-      await display.keys(shortcutKeys(command, bound))
+      if (typeof bound !== "string" || !bound) throw new Error("Firefox shortcut unavailable")
+      await foreground(page, "page")
+      await display.keys(shortcutKeys(command, bound, "firefox", keys))
     },
-    async menu(menu: string, x: number, y: number) {
+    async menu(page: Page, menu: string, x: number, y: number) {
       const item = `document.getElementById(${JSON.stringify(`${widget}-menuitem-_${menu}`)})`
       const list = 'document.getElementById("contentAreaContextMenu")'
+      const keys = async (...sequence: string[]) => {
+        await foreground(page, "menu")
+        await display.keys(...sequence)
+      }
+      await foreground(page, "page")
       await display.click(x, y, 3)
       await observe(
         "Firefox menu item",
@@ -125,7 +183,7 @@ export async function controls(firefox: Firefox, id: string) {
       )
       // Firefox appends extension items last. In a selected frame both frame
       // and selection entries can apply, so Firefox puts them in a submenu.
-      await display.keys("End")
+      await keys("End")
       await observe(
         "Firefox extension menu",
         async () =>
@@ -133,7 +191,7 @@ export async function controls(firefox: Firefox, id: string) {
           true,
       )
       if (await ui(`${item}.parentElement !== ${list}`)) {
-        await display.keys("Right")
+        await keys("Right")
         await observe(
           "Firefox submenu",
           async () => (await ui(`${item}.parentElement.state === "open"`)) === true,
@@ -144,7 +202,7 @@ export async function controls(firefox: Firefox, id: string) {
           ),
         )
         if (index < 0) throw new Error("Firefox menu entry unavailable")
-        await display.keys("Home", ...Array<string>(index).fill("Down"))
+        await keys("Home", ...Array<string>(index).fill("Down"))
       }
       await observe(
         "Firefox menu selection",
@@ -153,16 +211,19 @@ export async function controls(firefox: Firefox, id: string) {
             `${item}.matches('[_moz-menuactive="true"]') && ${item}.checkVisibility() && !${item}.disabled`,
           )) === true,
       )
-      await display.keys("Return")
+      await keys("Return")
       await observe(
         "Firefox menu dismissal",
         async () => (await ui(`${list}.state==="closed"`)) === true,
       )
     },
     async terminate() {
-      if ((await ui("extension.backgroundState")) !== "running")
-        throw new Error("Firefox background inactive")
-      await ui("extension.terminateBackground()")
+      await observe(
+        "event page ready",
+        async () =>
+          (await ui('["running","stopped"].includes(extension.backgroundState)')) === true,
+      )
+      await ui('extension.backgroundState === "running" && extension.terminateBackground()')
       await observe(
         "event page stop",
         async () => (await ui("extension.backgroundState")) === "stopped",
@@ -177,7 +238,9 @@ export async function controls(firefox: Firefox, id: string) {
 }
 
 function popupTarget(step: Extract<BrowserStep, { op: "popup.click" | "popup.expectText" }>) {
-  const el = document.querySelector(step.selector)
+  const matches = document.querySelectorAll(step.selector)
+  if (matches.length > 1) throw new Error("Ambiguous Firefox popup selector")
+  const el = matches[0]
   if (document.readyState !== "complete" || !(el instanceof HTMLElement) || !el.checkVisibility())
     return false
   if (step.op === "popup.expectText")
@@ -186,15 +249,20 @@ function popupTarget(step: Extract<BrowserStep, { op: "popup.click" | "popup.exp
   return el
 }
 
-export async function scenario(firefox: Firefox, id: string): Promise<ScenarioDriver> {
+export async function scenario(
+  firefox: Firefox,
+  id: string,
+  menus: Menus,
+): Promise<ScenarioDriver> {
   const ui = await controls(firefox, id)
   await ui.clearStorage()
   await ui.display.clear()
-  let page: Awaited<ReturnType<typeof openPage>> | undefined
+  let page: Page | undefined
   return {
     async [Symbol.asyncDispose]() {
       try {
-        if (await ui.hasPopup()) await ui.closePopup()
+        await ui.dismissMenu()
+        await ui.dismissPopup()
       } finally {
         await page?.[Symbol.asyncDispose]()
       }
@@ -212,6 +280,7 @@ export async function scenario(firefox: Firefox, id: string): Promise<ScenarioDr
           await page.navigate(step.html)
           return
         case "page.selectText":
+          await page.requireFocus()
           await page.locate(step)
           return
         case "page.expectAttached":
@@ -219,13 +288,19 @@ export async function scenario(firefox: Firefox, id: string): Promise<ScenarioDr
           return page.probe(step)
         case "page.click":
         case "menu.choose": {
+          if (
+            step.op === "menu.choose" &&
+            !menus.some((menu) => menu.name === step.menu && menu.contexts.includes(step.kind))
+          )
+            throw new Error("Firefox menu unavailable for this context")
+          await page.requireFocus()
           const { x, y } = Schema.decodeUnknownSync(Point)(await page.locate(step))
-          if (step.op === "menu.choose") await ui.menu(step.menu, x, y)
-          else await ui.display.click(x, y, 1)
+          if (step.op === "menu.choose") await ui.menu(page, step.menu, x, y)
+          else await ui.click(page, x, y)
           return
         }
         case "keyboard.press":
-          await ui.shortcut(step.command, step.keys)
+          await ui.shortcut(page, step.command, step.keys)
           return
         case "background.terminate":
           await ui.terminate()
@@ -234,7 +309,7 @@ export async function scenario(firefox: Firefox, id: string): Promise<ScenarioDr
           await ui.running()
           return
         case "popup.open":
-          await ui.openPopup()
+          await ui.openPopup(page)
           return
         case "popup.close":
           await ui.closePopup()

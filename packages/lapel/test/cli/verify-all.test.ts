@@ -40,6 +40,21 @@ test("a changing target set cannot yield a passing aggregate for unchanged sourc
     status: "stale",
     stale: true,
     targets: ["chrome", "firefox"],
+    results: [{ target: "chrome", ok: false, status: "stale", stale: true }],
     diagnostics: [{ code: "VerifyStale" }],
   })
+})
+
+test("an invalid target declaration has no assumed browser", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "all-"))
+  writeFileSync(
+    join(temp.path, "extension.ts"),
+    `
+    import { Effect } from "effect"
+    export default {id:"Sample",metadata:{name:"Sample",version:"1",targets:[]},roots:Effect.void}
+  `,
+  )
+  const invalid = report(temp.path)
+  expect(invalid.code).toBe("LAPEL_TARGET")
+  expect(invalid).not.toHaveProperty("target")
 })

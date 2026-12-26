@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { assertNativeVerification } from "../../examples/markdown-it/test/native.ts"
 import { agentProject, events } from "../agent-project.ts"
-import { verifyBoth } from "./verify-all.ts"
+import { verifyBoth, verifyDisplayless } from "./verify-all.ts"
 
 assert.ok(
   process.platform === "linux" && process.env.LAPEL_FIREFOX_NATIVE === "1",
@@ -114,3 +114,5 @@ try {
   dev.kill("SIGTERM")
   await dev.exited
 }
+
+if (process.env.LAPEL_BOTH === "1") verifyDisplayless(cli)

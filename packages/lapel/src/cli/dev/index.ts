@@ -169,7 +169,7 @@ export function dev(
                 if (command.type === "check") return fastCheck(entry, outdir, graph, status())
                 if (command.type === "inspect") return inspect(command.id)
                 if (command.type === "trace") return session?.traces.last() ?? null
-                if (testing) throw sessionError("BUSY", "Another test is running.")
+                if (testing) throw sessionError(target, "BUSY", "Another test is running.")
                 const start = edits
                 if (
                   !session ||
@@ -178,7 +178,11 @@ export function dev(
                   !loaded ||
                   (command.type !== "test" && command.revision !== loaded)
                 ) {
-                  throw sessionError("STALE", "The project is still building or has changed.")
+                  throw sessionError(
+                    target,
+                    "STALE",
+                    "The project is still building or has changed.",
+                  )
                 }
                 const current = () => start === edits && !status().stale
                 if (command.type === "test") {

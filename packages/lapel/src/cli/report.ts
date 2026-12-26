@@ -47,10 +47,13 @@ export async function projectReport(
   )
     throw new Diagnostic({
       code: "LAPEL_PLAN_WORKER",
-      target,
+      ...(command !== "targets" && { target }),
       phase: "plan",
       message: "The planning process did not return a result.",
-      next: `Run bun lapel inspect --target ${target} locally and check for module initialization side effects.`,
+      next:
+        command === "targets"
+          ? "Check the extension definition for module initialization side effects."
+          : `Run bun lapel inspect --target ${target} locally and check for module initialization side effects.`,
     })
   return report
 }

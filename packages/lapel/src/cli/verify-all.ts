@@ -14,7 +14,11 @@ const Matrix = Schema.Struct({
 
 async function matrix(entry: string) {
   const result = await projectReport("targets", entry)
-  if (!result.ok) throw new Diagnostic(Schema.decodeUnknownSync(DiagnosticFields)(result))
+  if (!result.ok) {
+    // This pass only reads declarations. A bad definition is not a Chrome failure.
+    const { target: _, ...fields } = Schema.decodeUnknownSync(DiagnosticFields)(result)
+    throw new Diagnostic(fields)
+  }
   return Schema.decodeUnknownSync(Matrix)(result)
 }
 
@@ -80,7 +84,24 @@ export async function verifyAll(
     revision,
     targets,
     stale,
-    results,
+    results: stale
+      ? results.map((result) => ({
+          ...result,
+          ok: false,
+          stale: true,
+          status: "stale" as const,
+          checks: {
+            ...result.checks,
+            scenarios: result.checks.scenarios === "not-run" ? "not-run" : "stale",
+          },
+          receipts: result.receipts.map((receipt) => ({
+            ...receipt,
+            stale: true,
+            status: "stale" as const,
+          })),
+          evidence: result.evidence.map((item) => ({ ...item, status: "stale" as const })),
+        }))
+      : results,
     diagnostics,
     planOnly: options.plan,
     clean: options.base === undefined,

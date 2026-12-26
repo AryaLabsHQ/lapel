@@ -2,6 +2,9 @@ import * as Schema from "effect/Schema"
 
 export { schemaVersion } from "./version.ts"
 
+export const firefoxNativeSetup =
+  "Use Firefox 153+ in an offline Linux Docker container with --network none, Xvfb, xauth, xdotool, xclip and LAPEL_FIREFOX_NATIVE=1. See docs/browser-tests.md."
+
 export const targetNames = ["chrome", "firefox"] as const
 export const TargetName = Schema.Literals(targetNames)
 

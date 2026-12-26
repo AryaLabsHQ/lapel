@@ -72,3 +72,43 @@ For Chrome on Linux install Playwright's Chromium binary and runtime libraries p
 Firefox reserves browser UI automation for the offline Linux test container. The runner sets `LAPEL_FIREFOX_NATIVE=1`, disables external networking and starts Firefox on a private Xvfb display. Setting the flag on a desktop host does not enable native input. The browser driver needs access to Firefox’s own toolbar and menu controls, so Firefox `toolbar` and `browser` cases require this environment. Ordinary [Firefox development](dev.md#develop-in-desktop-firefox) uses a temporary profile without that privileged automation.
 
 Use synthetic pages and data. The CLI runs local project code and test Effects with the user's privileges, so use it only with trusted projects. Avoid secrets in public test names and resource IDs.
+
+## Run your own project in Docker
+
+For a standalone project, build the browser image once from the Lapel checkout. This example uses the private package as a local tarball. Set `app` to a **disposable copy** of your extension with its own `package.json` and Bun lockfile.
+
+```sh
+app=/absolute/path/to/project-copy
+docker build --target firefox -f tests/browser/Dockerfile \
+  --build-arg BUN_VERSION="$(cat .bun-version)" \
+  --build-arg PLAYWRIGHT_VERSION=1.66.1 --build-arg FIREFOX_VERSION=162.0.2 \
+  -t lapel-browsers:local .
+(cd packages/lapel && bun pm pack --ignore-scripts --destination "$app")
+cd "$app"
+bun add --ignore-scripts ./lapel-0.0.0.tgz
+```
+
+Prepare the project dependencies in a second image. This step uses the network. Keep credentials and unrelated files out of the Docker build context. Adapt the file list for any additional local dependencies.
+
+```sh
+docker build -t lapel-project:local -f - . <<'DOCKER'
+FROM lapel-browsers:local
+USER root
+RUN mkdir /app && chown bun:bun /app
+USER bun
+WORKDIR /app
+COPY --chown=bun:bun package.json bun.lock lapel-0.0.0.tgz ./
+RUN bun install --frozen-lockfile --ignore-scripts
+DOCKER
+```
+
+After each edit, send the source files to a fresh offline container. The list here matches Markdown It. Adjust it to include your own entries, resources, tests and static files. Exclude secrets, local caches and generated output.
+
+```sh
+COPYFILE_DISABLE=1 tar -cf - extension.ts lapel.tests.ts tsconfig.json src test public |
+  docker run --rm --init -i --network none --shm-size 1g \
+    -e LAPEL_TEST_NO_SANDBOX=1 -e LAPEL_FIREFOX_NATIVE=1 \
+    lapel-project:local sh -ec 'tar -xf - && bun lapel verify --all --json'
+```
+
+Read the overall status and each target’s evidence. The container has no Git history. Run `bun lapel verify --changed --base HEAD --plan --all --json` in the original checkout to inspect an edit. Rebuild the project image when changing dependencies or the Lapel tarball.
