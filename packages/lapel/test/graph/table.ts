@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect"
+import { resolve } from "../../src/binding.ts"
 import * as Chrome from "../../src/chrome/index.ts"
 import { Popup } from "../../src/chrome/popup.ts"
 import { Action, Binding } from "../../src/index.ts"
@@ -38,7 +39,7 @@ export const Panel = Popup(
   "Panel",
   { title: "Reader", entry: "./table.ts" },
   Effect.gen(function* () {
-    yield* Binding.resolve({ call: Page.Save, save: Save }, "popup")
+    yield* resolve({ call: Page.Save, save: Save }, "popup")
     return () => Effect.void
   }),
 )

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
+import { resolve } from "../../src/binding.ts"
 import * as Chrome from "../../src/chrome/index.ts"
 import { Popup } from "../../src/chrome/popup.ts"
 import { legacyScript } from "../../src/chrome/script.ts"
@@ -76,7 +77,7 @@ test("binding identity, host and path are checked even in untyped setups", async
     "Panel",
     { entry: import.meta.url, title: "Test" },
     Effect.gen(function* () {
-      yield* Binding.resolve({ a: Save, b: extra }, "popup")
+      yield* resolve({ a: Save, b: extra }, "popup")
       return () => Effect.void
     }),
   )
@@ -96,7 +97,7 @@ test("binding identity, host and path are checked even in untyped setups", async
     {},
     Effect.gen(function* () {
       // @ts-expect-error Simulate untyped code trying to acquire a popup-only binding.
-      yield* Binding.resolve({ bridge }, "content")
+      yield* resolve({ bridge }, "content")
       return () => Effect.void
     }),
   )
@@ -110,7 +111,7 @@ test("binding identity, host and path are checked even in untyped setups", async
     "Foreign",
     {},
     Effect.gen(function* () {
-      yield* Binding.resolve({ read: Page.Read }, "content")
+      yield* resolve({ read: Page.Read }, "content")
       return () => Effect.void
     }),
   )

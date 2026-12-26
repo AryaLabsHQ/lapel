@@ -1,8 +1,18 @@
 import { Cause, Effect, Exit } from "effect"
 import { Table } from "./action.ts"
+import * as Binding from "./binding.ts"
 import { manifestFor, type PopupRegistration, type ScriptRegistration } from "./chrome/manifest.ts"
+import { PanelImplementation } from "./chrome/panel.ts"
 import type { Definition } from "./extension.ts"
-import { createRegistry, PlanError, Registry, Resource, validId } from "./resource.ts"
+import {
+  createRegistry,
+  type Declare,
+  make,
+  PlanError,
+  Registry,
+  Resource,
+  validId,
+} from "./resource.ts"
 
 export { PlanError } from "./resource.ts"
 
@@ -42,6 +52,7 @@ export interface Edge {
 }
 
 export interface PopupPlan extends Omit<PopupRegistration, "declaration"> {
+  readonly commands?: readonly { readonly id: string; readonly bindings: readonly string[] }[]
   readonly exportName: string
 }
 
@@ -102,12 +113,12 @@ function namedExport(
       )
 }
 
-function register(
+function register<A>(
   graph: Registry["Service"],
-  resource: Definition["roots"],
-): Effect.Effect<void, PlanError> {
+  resource: Declare<A>,
+): Effect.Effect<A, PlanError> {
   const exit = Effect.runSyncExit(Effect.provideService(resource, Registry, graph))
-  if (Exit.isSuccess(exit)) return Effect.void
+  if (Exit.isSuccess(exit)) return Effect.succeed(exit.value)
   const cause = Cause.squash(exit.cause)
   return Effect.fail(
     cause instanceof PlanError
@@ -189,7 +200,7 @@ const scriptPlan = (graph: Registry["Service"], invoked: ReadonlySet<string>, so
     if (table instanceof Table) {
       yield* registerTable(graph, script, table)
     } else {
-      // Older named implementations are still used by the original Markdown example.
+      // Internal transport fixtures also exercise independently exported handlers.
       for (const [id, contract] of script.contracts) {
         const implementations = Object.values(loaded).filter(
           (value) =>
@@ -221,13 +232,45 @@ const scriptPlan = (graph: Registry["Service"], invoked: ReadonlySet<string>, so
     return { id: script.id, entry, file: script.file, actions: actions.sort(byId) }
   })
 
-const popupPlan = Effect.fn("Lapel.popup")(function* ({
-  declaration,
-  ...popup
-}: PopupRegistration) {
+const popupPlan = Effect.fn("Lapel.popup")(function* (
+  graph: Registry["Service"],
+  { declaration, ...popup }: PopupRegistration,
+  source?: string,
+) {
   const loaded = yield* loadEntry(popup)
-  const exportName = yield* namedExport(loaded, declaration, `Popup ${popup.id}`, popup.entry)
-  return { ...popup, exportName }
+  if (!("implement" in declaration)) {
+    const exportName = yield* namedExport(loaded, declaration, `Popup ${popup.id}`, popup.entry)
+    return { ...popup, exportName }
+  }
+  const panel = loaded.default
+  if (!(panel instanceof PanelImplementation) || panel.owner !== declaration) {
+    return yield* new PlanError({
+      message: `${popup.entry} must default-export ${popup.id}.implement from the same popup declaration`,
+    })
+  }
+  const styles = []
+  for (const path of popup.styles ?? []) {
+    const style = yield* resolveEntry(path, source)
+    const url = new URL(style)
+    if (url.protocol !== "file:" || !url.pathname.endsWith(".css") || url.hash || url.search)
+      return yield* new PlanError({ message: `Expected a local CSS file for ${popup.id}: ${path}` })
+    styles.push(style)
+  }
+  const commands: { id: string; bindings: readonly string[] }[] = []
+  for (const { id, uses } of panel.definitions) {
+    const command = make(
+      "Chrome.PopupCommand",
+      id,
+      Effect.gen(function* () {
+        yield* Binding.link(popup.id, "command", id)
+        return yield* Binding.discover(id, "popup", Binding.resolve(uses, "popup"))
+      }),
+    )
+    const bindings = yield* register(graph, Object.assign(command, { commands: panel.commands }))
+    commands.push({ id, bindings })
+  }
+  const bindings = [...new Set(commands.flatMap((command) => command.bindings))].sort()
+  return { ...popup, styles, exportName: "default", bindings, commands: commands.sort(byId) }
 })
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
@@ -242,7 +285,11 @@ export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = 
   yield* register(graph, definition.roots)
   const [panel] = graph.popups.values()
   const popup = panel
-    ? yield* popupPlan({ ...panel, entry: yield* resolveEntry(panel.entry, definition.source) })
+    ? yield* popupPlan(
+        graph,
+        { ...panel, entry: yield* resolveEntry(panel.entry, definition.source) },
+        definition.source,
+      )
     : undefined
   const menus = [...graph.menus.values()].sort((a, b) => compare(a.name, b.name))
   const commands = [...graph.commands.values()]

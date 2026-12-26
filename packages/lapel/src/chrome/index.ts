@@ -9,7 +9,7 @@ import { lookupShortcut } from "./popup.ts"
 
 export type { CommandProps } from "./manifest.ts"
 
-export { ContentScript, type ContentScriptProps } from "./script.ts"
+export { type ContentScriptProps, tableScript as ContentScript } from "./script.ts"
 
 type CommandAction = (
   | Resource<Action.Reference>
@@ -84,6 +84,7 @@ export const ContextMenu = (
 
 export { ActionDefect, TransportError } from "../browser/dispatch.ts"
 export { Clipboard, ClipboardError } from "./clipboard.ts"
-export { client, closePopup, openShortcuts, Popup, PopupError, shortcut } from "./popup.ts"
+export { type PanelImplementation, Popup, type PopupProps } from "./panel.ts"
+export { closePopup, openShortcuts, PopupError } from "./popup.ts"
 export { Storage, StorageError, type StorageOptions } from "./storage.ts"
 export { ContentUI, type ContentUISession } from "./ui.ts"

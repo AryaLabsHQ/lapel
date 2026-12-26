@@ -18,6 +18,7 @@ export interface ScriptRegistration {
 }
 
 export interface PopupRegistration {
+  readonly styles?: readonly string[]
   readonly id: string
   readonly title: string
   readonly entry: string

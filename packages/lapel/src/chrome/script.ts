@@ -44,21 +44,3 @@ export function tableScript<const D extends Action.Definitions>(
 ) {
   return Action.methods(scriptResource(id, props), props.actions)
 }
-
-// The original Markdown example still uses named action exports.
-export function ContentScript<const D extends Action.Definitions>(
-  id: string,
-  props: ContentScriptProps & { readonly actions: D },
-): ReturnType<typeof Action.methods<D>>
-export function ContentScript(
-  id: string,
-  props: ContentScriptProps,
-): ReturnType<typeof legacyScript>
-export function ContentScript(
-  id: string,
-  props: ContentScriptProps & { readonly actions?: Action.Definitions },
-) {
-  return props.actions
-    ? tableScript(id, { ...props, actions: props.actions })
-    : legacyScript(id, props)
-}

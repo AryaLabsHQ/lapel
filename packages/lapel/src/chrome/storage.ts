@@ -29,6 +29,9 @@ export interface StorageOptions<A> {
   readonly migrations?: Readonly<Record<number, Schema.Codec<NoInfer<A>, unknown>>>
 }
 
+/** @internal Host-independent codec shared by Chrome and in-memory storage. */
+export const storageCodec = Symbol("lapel/storageCodec")
+
 /** Read migrations never write back implicitly. An explicit write stores the current version. */
 export const Storage = <A>(
   key: string,
@@ -55,6 +58,36 @@ export const Storage = <A>(
     }),
   )
   const codec = Schema.toCodecJson(schema)
+  const decode = (raw: unknown) =>
+    Effect.gen(function* () {
+      const record = yield* decodeRecord(raw).pipe(
+        Effect.mapError(() => new StorageError({ key, reason: "Malformed" })),
+      )
+      const malformed = () =>
+        new StorageError({ key, reason: "Malformed", version: record.version })
+      if (record.version === version) {
+        return yield* Schema.decodeUnknownEffect(codec)(record.value).pipe(
+          Effect.mapError(malformed),
+        )
+      }
+      const migration = migrations[record.version]
+      if (!migration || record.version > version) {
+        return yield* new StorageError({
+          key,
+          reason: "UnsupportedVersion",
+          version: record.version,
+        })
+      }
+      return yield* Schema.decodeUnknownEffect(Schema.toCodecJson(migration))(record.value).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Schema.toType(schema))),
+        Effect.mapError(malformed),
+      )
+    })
+  const encode = (input: A) =>
+    Schema.encodeEffect(codec)(input).pipe(
+      Effect.mapError(() => new StorageError({ key, reason: "EncodeFailed" })),
+      Effect.map((value) => ({ version, value })),
+    )
   const read = Binding.define(`${owner.id}/read`, {
     owner,
     permissions: ["storage"],
@@ -66,28 +99,7 @@ export const Storage = <A>(
           catch: () => new StorageError({ key, reason: "ReadFailed" }),
         })
         if (!Object.hasOwn(items, key)) return yield* new StorageError({ key, reason: "Missing" })
-        const record = yield* decodeRecord(items[key]).pipe(
-          Effect.mapError(() => new StorageError({ key, reason: "Malformed" })),
-        )
-        const malformed = () =>
-          new StorageError({ key, reason: "Malformed", version: record.version })
-        if (record.version === version) {
-          return yield* Schema.decodeUnknownEffect(codec)(record.value).pipe(
-            Effect.mapError(malformed),
-          )
-        }
-        const migration = migrations[record.version]
-        if (!migration || record.version > version) {
-          return yield* new StorageError({
-            key,
-            reason: "UnsupportedVersion",
-            version: record.version,
-          })
-        }
-        return yield* Schema.decodeUnknownEffect(Schema.toCodecJson(migration))(record.value).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(Schema.toType(schema))),
-          Effect.mapError(malformed),
-        )
+        return yield* decode(items[key])
       }),
   })
   const write = Binding.define(`${owner.id}/write`, {
@@ -96,14 +108,12 @@ export const Storage = <A>(
     hosts: ["content", "popup"],
     run: (input: A) =>
       Effect.gen(function* () {
-        const value = yield* Schema.encodeEffect(codec)(input).pipe(
-          Effect.mapError(() => new StorageError({ key, reason: "EncodeFailed" })),
-        )
+        const record = yield* encode(input)
         yield* Effect.tryPromise({
-          try: () => chrome.storage.local.set({ [key]: { version, value } }),
+          try: () => chrome.storage.local.set({ [key]: record }),
           catch: () => new StorageError({ key, reason: "WriteFailed" }),
         })
       }),
   })
-  return Object.assign(owner, { read, write })
+  return Object.assign(owner, { read, write, [storageCodec]: { key, encode, decode } })
 }

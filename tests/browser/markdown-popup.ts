@@ -57,13 +57,21 @@ export async function popup(
   const text = (selector: string) =>
     inspect(`document.querySelector(${JSON.stringify(selector)})?.textContent`)
   const status = async (kind: "hint" | "success" | "error" | "warning") => {
-    const selector = `[role=status][data-kind="${kind}"]`
+    const role = kind === "error" || kind === "warning" ? "alert" : "status"
+    const selector = `[role=${role}][data-kind="${kind}"]`
     await waitFor(`popup status ${kind}`, async () => !!(await text(selector)))
     return text(selector)
   }
   await status(expected)
   return {
     text,
+    async expectFocus(selector: string) {
+      await waitFor(
+        `focus on ${selector}`,
+        async () =>
+          (await inspect(`document.activeElement.matches(${JSON.stringify(selector)})`)) === true,
+      )
+    },
     status,
     async countClipboardWrites() {
       // Forward every call to the actual clipboard. A failed save must not repeat the copy.
@@ -77,7 +85,7 @@ export async function popup(
       return () => inspect("window.countWrites()")
     },
     async activate(name: "pick" | "convert" | "recopy" | "download" | "shortcuts") {
-      const selector = JSON.stringify(`#${name}:not([disabled]) button`)
+      const selector = JSON.stringify(`#${name} button:enabled:not([aria-disabled="true"])`)
       assert.equal(
         await inspect(
           `document.querySelector(${selector})?.focus(); document.activeElement.matches(${selector})`,
@@ -85,6 +93,14 @@ export async function popup(
         true,
       )
       await keys("Return")
+    },
+    async expectPagehideCleanup() {
+      // Keep the target alive for inspection after dispatching the lifecycle event.
+      await inspect('window.dispatchEvent(new PageTransitionEvent("pagehide"))')
+      await waitFor(
+        "popup disposal",
+        async () => (await inspect('document.getElementById("root").childNodes.length')) === 0,
+      )
     },
     async close() {
       await keys("Escape")

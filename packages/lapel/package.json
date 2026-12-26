@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./chrome": "./src/chrome/index.ts",
+    "./chrome/testing": "./src/chrome/testing.ts",
     "./build": "./src/build/index.ts"
   },
   "peerDependencies": {

@@ -38,7 +38,6 @@ body {
     sans-serif;
 }
 
-[role="main"],
 main {
   padding-inline: 20px;
   min-height: 522px;
@@ -169,7 +168,7 @@ h1 svg,
   background: var(--green-hover);
 }
 
-[role="status"] {
+.feedback {
   display: grid;
   place-items: center;
   min-height: 28px;
@@ -260,7 +259,7 @@ footer {
   margin-inline-end: -8px;
 }
 
-.empty:not([hidden]) {
+.empty {
   min-height: 356px;
   display: grid;
   align-content: center;
@@ -298,7 +297,6 @@ footer {
 }
 
 @media (min-width: 320px) and (max-width: 459px) {
-  [role="main"],
   main {
     padding-inline: 12px;
     min-height: 540px;
