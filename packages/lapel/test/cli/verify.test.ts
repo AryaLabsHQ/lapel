@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+  appendFileSync,
   mkdirSync,
   mkdtempDisposableSync,
   readdirSync,
@@ -8,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { join, resolve } from "node:path"
+import { agentProject } from "../../../../tests/agent-project.ts"
 
 const root = resolve(import.meta.dir, "../../../..")
 const cli = join(root, "node_modules/.bin/lapel")
@@ -82,6 +84,7 @@ test("an unreachable registration prevents browser or scenario credit", () => {
   )
   const report = failure(project.path)
   expect(report.checks).toMatchObject({
+    typecheck: "skipped-no-config",
     archive: "passed",
     catalog: "failed",
     chrome: "not-run",
@@ -124,5 +127,49 @@ test("clean typecheck recognizes an entry reached through a project alias", () =
   )
   writeFileSync(join(real, "custom.ts"), 'throw new Error("CANARY")')
   const report = failure(project.path, "alias/custom.ts")
-  expect(report.checks).toMatchObject({ typecheck: "passed", build: "failed" })
+  expect(report.checks).toMatchObject({ typecheck: "incomplete", build: "failed" })
+})
+
+test("clean verification checks TypeScript page and popup entries referenced by strings", () => {
+  using project = agentProject()
+  const config = join(project.path, "tsconfig.json")
+  const { compilerOptions } = JSON.parse(readFileSync(config, "utf8"))
+  writeFileSync(config, JSON.stringify({ compilerOptions, files: ["extension.ts"] }))
+  for (const path of ["src/Page.ts", "src/Panel.ts"]) {
+    appendFileSync(join(project.path, path), '\nconst hiddenError: number = "CANARY"\n')
+  }
+  const report = failure(project.path)
+  expect(report.checks).toEqual({
+    typecheck: "failed",
+    build: "passed",
+    archive: "passed",
+    catalog: "passed",
+    chrome: "not-run",
+    scenarios: "not-run",
+  })
+  expect(report.receipts).toEqual([])
+  expect(report.diagnostics[0]).toMatchObject({
+    code: "VerifyEntryExcluded",
+    phase: "typecheck",
+    source: "src/Page.ts",
+    related: ["src/Panel.ts"],
+  })
+})
+
+test("a symlink to the content entry earns credit only for that file", () => {
+  using project = agentProject()
+  symlinkSync("Page.ts", join(project.path, "src/alias.ts"))
+  const config = join(project.path, "tsconfig.json")
+  const { compilerOptions } = JSON.parse(readFileSync(config, "utf8"))
+  writeFileSync(
+    config,
+    JSON.stringify({ compilerOptions, files: ["extension.ts", "src/alias.ts"] }),
+  )
+  const report = failure(project.path)
+  expect(report.diagnostics[0]).toMatchObject({
+    code: "VerifyEntryExcluded",
+    phase: "typecheck",
+    source: "src/Panel.ts",
+  })
+  expect(report.diagnostics[0].related).toBeUndefined()
 })

@@ -86,7 +86,10 @@ export function required(flag: string) {
   })
 }
 
+const BrowserEntry = Schema.Struct({ entry: Schema.NonEmptyString })
 const Catalog = Schema.Struct({
+  scripts: Schema.Array(BrowserEntry),
+  popup: Schema.optionalKey(BrowserEntry),
   nodes: Schema.Array(Schema.Struct({ id: Schema.String })),
   tests: Schema.Array(TestRef),
   revision: Schema.String,
@@ -99,7 +102,9 @@ export async function validatedCatalog(entry: string, options?: { dev: boolean }
       ? cached
       : await projectReport("inspect", entry)
   if (!result.ok) throw new Diagnostic(Schema.decodeUnknownSync(DiagnosticFields)(result))
-  const { nodes, tests, revision } = Schema.decodeUnknownSync(Catalog)(result)
+  const { nodes, tests, revision, scripts, popup } = Schema.decodeUnknownSync(Catalog)(result)
   validateResources(nodes, tests)
-  return { tests, revision }
+  const browserEntries = scripts.map((script) => script.entry)
+  if (popup) browserEntries.push(popup.entry)
+  return { tests, revision, browserEntries }
 }

@@ -9,7 +9,7 @@ import {
 } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { readOutput } from "../build/output.ts"
 import { launchBrowser } from "./dev/browser.ts"
 import { Diagnostic } from "./protocol.ts"
@@ -27,7 +27,8 @@ const nextStep = {
   scenarios: "Run the affected id and layer with lapel test.",
 }
 type Check = keyof typeof nextStep
-type Outcome = "not-run" | "passed" | "failed" | "skipped-no-config" | "skipped-no-scenarios"
+type Outcome =
+  "not-run" | "incomplete" | "passed" | "failed" | "skipped-no-config" | "skipped-no-scenarios"
 
 // Do not forward project output (including tsc source excerpts) to the machine report.
 async function run(cwd: string, args: string[], fileList?: string) {
@@ -51,19 +52,41 @@ async function run(cwd: string, args: string[], fileList?: string) {
   if (status !== 0) throw new Error("Command failed")
 }
 
-function includesEntry(fileList: string, entry: string) {
-  const root = dirname(entry)
-  const files = readFileSync(fileList, "utf8").split(/\r?\n/)
-  const target = realpathSync(entry)
-  if (files.includes(entry) || files.includes(target)) return true
-  // The compiler may use relative paths or a different alias to the same file.
-  return files.some((file) => {
-    try {
-      return realpathSync.native(resolve(root, file)) === target
-    } catch {
-      return false
+// Inspect uses project-relative, canonical paths. TypeScript can list relative
+// paths, absolute paths, or aliases of the same files.
+function compilerProgram(fileList: string, cwd: string) {
+  const root = realpathSync(cwd)
+  const files = new Set(
+    readFileSync(fileList, "utf8")
+      .split(/\r?\n/)
+      .map((file) => resolve(root, file)),
+  )
+  return (entries: readonly string[]) => {
+    const missing = new Map<string, string>()
+    for (const source of entries) {
+      const path = realpathSync(resolve(root, source))
+      if (!files.has(path)) missing.set(path, source)
     }
-  })
+    if (!missing.size) return
+    for (const file of files) {
+      try {
+        missing.delete(realpathSync.native(file))
+      } catch {
+        // Compiler output can also contain non-path lines, such as statistics.
+      }
+      if (!missing.size) return
+    }
+    const [source, ...related] = missing.values()
+    if (source)
+      throw new Diagnostic({
+        code: "VerifyEntryExcluded",
+        phase: "typecheck",
+        source,
+        ...(related.length && { related }),
+        message: "TypeScript did not include all extension entry files in its program.",
+        next: 'Add the missing entries to the adjacent tsconfig.json using "files" or "include". Project references alone do not check them.',
+      })
+  }
 }
 
 async function extract(scratch: string, outdir: string, unpacked: string) {
@@ -113,6 +136,7 @@ export async function verify(entry: string) {
   const outdir = join(scratch.path, "bundle")
   const unpacked = join(scratch.path, "unpacked")
   try {
+    let requireEntries: ReturnType<typeof compilerProgram> | undefined
     const config = join(root, "tsconfig.json")
     if (lstatSync(config, { throwIfNoEntry: false })) {
       const pkg = createRequire(entry).resolve("typescript/package.json")
@@ -136,15 +160,10 @@ export async function verify(entry: string) {
         ],
         fileList,
       )
-      if (!includesEntry(fileList, entry)) {
-        throw new Diagnostic({
-          code: "VerifyEntryExcluded",
-          phase: "typecheck",
-          message: "TypeScript did not include the extension entry in its program.",
-          next: 'Add the entry to the adjacent tsconfig.json using "files" or "include". Project references alone do not check it.',
-        })
-      }
-      checks.typecheck = "passed"
+      requireEntries = compilerProgram(fileList, root)
+      requireEntries([basename(entry)])
+      // The planner also discovers browser entries referenced only by strings.
+      checks.typecheck = "incomplete"
     } else checks.typecheck = "skipped-no-config"
 
     phase = "build"
@@ -158,6 +177,11 @@ export async function verify(entry: string) {
     stale = catalog.revision !== revision
     if (stale) throw new Error("Catalog revision mismatch")
     checks.catalog = "passed"
+    if (requireEntries) {
+      phase = "typecheck"
+      requireEntries(catalog.browserEntries.filter((source) => /\.[cm]?tsx?$/i.test(source)))
+      checks.typecheck = "passed"
+    }
 
     phase = "chrome"
     await using context = await launchBrowser(true)
@@ -216,12 +240,17 @@ export async function verify(entry: string) {
           },
     )
   }
-  stale ||= sourceRevision(entry) !== revision
+  try {
+    stale ||= sourceRevision(entry) !== revision
+  } catch {
+    // Preserve completed checks and receipts even when an edit interrupts the final scan.
+    stale = true
+  }
   if (stale) {
     diagnostics.push({
       code: "VerifyStale",
       phase: "verify",
-      message: "Sources changed during verification.",
+      message: "Sources changed or became unreadable during verification.",
       next: "Run lapel verify --clean on a stable revision.",
     })
   }
