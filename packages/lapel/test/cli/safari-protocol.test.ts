@@ -171,6 +171,27 @@ test("a missing extension does not count as a closed Safari session", async () =
   expect(mock.requests.at(-1)).toEqual(["DELETE /session/session-1", null])
 })
 
+test("Safari waits for a late child exit on a dropped DELETE but reports a live failure", async () => {
+  for (const exits of [true, false]) {
+    const child = new AbortController()
+    await using mock = driver((command) => {
+      if (command === "POST /session") return value(session)
+      void mock[Symbol.asyncDispose]()
+      if (exits) setTimeout(() => child.abort(), 20)
+      return value(null)
+    })
+    const safari = await connectSafari(mock.endpoint, child.signal)
+    const closing = safari[Symbol.asyncDispose]()
+    if (exits) await closing
+    else await expect(closing).rejects.toThrow("SafariDriver connection failed")
+    expect(child.signal.aborted).toBe(exits)
+    expect(mock.requests.map(([command]) => command)).toEqual([
+      "POST /session",
+      "DELETE /session/session-1",
+    ])
+  }
+})
+
 test("Safari cancels pending requests and avoids the released port after driver exit", async () => {
   const child = new AbortController()
   const entered = Promise.withResolvers<void>()

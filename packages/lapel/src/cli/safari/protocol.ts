@@ -25,6 +25,8 @@ const isDesktopSafari = Schema.is(
 
 type Method = "GET" | "POST" | "DELETE"
 
+class ConnectionFailure extends Error {}
+
 export type Safari = Awaited<ReturnType<typeof connectSafari>>
 
 // Only the launcher supplies the endpoint and lifetime of its own child. A
@@ -55,7 +57,7 @@ export async function connectSafari(endpoint: string, lifetime?: AbortSignal) {
     const reply: unknown = await response?.json().catch(() => undefined)
     if (signal.aborted)
       throw new Error(lifetime?.aborted ? "SafariDriver exited" : "SafariDriver command timed out")
-    if (!response) throw new Error("SafariDriver connection failed")
+    if (!response) throw new ConnectionFailure("SafariDriver connection failed")
     if (!response.ok) {
       if (isExpired(reply)) expired = true
       throw new Error(`SafariDriver command failed (HTTP ${response.status})`)
@@ -72,6 +74,9 @@ export async function connectSafari(endpoint: string, lifetime?: AbortSignal) {
       if ((await request("DELETE", path)) !== null)
         throw new Error("Malformed SafariDriver deletion response")
     } catch (error) {
+      // On Ctrl+C Apple's HTTP service can close its socket just before
+      // Bun observes our driver's exit. Never retry an ambiguous DELETE.
+      if (error instanceof ConnectionFailure && lifetime && !lifetime.aborted) await Bun.sleep(200)
       if (!expired && !lifetime?.aborted) throw error
     }
   }
