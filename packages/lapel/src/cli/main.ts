@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from "node:path"
+import { dirname, isAbsolute, join, resolve } from "node:path"
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Cause, Console, Effect, Option } from "effect"
 import { Argument, CliConfig, CliError, CliOutput, Command, Flag } from "effect/cli"
@@ -210,8 +210,12 @@ const verify = Command.make(
     changed: Flag.Boolean("changed").pipe(Flag.withDefault(false)),
     base: Flag.String("base").pipe(Flag.optional),
     plan: Flag.Boolean("plan").pipe(Flag.withDefault(false)),
+    runner: Flag.String("runner").pipe(
+      Flag.optional,
+      Flag.withDescription("Absolute path to a trusted local adapter for isolated verification"),
+    ),
   },
-  ({ entry, target, all, json, clean, changed, base, plan }) =>
+  ({ entry, target, all, json, clean, changed, base, plan, runner }) =>
     report("verify", json, async () => {
       if (
         (clean && changed) ||
@@ -221,7 +225,13 @@ const verify = Command.make(
       ) {
         throw required("either --clean or --changed --base <gitref>")
       }
-      const options = { base: Option.getOrUndefined(base), plan }
+      if (Option.isSome(runner) && !isAbsolute(runner.value))
+        throw required("an absolute executable path for --runner")
+      const options = {
+        base: Option.getOrUndefined(base),
+        plan,
+        ...(Option.isSome(runner) && { runner: runner.value }),
+      }
       if (all) {
         if (Option.isSome(target)) throw required("either --all or --target, never both")
         const { verifyAll } = await import("./verify-all.ts")
@@ -238,6 +248,15 @@ const verify = Command.make(
     "Plan or verify a clean build against all scenarios or changes since a Git base",
   ),
 )
+
+const verifyRunner = Command.make("verify-runner", { entry }, ({ entry }) =>
+  Effect.gen(function* () {
+    const { serve } = yield* Effect.promise(() => import("./verify-runner.ts"))
+    const response = yield* Effect.promise(() => serve(resolve(entry)))
+    if (!response) process.exitCode = 1
+    yield* Console.log(response ?? '{"status":"failed"}')
+  }),
+).pipe(Command.withDescription("Execute one verification job from stdin on a prepared runner"))
 
 function compile(name: "build" | "zip") {
   return Command.make(name, output, ({ entry, target, outdir }) =>
@@ -333,6 +352,7 @@ const cli = Command.make("lapel").pipe(
     test,
     trace,
     verify,
+    verifyRunner,
     compile("build").pipe(Command.withDescription("Build an unpacked extension")),
     develop,
     compile("zip").pipe(Command.withDescription("Build and package a reproducible ZIP")),

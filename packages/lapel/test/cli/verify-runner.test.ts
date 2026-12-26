@@ -1,0 +1,339 @@
+import { expect, test } from "bun:test"
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempDisposableSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
+import { join } from "node:path"
+import { commitFixture } from "../../../../tests/agent-project.ts"
+import type { RunnerJob } from "../../src/cli/runner-protocol.ts"
+
+const cli = join(import.meta.dir, "../../src/cli/lapel.ts")
+const starter = join(import.meta.dir, "../../src/cli/starter")
+
+// Keep the adapter, its log and any replayed reply outside the source inventory.
+function fixture() {
+  const temp = mkdtempDisposableSync(join(import.meta.dir, "runner-"))
+  const cwd = join(temp.path, "project")
+  mkdirSync(cwd)
+  for (const name of ["resources.ts", "page.ts"]) copyFileSync(join(starter, name), join(cwd, name))
+  copyFileSync(join(starter, "scenario.ts"), join(cwd, "lapel.tests.ts"))
+  const entry = join(cwd, "extension.ts")
+  writeFileSync(
+    entry,
+    `
+    import { Extension } from "lapel"
+    import * as Browser from "lapel/browser"
+    import * as Chrome from "lapel/chrome"
+    import * as Firefox from "lapel/firefox"
+    import { Page } from "./resources.ts"
+    export const shortcut = Browser.Command("mark-page", {
+      description: "Outline the page",
+      shortcut: { default: "Ctrl+Shift+Y", mac: "Command+Shift+Y" },
+    }, Page.Mark)
+    export default Extension.make("Outline", {
+      name: "Outline", version: "1.0",
+      targets: [Chrome.Target(), Firefox.Target({
+        id: "outline@lapel.example", dataCollection: { required: ["none"] }
+      })]
+    }, shortcut)
+  `,
+  )
+  const runner = join(temp.path, "trusted adapter")
+  const log = join(temp.path, "jobs")
+  return {
+    [Symbol.dispose]: () => temp[Symbol.dispose](),
+    remove: () => temp.remove(),
+    cwd,
+    path: cwd,
+    runner,
+    saved: join(temp.path, "saved"),
+    jobs() {
+      return existsSync(log)
+        ? readFileSync(log, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+        : []
+    },
+    // A simulated response tests the CLI's evidence handling. No browser is launched.
+    adapter(script = "console.log(reply)") {
+      writeFileSync(
+        runner,
+        `#!${process.execPath}
+        import { appendFileSync } from "node:fs"
+        const job = await Bun.stdin.json().catch(() => null)
+        const args = process.argv.slice(2)
+        appendFileSync(${JSON.stringify(log)}, JSON.stringify({
+          job, args, cwd:process.cwd(), inherited:process.env.RUNNER_CANARY
+        })+"\\n")
+        const entry = ${JSON.stringify(entry)}
+        const reply = JSON.stringify({
+          job, status:"executed", platform:"linux",
+          browser:{target:job.target,version:"153.0",native:true},
+          receipts:[{
+            id:"mark-page", layer:"browser", revision:job.revision,
+            attempted:1, passed:1, failed:0, failedCases:[], stale:false,
+            scenarios:[{name:"OutlinePage", status:"passed", steps:[
+              {op:"page.open",mode:"fixture"},
+              {op:"page.expectAbsent",mode:"browser",probe:1},
+              {op:"keyboard.press",mode:"native",resource:"mark-page"},
+              {op:"page.expectAttached",mode:"browser",probe:1}
+            ]}]
+          }]
+        })
+        console.error("PRIVATE_RUNNER_LOG")
+        ${script}
+      `,
+        { mode: 0o700 },
+      )
+      return runner
+    },
+    verify(path: string, exitCode: number, ...args: string[]) {
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          cli,
+          "verify",
+          ...(args.includes("--changed") ? [] : ["--clean"]),
+          "--runner",
+          path,
+          "--json",
+          ...args,
+        ],
+        { cwd, env: { ...process.env, RUNNER_CANARY: "PRIVATE_CREDENTIAL" } },
+      )
+      const output = result.stdout.toString()
+      expect(result.stderr.toString()).toBe("")
+      expect(output).not.toContain("PRIVATE_")
+      expect(result.exitCode, output).toBe(exitCode)
+      return JSON.parse(output)
+    },
+  }
+}
+
+test("planning does not run the adapter, build a package or save a baseline", () => {
+  using p = fixture()
+  const before = readdirSync(p.cwd)
+  expect(p.verify(p.adapter(), 0, "--all", "--plan")).toMatchObject({
+    ok: true,
+    status: "planned",
+    results: ["chrome", "firefox"].map((target) => ({
+      target,
+      artifact: null,
+      browser: null,
+      receipts: [],
+    })),
+  })
+  expect(p.jobs()).toEqual([])
+  expect(readdirSync(p.cwd)).toEqual(before)
+})
+
+test("--all dispatches each target once and binds its proof to the local package", () => {
+  using p = fixture()
+  const report = p.verify(p.adapter(), 0, "--all")
+  expect(report).toMatchObject({ ok: true, status: "passed", targets: ["chrome", "firefox"] })
+  const calls = p.jobs()
+  expect(calls).toHaveLength(2)
+  expect(calls[0].job.id).not.toBe(calls[1].job.id)
+  expect(calls[0].job.artifactSha256).not.toBe(calls[1].job.artifactSha256)
+  for (const [i, target] of report.targets.entries()) {
+    const { job, args, cwd, inherited } = calls[i]
+    expect(cwd).not.toBe(p.cwd)
+    expect(inherited).toBeUndefined()
+    expect(args).toEqual([target])
+    expect(JSON.stringify(job)).not.toContain(p.cwd)
+    expect(job).toMatchObject({
+      protocol: 1,
+      target,
+      selection: [0],
+      revision: report.revision,
+      artifactSha256: report.results[i].artifact.sha256,
+      toolchain: { bun: Bun.version, lapelSha256: expect.stringMatching(/^[a-f0-9]{64}$/) },
+    })
+    expect(report.results[i]).toMatchObject({
+      target,
+      status: "passed",
+      runner: { platform: "linux", toolchain: job.toolchain },
+      receipts: [
+        {
+          status: "passed",
+          proof: { target, revision: job.revision, artifactSha256: job.artifactSha256 },
+        },
+      ],
+      evidence: [{ id: "mark-page", status: "passed", outcome: "page.expectAttached" }],
+    })
+  }
+})
+
+test("only the coordinator needs a Git base for a changed job", () => {
+  using p = fixture()
+  const commit = commitFixture(p, "extension.ts", "resources.ts", "page.ts", "lapel.tests.ts")
+  appendFileSync(join(p.cwd, "extension.ts"), "\n// changed")
+  const report = p.verify(p.adapter(), 0, "--changed", "--base", "HEAD")
+  expect(report.receipts[0].proof.base).toMatchObject({ commit, ref: "HEAD" })
+  const [call] = p.jobs()
+  expect(call.job.selection).toEqual([0])
+  expect(call.job.planSha256).toBe(Bun.SHA256.hash(JSON.stringify(report.plan), "hex"))
+  expect(JSON.stringify(call.job)).not.toContain(commit)
+})
+
+test("changing the workspace lockfile invalidates proof even without source drift", () => {
+  using p = fixture()
+  const lock = join(p.cwd, "..", "bun.lock")
+  writeFileSync(lock, "{}")
+  const report = p.verify(
+    p.adapter(`appendFileSync(${JSON.stringify(lock)}, "\\n"); console.log(reply)`),
+    1,
+    "--all",
+  )
+  expect(report.status).toBe("stale")
+  expect(report.results[0].receipts[0].stale).toBe(true)
+  expect(p.jobs()).toHaveLength(1)
+  expect(p.jobs()[0].job.toolchain.lockfileSha256).toBe(Bun.SHA256.hash("{}", "hex"))
+})
+
+test("a previous successful reply cannot be reused even for identical source and selection", () => {
+  using p = fixture()
+  const saved = JSON.stringify(p.saved)
+  p.verify(
+    p.adapter(`await Bun.write(${saved}, reply); console.log(reply)`),
+    0,
+    "--target",
+    "chrome",
+  )
+  const replay = p.verify(
+    p.adapter(`console.log(await Bun.file(${saved}).text())`),
+    1,
+    "--target",
+    "chrome",
+  )
+  expect(replay).toMatchObject({
+    ok: false,
+    status: "failed",
+    diagnostics: [{ code: "VerifyRunnerProtocol" }],
+    receipts: [],
+    evidence: [],
+  })
+  const [first, second] = p.jobs()
+  expect(second.job.id).not.toBe(first.job.id)
+  expect(second.job).toEqual({ ...first.job, id: second.job.id })
+})
+
+test("a source edit during a later job invalidates earlier proof across the whole matrix", () => {
+  using p = fixture()
+  const adapter = p.adapter(`
+    if (job.target === "firefox") appendFileSync(entry,"\\n// saved during verification")
+    console.log(reply)
+  `)
+  const report = p.verify(adapter, 1, "--all")
+  expect(report).toMatchObject({
+    ok: false,
+    status: "stale",
+    stale: true,
+    diagnostics: [{ code: "VerifyStale" }],
+    results: [
+      {
+        target: "chrome",
+        ok: false,
+        status: "stale",
+        receipts: [{ status: "stale", stale: true }],
+        evidence: [{ status: "stale" }],
+      },
+      { target: "firefox", ok: false, status: "stale" },
+    ],
+  })
+})
+
+test("a relative executable is rejected and an absent executable blocks verification", () => {
+  using p = fixture()
+  expect(p.verify("./adapter", 1)).toMatchObject({
+    ok: false,
+    phase: "parse",
+    code: "LAPEL_ARGUMENTS",
+    message: expect.stringContaining("absolute"),
+  })
+  expect(p.verify(p.runner, 1)).toMatchObject({
+    ok: false,
+    status: "blocked",
+    diagnostics: [{ code: "VerifyRunnerUnavailable", next: expect.stringContaining("--runner") }],
+  })
+})
+
+test.each([
+  ["blocked", "VerifyRunnerBlocked"],
+  ["failed", "VerifyRunnerFailed"],
+  ["stale", "VerifyStale"],
+] as const)("the runner can report %s without conferring proof", (status, code) => {
+  using p = fixture()
+  const adapter = p.adapter(`console.log(JSON.stringify({job,status:"${status}"}))`)
+  expect(p.verify(adapter, 1)).toMatchObject({
+    ok: false,
+    status,
+    diagnostics: [{ code, next: expect.stringMatching(/\S/) }],
+    browser: null,
+    receipts: [],
+    evidence: [],
+  })
+  expect(p.jobs()).toHaveLength(1)
+})
+
+test.each([
+  ["extra output", 'console.log("PRIVATE_DEBUG"); console.log(reply)'],
+  ["nonzero exit", "console.log(reply); process.exitCode = 3"],
+  ["oversized output", 'console.log(reply + " ".repeat(1024*1024))'],
+  ["mismatched OS", 'console.log(JSON.stringify({...JSON.parse(reply),platform:"darwin"}))'],
+] as const)("rejects %s without retrying or awarding partial credit", (_, script) => {
+  using p = fixture()
+  expect(p.verify(p.adapter(script), 1)).toMatchObject({
+    ok: false,
+    status: "failed",
+    diagnostics: [{ code: "VerifyRunnerProtocol", next: expect.stringMatching(/\S/) }],
+    browser: null,
+    receipts: [],
+    evidence: [],
+  })
+  expect(p.jobs()).toHaveLength(1)
+})
+
+test("verify-runner bounds stdin before project access and never echoes invalid input", () => {
+  // An empty directory makes a browser launch impossible, even on a matching host.
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "bad-job-"))
+  function submit(input: string, exitCode: number) {
+    const child = Bun.spawnSync([process.execPath, cli, "verify-runner"], {
+      cwd: temp.path,
+      stdin: Buffer.from(input),
+    })
+    expect(child.exitCode).toBe(exitCode)
+    expect(child.stderr.toString()).toBe("")
+    return JSON.parse(child.stdout.toString())
+  }
+
+  const hash = "a".repeat(64)
+  const job: RunnerJob = {
+    protocol: 1,
+    id: crypto.randomUUID(),
+    target: "chrome",
+    selection: [],
+    revision: hash,
+    declarations: hash,
+    inspectionSha256: hash,
+    artifactSha256: hash,
+    planSha256: hash,
+    toolchain: { bun: Bun.version, lapelSha256: hash, lockfileSha256: null },
+  }
+  const padded = JSON.stringify(job).padEnd(64 * 1024)
+  const accepted = submit(padded, 0)
+  expect(accepted.job).toEqual(job)
+  if (process.platform === "linux") expect(["stale", "failed"]).toContain(accepted.status)
+  else expect(accepted.status).toBe("blocked")
+
+  expect(submit(`${padded} `, 1)).toEqual({ status: "failed" })
+  expect(submit("PRIVATE_BROKEN", 1)).toEqual({ status: "failed" })
+  expect(readdirSync(temp.path)).toEqual([])
+})

@@ -17,16 +17,20 @@ import { type BrowserSession, needsNative, openBrowser } from "./browser-driver.
 import {
   changePlan,
   cleanPlan,
+  type Inspection,
   loadInspection,
   resolveBase,
   saveBaseline,
   type VerificationPlan,
 } from "./change-select.ts"
 import { assess, receiptGrade, receiptStatus, requirements, type Status } from "./proof.ts"
-import { Diagnostic, firefoxNativeSetup, safariSetup } from "./protocol.ts"
+import { Diagnostic, firefoxNativeSetup, safariSetup, type TestRef } from "./protocol.ts"
 import { digest, sourceRevision } from "./revision.ts"
+import { runAdapter } from "./runner-adapter.ts"
+import { groupTests } from "./runner-protocol.ts"
 import { safariNativeSetup } from "./safari/fixture.ts"
 import { runTests, type TestReceipt } from "./tests.ts"
+import { type RunnerInputs, runnerInputs } from "./verify-inputs.ts"
 
 const nextStep = {
   typecheck:
@@ -102,7 +106,19 @@ function compilerProgram(fileList: string, cwd: string) {
   }
 }
 
-async function extract(scratch: string, outdir: string, unpacked: string) {
+export function buildZip(entry: string, target: BrowserSession["target"], outdir: string) {
+  return run(dirname(entry), [
+    join(import.meta.dir, "lapel.ts"),
+    "zip",
+    entry,
+    "--target",
+    target,
+    "--outdir",
+    outdir,
+  ])
+}
+
+export async function extract(scratch: string, outdir: string, unpacked: string) {
   const archives = readdirSync(scratch).filter((name) => name.endsWith(".zip"))
   const [name] = archives
   if (!name || archives.length !== 1) throw new Error("Expected exactly one ZIP")
@@ -133,6 +149,35 @@ interface VerifyOptions {
   readonly target: TargetName
   readonly base: string | undefined
   readonly plan: boolean
+  readonly runner?: string
+  readonly inputs?: RunnerInputs
+}
+
+// A missing display blocks this fixture alone. Preserve earlier failures
+// and let later groups contribute their own receipts and evidence.
+function unavailable(browser: Pick<BrowserSession, "target" | "native">, layer: string) {
+  return browser.target !== "chrome" && layer === "toolbar" && !browser.native
+}
+
+export async function runGroup(
+  entry: string,
+  session: BrowserSession,
+  catalog: Inspection,
+  { id, layer }: TestRef,
+): Promise<TestReceipt> {
+  const { revision, tests, target } = catalog
+  if (unavailable(session, layer))
+    return {
+      id,
+      layer: "toolbar",
+      revision,
+      attempted: 0,
+      passed: 0,
+      failed: 0,
+      failedCases: [],
+      stale: false,
+    }
+  return runTests({ entry, revision, id, layer, target, session, tests })
 }
 
 interface VerifiedReceipt extends TestReceipt {
@@ -151,7 +196,10 @@ interface VerifiedReceipt extends TestReceipt {
 const chromeSetup =
   "Run lapel verify --clean --json on isolated Linux with Xvfb, xauth, xdotool, xclip and Playwright Chromium installed."
 
-export async function verify(entry: string, { base, target, plan: planOnly }: VerifyOptions) {
+export async function verify(
+  entry: string,
+  { base, target, plan: planOnly, runner, inputs: shared }: VerifyOptions,
+) {
   const nativeSetup = {
     chrome: chromeSetup,
     firefox: firefoxNativeSetup,
@@ -178,12 +226,15 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
   let phase: Check = "typecheck"
   let status: Status | "planned" = "failed"
   let stale = false
+  let execution: Awaited<ReturnType<typeof runAdapter>> | undefined
+  let inputs = shared
   using scratch = mkdtempDisposableSync(join(tmpdir(), "lapel-verify-"))
   const outdir = join(scratch.path, "bundle")
   const unpacked = join(scratch.path, "unpacked")
   try {
     let requireEntries: ReturnType<typeof compilerProgram> | undefined
     if (!planOnly) {
+      if (runner) inputs ??= await runnerInputs(entry)
       const config = join(root, "tsconfig.json")
       if (lstatSync(config, { throwIfNoEntry: false })) {
         const pkg = createRequire(entry).resolve("typescript/package.json")
@@ -214,15 +265,7 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
       } else checks.typecheck = "skipped-no-config"
 
       phase = "build"
-      await run(root, [
-        join(import.meta.dir, "lapel.ts"),
-        "zip",
-        entry,
-        "--target",
-        target,
-        "--outdir",
-        outdir,
-      ])
+      await buildZip(entry, target, outdir)
       checks.build = "passed"
       phase = "archive"
       artifact = await extract(scratch.path, outdir, unpacked)
@@ -266,19 +309,30 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
       if (!artifact) throw new Error("Missing archive")
       const selected = plan.affected.tests
       phase = target
-      await using session = await openBrowser(
-        target,
-        unpacked,
-        selected.some(needsNative),
-        catalog.menus,
-      )
-      if (session.target !== target || !session.version)
+      if (runner) {
+        if (
+          !inputs ||
+          inputs.revision !== revision ||
+          !inputs.targets.includes(target) ||
+          !isDeepStrictEqual(inputs, await runnerInputs(entry))
+        ) {
+          stale = true
+          throw new Error("Runner inputs changed")
+        }
+        execution = await runAdapter(runner, inputs, catalog, plan, artifact.sha256)
+        browser = execution.browser
+      }
+      await using session = runner
+        ? undefined
+        : await openBrowser(target, unpacked, selected.some(needsNative), catalog.menus)
+      if (session)
+        browser = { target: session.target, version: session.version, native: session.native }
+      if (browser?.target !== target || !browser.version)
         throw new Error("Browser identity mismatch")
-      browser = { target, version: session.version, native: session.native }
       checks[target] = "passed"
       const proof = {
         target,
-        browserVersion: session.version,
+        browserVersion: browser.version,
         revision,
         catalogSha256,
         artifactSha256: artifact.sha256,
@@ -286,8 +340,7 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
       }
 
       phase = "scenarios"
-      const groups = Map.groupBy(selected, ({ id, layer }) => JSON.stringify([id, layer]))
-      for (const group of groups.values()) {
+      for (const group of groupTests(selected).values()) {
         const first = group[0]
         if (!first) throw new Error("Empty test group")
         if (sourceRevision(entry) !== revision) {
@@ -295,29 +348,11 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
           break
         }
         const { id, layer } = first
-        // A missing display blocks this fixture alone. Preserve earlier failures
-        // and let later groups contribute their own receipts and evidence.
-        const blocked = target !== "chrome" && layer === "toolbar" && !session.native
-        const receipt: TestReceipt = blocked
-          ? {
-              id,
-              layer: "toolbar",
-              revision,
-              attempted: 0,
-              passed: 0,
-              failed: 0,
-              failedCases: [],
-              stale: false,
-            }
-          : await runTests({
-              entry,
-              revision,
-              id,
-              layer,
-              target,
-              session,
-              tests: catalog.tests,
-            })
+        const blocked = unavailable(browser, layer)
+        const receipt = session
+          ? await runGroup(entry, session, catalog, first)
+          : execution?.receipts[receipts.length]
+        if (!receipt) throw new Error("Missing runner result")
         const status = blocked ? "blocked" : receiptStatus(receipt, group, revision)
         receipts.push({
           ...receipt,
@@ -358,7 +393,9 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
         diagnostics.push(...assessment.diagnostics)
         phase = "catalog"
         try {
-          stale = !isDeepStrictEqual(catalog, await loadInspection(entry, target))
+          stale =
+            !isDeepStrictEqual(catalog, await loadInspection(entry, target)) ||
+            (!!inputs && !shared && !isDeepStrictEqual(inputs, await runnerInputs(entry)))
         } catch {
           stale = true
         }
@@ -374,6 +411,8 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
     status =
       code === "LAPEL_FIREFOX_DISPLAY" ||
       code === "LAPEL_DRIVER_UNAVAILABLE" ||
+      code === "VerifyRunnerUnavailable" ||
+      code === "VerifyRunnerBlocked" ||
       code === "VerifyBase" ||
       code === "VerifyBasePath"
         ? "blocked"
@@ -405,7 +444,7 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
       code: "VerifyStale",
       phase: "verify",
       message:
-        "Sources, registrations or the Git base changed or became unreadable during verification.",
+        "Sources, registrations, runner inputs or the Git base changed or became unreadable during verification.",
       next: `Run lapel verify --target ${target} --clean --json on a stable revision.`,
     })
   }
@@ -423,6 +462,13 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
     checks,
     artifact,
     browser,
+    ...(execution && {
+      runner: {
+        platform: execution.platform,
+        toolchain: execution.job.toolchain,
+        jobId: execution.job.id,
+      },
+    }),
     receipts: stale
       ? receipts.map((receipt) => ({ ...receipt, stale: true, status: "stale" }))
       : receipts,

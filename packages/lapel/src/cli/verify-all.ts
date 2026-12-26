@@ -1,34 +1,17 @@
 import { isDeepStrictEqual } from "node:util"
-import { Schema } from "effect"
 import { resolveBase } from "./baseline.ts"
-import { Diagnostic, DiagnosticFields, TestTargets } from "./protocol.ts"
-import { projectReport } from "./report.ts"
-import { Revision } from "./trace-protocol.ts"
+import { Diagnostic } from "./protocol.ts"
 import { verify } from "./verify.ts"
-
-const Matrix = Schema.Struct({
-  revision: Revision,
-  declarations: Revision,
-  targets: TestTargets,
-})
-
-async function matrix(entry: string) {
-  const result = await projectReport("targets", entry)
-  if (!result.ok) {
-    // This pass only reads declarations. A bad definition is not a Chrome failure.
-    const { target: _, ...fields } = Schema.decodeUnknownSync(DiagnosticFields)(result)
-    throw new Diagnostic(fields)
-  }
-  return Schema.decodeUnknownSync(Matrix)(result)
-}
+import { matrix, toolchain } from "./verify-inputs.ts"
 
 // Keep the browser processes sequential. Each target retains its own archive,
 // diagnostics and scenario evidence. A changed input invalidates the whole set.
 export async function verifyAll(
   entry: string,
-  options: Omit<Parameters<typeof verify>[1], "target">,
+  options: Omit<Parameters<typeof verify>[1], "target" | "inputs">,
 ) {
   const first = await matrix(entry)
+  const tools = options.runner && !options.plan ? toolchain(entry) : undefined
   const { targets, revision } = first
   const results: Awaited<ReturnType<typeof verify>>[] = []
   const diagnostics: Diagnostic["fields"][] = []
@@ -44,7 +27,11 @@ export async function verifyAll(
   }
   if (!diagnostics.length)
     for (const target of targets) {
-      const result = await verify(entry, { ...options, target })
+      const result = await verify(entry, {
+        ...options,
+        target,
+        ...(tools && { inputs: { ...first, toolchain: tools } }),
+      })
       results.push(result)
       stale =
         result.stale ||
@@ -54,6 +41,7 @@ export async function verifyAll(
       try {
         stale ||=
           !isDeepStrictEqual(first, await matrix(entry)) ||
+          (!!tools && !isDeepStrictEqual(tools, toolchain(entry))) ||
           (options.base !== undefined && commit !== resolveBase(entry, options.base))
       } catch {
         stale = true
@@ -64,7 +52,8 @@ export async function verifyAll(
     diagnostics.push({
       code: "VerifyStale",
       phase: "verify",
-      message: "Sources, declared targets or the Git base changed during verification.",
+      message:
+        "Sources, declared targets, runner inputs or the Git base changed during verification.",
       next: "Run lapel verify --all on a stable revision.",
     })
   const status = stale

@@ -26,6 +26,23 @@ Running `bun lapel verify --all` is shorthand for `bun lapel verify --all --clea
 
 To exercise these commands on a disposable Markdown It copy, run `bun run test:firefox` at the repository root. The Linux runner checks that Safari is blocked alongside two passing browsers. It then limits the disposable copy to Chrome and Firefox to verify a clean run and a real source edit against a temporary Git baseline.
 
+## Verify on prepared runners
+
+Use `--runner` to give a trusted executable responsibility for reaching isolated browsers. Prepare matching copies of the project and its dependencies first. For example, provision the [offline Linux image](browser-tests.md#run-your-own-project-in-docker) with a disposable copy of your project and the same Lapel package. Run these commands from the original project.
+
+```sh
+bun lapel verify --all --runner /absolute/path/to/adapter --json
+bun lapel verify --target firefox --changed --base HEAD --runner /absolute/path/to/adapter --json
+```
+
+Lapel calls the executable once per target with the target name as its only argument. It starts in `/` with `PATH=/usr/bin:/bin`. Use absolute executable paths in the adapter. Forward stdin to `bun lapel verify-runner [entry]` in the prepared project. Forward only its stdout and exit status back to Lapel. Keep logs on stderr. The adapter owns isolation, project preparation and teardown. `--plan` never calls the adapter. See the [Safari verification guide](safari-verification.md) for an adapter spanning Linux and macOS.
+
+The coordinator typechecks, builds and selects tests, including any Git comparison. Each job carries a fresh ID, digests of inputs and an ordered list of catalog indexes. It sends no project source or credentials. The runner checks the declared targets, source revision, inspected graph, permissions, tests, Bun version, Lapel source and nearest lockfile against the request. It independently builds and checks the same production ZIP before installing it. Chrome and Firefox jobs require Linux. The runner needs no Git history. Keep dependencies identical even if the project has no lockfile.
+
+The runner returns raw receipts. The coordinator checks their identity, order and operations and computes the grades and verdict locally. A job ID protects against accidental replay. The adapter and runner remain trusted and could fabricate observations. Use only a runner you control.
+
+The exchange accepts one JSON request up to 64 KiB and one JSON reply up to 1 MiB within three minutes. Exit zero means the runner returned a structured result, including a possible failure. A malformed reply, unexpected stdout, nonzero exit or timeout fails verification. Lapel discards stderr and never retries a job or falls back to a local browser. Inspect the isolated session before repeating an interrupted action.
+
 ## Read a result
 
 Read `status` before treating any result as proof. A successful plan exits zero with `ok: true` and `status: "planned"`. Planning evaluates your current project and its test declarations. It does not typecheck, package, start a browser or run the cases.
