@@ -43,9 +43,11 @@ export async function chooseMenu(target: Locator, kind: "page" | "selection") {
 }
 
 export async function expectClipboard(page: Page, expected: string) {
-  await page.waitForFunction(
-    async (text) => (await navigator.clipboard.readText()) === text,
-    expected,
-    { timeout: 5000, polling: 100 },
-  )
+  // Resolve each browser read before comparing. A pending Promise is itself truthy.
+  let actual: string | undefined
+  await waitFor("clipboard text", async () => {
+    actual = await page.evaluate(() => navigator.clipboard.readText())
+    return actual === expected
+  })
+  assert.equal(actual, expected)
 }
