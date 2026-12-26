@@ -36,6 +36,14 @@ async function bundle(files: Map<string, string>, file: string, source: string, 
     entrypoints: [entry],
     files: { [entry]: source },
     target: "browser",
+    // Effect UI selects its development and hot-reload hooks by import condition.
+    conditions: ["production"],
+    define: {
+      "process.env.NODE_ENV": JSON.stringify("production"),
+      ...(scriptId === undefined
+        ? {}
+        : { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) }),
+    },
     minify: true,
     metafile: true,
     ...(scriptId === undefined
@@ -43,7 +51,6 @@ async function bundle(files: Map<string, string>, file: string, source: string, 
       : {
           format: "iife" as const,
           // Chrome injects a classic script. Guard even the imported modules' initializers.
-          define: { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) },
           banner: `{const key = Symbol.for(${JSON.stringify(`lapel:loaded:${scriptId}`)}); if (!globalThis[key]) {`,
           footer: "globalThis[key] = true; }}",
         }),

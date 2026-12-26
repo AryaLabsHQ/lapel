@@ -34,6 +34,9 @@ test("a popup can be the only route to a document action", async () => {
   const script = await Bun.file(join(outdir, "popup.js")).text()
   expect(script).not.toContain("private page implementation")
   expect(script).not.toContain(import.meta.dir)
+  // Effect UI 4.2's devOn and hotOn expose diagnostics, state capture and window hooks.
+  const developmentHooks = ["two siblings share the key", "effect/ui/hot", "effect/ui/devtools"]
+  expect(developmentHooks.filter((marker) => script.includes(marker))).toEqual([])
   const content = await Bun.file(join(outdir, "content/Page.js")).text()
   expect(content).toContain("private page implementation")
   expect(content).not.toContain("effect/ui/Command")
