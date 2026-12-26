@@ -1,20 +1,35 @@
 import assert from "node:assert/strict"
-import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempDisposableSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { launchBrowser } from "../../src/cli/dev/index.ts"
 
 const root = resolve(import.meta.dir, "../../../..")
-const cli = join(root, "node_modules/.bin/lapel")
-using temp = mkdtempDisposableSync(join(root, ".lapel-project-"))
-const project = join(temp.path, "shortcut")
-const run = (...args: string[]) => {
-  const result = Bun.spawnSync([process.execPath, cli, ...args])
+using temp = mkdtempDisposableSync(join(tmpdir(), "lapel-external-"))
+const parent = join(temp.path, "nested", "projects")
+mkdirSync(parent, { recursive: true })
+const alias = join(temp.path, "alias")
+symlinkSync(parent, alias)
+const run = (cwd: string, ...args: string[]) => {
+  const result = Bun.spawnSync([process.execPath, ...args], { cwd })
   assert.equal(result.exitCode, 0, result.stderr.toString())
   return result.stdout.toString().trim()
 }
-run("create", project)
+run(root, "create-lapel", join(alias, "shortcut"))
+const project = realpathSync(join(alias, "shortcut"))
+run(project, "install", "--ignore-scripts")
+run(project, "run", "typecheck")
+const cli = join(project, "node_modules/.bin/lapel")
 const entry = join(project, "extension.ts")
-const child = Bun.spawn([process.execPath, cli, "dev", entry, "--headless"], {
+const child = Bun.spawn([process.execPath, cli, "dev", "--headless"], {
+  cwd: project,
   stdout: "pipe",
   stderr: "inherit",
 })
@@ -41,7 +56,7 @@ try {
   child.kill("SIGTERM")
   await child.exited
 }
-const archive = run("zip", entry).replace(/^Packaged /, "")
+const archive = run(project, cli, "zip").replace(/^Packaged /, "")
 const unpacked = join(temp.path, "unpacked")
 await new Bun.Archive(Bun.file(archive)).extract(unpacked)
 await using context = await launchBrowser(true)

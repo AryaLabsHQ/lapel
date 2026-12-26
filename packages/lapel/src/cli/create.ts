@@ -5,10 +5,11 @@ import {
   mkdirSync,
   mkdtempDisposableSync,
   readdirSync,
+  realpathSync,
   renameSync,
   writeFileSync,
 } from "node:fs"
-import { dirname, join, relative, resolve } from "node:path"
+import { basename, dirname, join, relative, resolve } from "node:path"
 import { Console, Effect } from "effect"
 import { Argument, CliError, Command } from "effect/cli"
 import framework from "../../package.json" with { type: "json" }
@@ -21,6 +22,8 @@ function scaffold(directory: string) {
   }
   const parent = dirname(root)
   mkdirSync(parent, { recursive: true })
+  const destination = join(realpathSync(parent), basename(root))
+  const frameworkDir = realpathSync(join(import.meta.dir, "../.."))
   using stage = mkdtempDisposableSync(join(parent, ".lapel-create-"))
   const project = join(stage.path, "project")
   mkdirSync(project)
@@ -31,7 +34,7 @@ function scaffold(directory: string) {
     scripts: { typecheck: "tsc --noEmit" },
     dependencies: {
       effect: framework.devDependencies.effect,
-      lapel: `file:${relative(root, resolve(import.meta.dir, "../.."))}`,
+      lapel: `file:${relative(destination, frameworkDir)}`,
     },
     devDependencies: {
       "@types/bun": "1.5.0",

@@ -12,7 +12,7 @@ bun lapel inspect
 bun lapel build
 ```
 
-The starter toggles an outline around the active page with Ctrl+Shift+Y or Command+Shift+Y on macOS. Its `package.json` points to the local framework with a relative `file:` dependency. Keep the checkout available. If you move either folder, update that path and run `bun install` again.
+The starter toggles an outline around the active page with Ctrl+Shift+Y or Command+Shift+Y on macOS. Its `package.json` points to the local framework with a relative `file:` dependency. Lapel resolves symbolic links before computing that path. Keep the checkout available. If you move either folder, update the dependency and run `bun install` again.
 
 The local binaries are `lapel` and `create-lapel`. Running `bun create-lapel ../page-outline` is equivalent to the create command above. Choose a new or empty destination. Lapel refuses to replace existing work.
 
@@ -42,7 +42,7 @@ Open a regular web page in the new browser window and try the shortcut. Edit the
 
 Each rebuild uses a fresh Bun process. An unsuccessful build reports the error and keeps watching. When the next build succeeds, Chrome reloads the same extension and retains extension storage. Watch covers the entry directory and its descendants, excluding the output, dependencies, Git and Lapel work files. Restart development after editing an imported file outside that tree.
 
-Use `--headless` for an unattended browser. Closing the browser or pressing Ctrl+C ends the session and discards its temporary profile. Your normal Chrome profile stays separate.
+Use `--headless` for an unattended browser. Development enables the Chromium sandbox in both modes. If Chrome rejects a reload, Lapel reports the error and watches for your next edit. Closing the browser or pressing Ctrl+C ends the session and discards its temporary profile. Your normal Chrome profile stays separate.
 
 ## Build and package
 
@@ -51,7 +51,9 @@ bun lapel build
 bun lapel zip
 ```
 
-Build creates an unpacked Manifest V3 extension in `dist/`. For static files, put only distributable assets in `public/`. A file at `public/images/logo.png` appears at `images/logo.png`. Hidden files are skipped. Symbolic links, special files and collisions with generated output fail the build. Programmatic builds opt in with `build(extension, { outdir: "dist", publicDir: "public" })`.
+Build creates an unpacked Manifest V3 extension in `dist/`. For static files, put only distributable assets in `public/`. A file at `public/images/logo.png` appears at `images/logo.png`. Hidden files are skipped. Symbolic links, special files and collisions with generated output fail the build. Match directory casing across all targets. For example, if Lapel generates `content/Page.js`, use `public/content/logo.png`. A capitalized `Content` directory would produce different results on different filesystems.
+
+Programmatic builds opt in with `build(extension, { outdir: "dist", publicDir: "public" })`.
 
 Keep output separate from your sources. Lapel replaces an intact generated directory on successful builds, removing stale files. The hidden `.lapel` file records the generated paths and hashes. If you add or edit output files, move your work aside or choose a fresh `--outdir` before rebuilding.
 

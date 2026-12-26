@@ -5,9 +5,12 @@ import {
   mkdtempDisposableSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 const root = resolve(import.meta.dir, "../../../..")
@@ -27,17 +30,27 @@ test("create in an empty working directory preserves the directory itself", () =
   expect(existsSync(join(temp.path, "extension.ts"))).toBe(true)
 })
 
-test("the local binaries create a clean project and package the inspected plan", async () => {
+test("create resolves the private dependency from the physical directory of an external project", () => {
+  using temp = mkdtempDisposableSync(join(tmpdir(), "lapel-starter-"))
+  const parent = join(temp.path, "nested", "physical", "parent")
+  mkdirSync(parent, { recursive: true })
+  const alias = join(temp.path, "short")
+  symlinkSync(parent, alias)
+  run(root, [cli, "create", join(alias, "project")])
+  const project = join(parent, "project")
+  const { dependencies } = JSON.parse(readFileSync(join(project, "package.json"), "utf8"))
+  const dependency = resolve(realpathSync(project), dependencies.lapel.replace(/^file:/, ""))
+  expect(dependency).toBe(realpathSync(join(root, "packages/lapel")))
+})
+
+test("the local binaries create a project and package the inspected plan", async () => {
   using temp = mkdtempDisposableSync(join(root, ".lapel-project-"))
   const project = join(temp.path, "My Extension")
   run(root, [join(root, "node_modules/.bin/create-lapel"), project])
   expect(run(root, [cli, "create", project], 1)).toContain("Refusing to replace")
-  run(project, ["install", "--ignore-scripts"])
-  run(project, ["run", "typecheck"])
-  const local = "./node_modules/.bin/lapel"
-  const inspect = run(project, [local, "inspect"])
+  const inspect = run(project, [cli, "inspect"])
   expect(inspect).toContain("activeTab  mark-page → invoke → Page/Mark")
-  const graph = JSON.parse(run(project, [local, "inspect", "--json"]))
+  const graph = JSON.parse(run(project, [cli, "inspect", "--json"]))
   const outdir = join(project, "dist")
   expect(existsSync(outdir)).toBe(false)
   const assets = join(project, "public")
@@ -45,9 +58,9 @@ test("the local binaries create a clean project and package the inspected plan",
   const icon = Buffer.from([0, 255, 1, 2])
   writeFileSync(join(assets, "icon.png"), icon)
   writeFileSync(join(assets, ".env"), "hidden")
-  run(project, [local, "build"])
+  run(project, [cli, "build"])
   expect(JSON.parse(readFileSync(join(outdir, "manifest.json"), "utf8"))).toEqual(graph.manifest)
-  const zip = run(project, [local, "zip"])
+  const zip = run(project, [cli, "zip"])
     .trim()
     .replace(/^Packaged /, "")
   const bytes = readFileSync(zip)
@@ -64,10 +77,10 @@ test("the local binaries create a clean project and package the inspected plan",
   expect(await files.get("manifest.json")?.text()).toBe(
     readFileSync(join(outdir, "manifest.json"), "utf8"),
   )
-  expect(run(project, [local, "zip"]).trim()).toBe(`Packaged ${zip}`)
+  expect(run(project, [cli, "zip"]).trim()).toBe(`Packaged ${zip}`)
   expect(readFileSync(zip)).toEqual(bytes)
   writeFileSync(zip, "edited")
-  expect(run(project, [local, "zip"], 1)).toContain("Refusing to overwrite")
+  expect(run(project, [cli, "zip"], 1)).toContain("Refusing to overwrite")
   expect(readFileSync(zip, "utf8")).toBe("edited")
 }, 20000)
 
