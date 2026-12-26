@@ -75,7 +75,7 @@ try {
       assert.equal(update.baseline, initial.revision)
       assert.notEqual(update.revision, initial.revision)
       assert.equal(inspect().manifest.name, "New Outline")
-      assert.deepEqual(changed().affected, { ids: [], permissions: [], tests: [] })
+      assert.deepEqual(changed().affected, { ids: [], actions: [], permissions: [], tests: [] })
       const fresh = JSON.parse(run(project, cli, "check", "--json"))
       assert.equal(fresh.planOrigin, "fresh")
       assert.equal(fresh.revision, update.revision)

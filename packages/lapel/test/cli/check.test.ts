@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempDisposableSync,
   readdirSync,
+  readFileSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -76,6 +77,63 @@ test("reports edits, affected callers and registered tests from the last good ch
   expect(edited.affected.tests).toEqual([
     { id: "mark-page", layer: "story", file: "lapel.tests.ts" },
   ])
+})
+
+test("a new shortcut reports the reused action and its own missing browser proof", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  cpSync(starter, temp.path, { recursive: true })
+  const check = () => run(temp.path, ["check", "--changed"])
+  const path = join(temp.path, "extension.ts")
+  const source = readFileSync(path, "utf8")
+  writeFileSync(
+    join(temp.path, "lapel.tests.ts"),
+    `
+    import { Effect } from "effect"
+    import { play } from "lapel/testing"
+    export default [play("Page/Mark",import.meta.url,Effect.void)]
+  `,
+  )
+  check()
+  const extra = `
+    import { Effect } from "effect"
+    const again = Chrome.Command(
+      "mark-again",
+      { description: "Another shortcut", shortcut: { default: "Ctrl+Shift+U" } },
+      Page.Mark,
+    )
+  `
+  writeFileSync(path, extra + source.replace(", shortcut)", ", Effect.all([shortcut, again]))"))
+  const report = check()
+  expect(report.resources).toEqual({ added: ["mark-again"], removed: [] })
+  expect(report.affected.actions).toEqual(["Page/Mark"])
+  expect(report.affected.tests).toEqual([
+    { id: "Page/Mark", layer: "play", file: "lapel.tests.ts" },
+  ])
+  expect(report.coverage.unverifiedTriggers).toContain("mark-again")
+  expect(report.coverage.missingChrome).toContain("mark-again")
+  expect(report.permissions).toEqual({ added: [], removed: [] })
+  expect(check().coverage).toEqual({ unverifiedTriggers: [], missingChrome: [] })
+
+  // Even a popup scenario carrying the shortcut's id never presses the key.
+  const catalog = join(temp.path, "lapel.tests.ts")
+  const tests = readFileSync(catalog, "utf8")
+  writeFileSync(
+    catalog,
+    `
+    import { chrome } from "lapel/testing"
+    export default [chrome("mark-again", import.meta.url, {
+      html: "<p>Page</p>", click: "button", expect: {selector: "pre", text: "Page"}
+    })]
+  `,
+  )
+  const registered = check()
+  expect(registered.coverage.missingChrome).not.toContain("mark-again")
+  expect(registered.coverage.unverifiedTriggers).toContain("mark-again")
+  writeFileSync(catalog, tests)
+  writeFileSync(path, source)
+  const removed = check()
+  expect(removed.resources).toEqual({ added: [], removed: ["mark-again"] })
+  expect(removed.coverage.unverifiedTriggers).not.toContain("mark-again")
 })
 
 test("a rejected plan cannot hide later resource or permission removals", () => {

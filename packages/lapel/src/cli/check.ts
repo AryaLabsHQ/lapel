@@ -8,6 +8,7 @@ import { digest, snapshot } from "./revision.ts"
 
 const Node = Schema.Struct({
   id: Schema.String,
+  type: Schema.String,
   definition: Schema.optionalKey(Schema.String),
   implementation: Schema.optionalKey(Schema.String),
   uses: Schema.Array(Schema.String),
@@ -86,13 +87,55 @@ function impact(before: Baseline | null, after: Baseline) {
     }
   }
   for (const id of ids) for (const caller of callers.get(id) ?? []) ids.add(caller)
+  // Rerun an existing action when a shortcut or menu starts targeting it.
+  // Do this after traversing callers so unrelated triggers stay out of the result.
+  const actions = new Set(nodes.filter((node) => node.type === "Action").map((node) => node.id))
+  const native = (node: typeof Node.Type) =>
+    node.type === "Chrome.Command" || node.type === "Chrome.ContextMenu"
+  for (const node of nodes) {
+    if (!native(node) || !ids.has(node.id)) continue
+    for (const id of node.uses) if (actions.has(id)) ids.add(id)
+  }
+
+  const affected = after.nodes.filter((node) => ids.has(node.id))
+  const registered = new Set(
+    after.tests.filter((test) => test.layer === "chrome").map((test) => test.id),
+  )
+  const resources = (graph: Baseline | null) =>
+    (graph?.nodes ?? []).filter((node) => node.type !== "Capability" && node.type !== "Binding")
   const added = after.permissions.filter((name) => !before?.permissions.includes(name))
   const removed = before?.permissions.filter((name) => !after.permissions.includes(name)) ?? []
   return {
     baseline: before?.revision ?? null,
     changed,
+    resources: {
+      added: resources(after)
+        .filter(({ id }) => !old.has(id))
+        .map(({ id }) => id)
+        .sort(),
+      removed: resources(before)
+        .filter(({ id }) => !current.has(id))
+        .map(({ id }) => id)
+        .sort(),
+    },
+    coverage: {
+      // A browser registration drives a popup click. Even a matching id cannot
+      // establish delivery by Chrome's native command or context menu.
+      unverifiedTriggers: affected
+        .filter(native)
+        .map(({ id }) => id)
+        .sort(),
+      missingChrome: affected
+        .filter(
+          (node) =>
+            (native(node) || node.type === "Chrome.PopupCommand") && !registered.has(node.id),
+        )
+        .map(({ id }) => id)
+        .sort(),
+    },
     affected: {
       ids: [...ids].sort(),
+      actions: [...ids].filter((id) => actions.has(id)).sort(),
       tests: after.tests.filter((test) => unknown || ids.has(test.id)),
       permissions: unique([
         ...added,
@@ -148,8 +191,9 @@ export function check({ entry, incremental, source, inspection, session, origin 
   const after: Baseline = {
     version: schemaVersion,
     ...source,
-    nodes: graph.map(({ id, definition, implementation, uses, permissions }) => ({
+    nodes: graph.map(({ id, type, definition, implementation, uses, permissions }) => ({
       id,
+      type,
       ...(definition && { definition }),
       ...(implementation && { implementation }),
       uses: unique(uses.map(({ id }) => id)),

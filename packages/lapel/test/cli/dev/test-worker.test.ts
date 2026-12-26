@@ -30,7 +30,7 @@ function project(body: string) {
     ok: true,
     revision: sourceRevision(entry),
     permissions: {},
-    nodes: [{ id, permissions: [], uses: [] }],
+    nodes: [{ id, type: "Chrome.PopupCommand", permissions: [], uses: [] }],
     tests: [{ id, layer: command.layer, file }],
   }
   const workers = new TestWorkers(entry, join(temp.path, "dist"))
