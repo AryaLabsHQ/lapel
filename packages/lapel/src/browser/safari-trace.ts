@@ -15,7 +15,7 @@ declare const browser: {
 }
 
 function observe(data: Observation["data"]): Observation {
-  return { _tag: "lapel/SafariObservation", time: performance.timeOrigin + performance.now(), data }
+  return { _tag: "lapel/SafariObservation", time: Date.now(), data }
 }
 
 // An isolated content world never receives the session key or contacts loopback.

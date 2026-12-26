@@ -364,6 +364,9 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
         }
         if (!stale) saveBaseline(entry, target, catalog)
       }
+      // Leaving this block disposes the browser. A teardown failure belongs
+      // to the driver, even after a successful catalog refresh.
+      phase = target
     }
   } catch (error) {
     const code = error instanceof Diagnostic ? error.fields.code : undefined

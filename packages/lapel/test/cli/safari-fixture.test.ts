@@ -77,7 +77,8 @@ test("only same-extension content metadata travels through the authenticated Saf
       browser: { runtime },
       atob,
       crypto,
-      performance,
+      // Simulate a monotonic clock paused during sleep while wall time advanced.
+      performance: { timeOrigin: Date.now() - 60_000, now: () => 0 },
       TextEncoder,
       root,
       child,

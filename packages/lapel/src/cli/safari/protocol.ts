@@ -2,10 +2,18 @@ import { isAbsolute } from "node:path"
 import { Schema } from "effect"
 
 const isReply = Schema.is(Schema.Struct({ value: Schema.Unknown }))
-const Identifier = Schema.String.check(Schema.isPattern(/^[\w-][\w.@-]*$/))
-const isIdentifier = Schema.is(Identifier)
+const isExpired = Schema.is(
+  Schema.Struct({ value: Schema.Struct({ error: Schema.Literal("invalid session id") }) }),
+)
+// Safari returns the extension ID as a URL segment, including the escaped
+// space in its unsigned suffix. Re-encoding it would send a different ID.
+const ExtensionId = Schema.String.check(Schema.isPattern(/^[\w-][\w.-]*(?:%20\(UNSIGNED\))?$/))
+const isInstall = Schema.is(Schema.Struct({ extension: ExtensionId }))
 const isSession = Schema.is(
-  Schema.Struct({ sessionId: Identifier, capabilities: Schema.optional(Schema.Unknown) }),
+  Schema.Struct({
+    sessionId: Schema.String.check(Schema.isPattern(/^[\w-][\w.@-]*$/)),
+    capabilities: Schema.optional(Schema.Unknown),
+  }),
 )
 const isDesktopSafari = Schema.is(
   Schema.Struct({
@@ -24,9 +32,11 @@ export type Safari = Awaited<ReturnType<typeof connectSafari>>
 export async function connectSafari(endpoint: string, lifetime?: AbortSignal) {
   const port = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/?$/.exec(endpoint)?.[1]
   if (!port || Number(port) > 65535) throw new Error("Expected a local SafariDriver endpoint")
+  let expired = false
 
   async function request(method: Method, path: string, body?: unknown) {
     if (lifetime?.aborted) throw new Error("SafariDriver exited")
+    if (expired) throw new Error("SafariDriver session ended")
     const timeout = AbortSignal.timeout(method === "DELETE" ? 3000 : 15000)
     const signal = lifetime ? AbortSignal.any([lifetime, timeout]) : timeout
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
@@ -46,14 +56,24 @@ export async function connectSafari(endpoint: string, lifetime?: AbortSignal) {
     if (signal.aborted)
       throw new Error(lifetime?.aborted ? "SafariDriver exited" : "SafariDriver command timed out")
     if (!response) throw new Error("SafariDriver connection failed")
-    if (!response.ok) throw new Error(`SafariDriver command failed (HTTP ${response.status})`)
+    if (!response.ok) {
+      if (isExpired(reply)) expired = true
+      throw new Error(`SafariDriver command failed (HTTP ${response.status})`)
+    }
     if (!isReply(reply)) throw new Error("Malformed SafariDriver response")
     return reply.value
   }
 
   async function remove(path: string) {
-    if ((await request("DELETE", path)) !== null)
-      throw new Error("Malformed SafariDriver deletion response")
+    // Closing the last window or interrupting the process group can end the
+    // session before or during cleanup. Nothing remains to delete in that case.
+    if (expired || lifetime?.aborted) return
+    try {
+      if ((await request("DELETE", path)) !== null)
+        throw new Error("Malformed SafariDriver deletion response")
+    } catch (error) {
+      if (!expired && !lifetime?.aborted) throw error
+    }
   }
 
   const session = await request("POST", "/session", {
@@ -82,19 +102,19 @@ export async function connectSafari(endpoint: string, lifetime?: AbortSignal) {
     },
     async install(path: string) {
       if (!isAbsolute(path)) throw new Error("Expected an absolute Safari extension path")
-      const id = await send("POST", "/webextension", { type: "path", path })
-      if (!isIdentifier(id)) throw new Error("Invalid Safari extension ID")
-      return id
+      const installed = await send("POST", "/webextension", { type: "path", path })
+      if (!isInstall(installed)) throw new Error("Invalid Safari extension ID")
+      return installed.extension
     },
     async uninstall(id: string) {
       if (closed) throw new Error("SafariDriver session closed")
-      if (!isIdentifier(id)) throw new Error("Invalid Safari extension ID")
+      if (!Schema.is(ExtensionId)(id)) throw new Error("Invalid Safari extension ID")
       await remove(`${prefix}/webextension/${id}`)
     },
     async [Symbol.asyncDispose]() {
       if (closed) return
       closed = true
-      if (!lifetime?.aborted) await remove(prefix)
+      await remove(prefix)
     },
   }
 }

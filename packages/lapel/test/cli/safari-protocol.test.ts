@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { connectSafari } from "../../src/cli/safari/protocol.ts"
 
-const capabilities = { browserName: "Safari", browserVersion: "27.0.1", platformName: "macOS" }
+const capabilities = { browserName: "Safari", browserVersion: "27.3", platformName: "macOS" }
 const session = { sessionId: "session-1", capabilities }
 const value = (value: unknown) => Response.json({ value })
 
@@ -26,7 +26,7 @@ test("Safari uses a desktop Classic session for install, page commands and teard
       case "POST /session":
         return value(session)
       case "POST /session/session-1/webextension":
-        return value("example.id")
+        return value({ extension: "com.apple.Safari.UnpackedExtensions.ABC123%20(UNSIGNED)" })
       case "GET /session/session-1/url":
         return value("about:blank")
       case "POST /session/session-1/execute/sync":
@@ -36,10 +36,10 @@ test("Safari uses a desktop Classic session for install, page commands and teard
     }
   })
   await using safari = await connectSafari(mock.endpoint)
-  expect(safari.version).toBe("27.0.1")
+  expect(safari.version).toBe("27.3")
   const path = "/tmp/a path/拡張機能"
   const id = await safari.install(path)
-  expect(id).toBe("example.id")
+  expect(id).toBe("com.apple.Safari.UnpackedExtensions.ABC123%20(UNSIGNED)")
   expect(await safari.send("GET", "/url")).toBe("about:blank")
   const script = "return { answer: arguments[0] }"
   expect(await safari.execute(script, [42])).toEqual({ answer: 42 })
@@ -55,7 +55,10 @@ test("Safari uses a desktop Classic session for install, page commands and teard
     ["POST /session/session-1/webextension", { type: "path", path }],
     ["GET /session/session-1/url", null],
     ["POST /session/session-1/execute/sync", { script, args: [42] }],
-    ["DELETE /session/session-1/webextension/example.id", null],
+    [
+      "DELETE /session/session-1/webextension/com.apple.Safari.UnpackedExtensions.ABC123%20(UNSIGNED)",
+      null,
+    ],
     ["DELETE /session/session-1", null],
   ])
 })
@@ -93,7 +96,23 @@ test("Safari restricts commands to the local endpoint and session", async () => 
     await expect(safari.send("GET", path)).rejects.toThrow("command path")
   }
   await expect(safari.install("relative")).rejects.toThrow("absolute")
-  await expect(safari.uninstall("a/b")).rejects.toThrow("extension ID")
+  for (const id of [
+    ".",
+    "..",
+    "%2E%2E",
+    "a/b",
+    "a\\b",
+    "a%2Fb",
+    "a%5cb",
+    "a?b",
+    "a#b",
+    "a@b",
+    "a%",
+    "a%ZZ",
+    "a%2520(UNSIGNED)",
+  ]) {
+    await expect(safari.uninstall(id)).rejects.toThrow("extension ID")
+  }
   expect(mock.requests).toHaveLength(1)
 })
 
@@ -107,7 +126,10 @@ test("Safari never follows redirects, replays a lost install or leaks raw diagno
       Response.json({ value: { message: "private" } }, { status: 500 }),
       "SafariDriver command failed (HTTP 500)",
     ],
-    [value("../private"), "Invalid Safari extension ID"],
+    [value("example.id"), "Invalid Safari extension ID"],
+    [value({ extension: "../private" }), "Invalid Safari extension ID"],
+    [value({ extension: "a%2fprivate" }), "Invalid Safari extension ID"],
+    [value({ extension: "a%2520(UNSIGNED)" }), "Invalid Safari extension ID"],
   ] as const) {
     await using mock = driver((command) => {
       if (command === "POST /session") return value(session)
@@ -137,6 +159,18 @@ test("Safari rejects malformed deletion replies without repeating a session dele
   ])
 })
 
+test("a missing extension does not count as a closed Safari session", async () => {
+  await using mock = driver((command) => {
+    if (command === "POST /session") return value(session)
+    if (command === "DELETE /session/session-1") return value(null)
+    return Response.json({ value: { error: "no such extension" } }, { status: 404 })
+  })
+  await using safari = await connectSafari(mock.endpoint)
+  await expect(safari.uninstall("ext")).rejects.toThrow("HTTP 404")
+  await safari[Symbol.asyncDispose]()
+  expect(mock.requests.at(-1)).toEqual(["DELETE /session/session-1", null])
+})
+
 test("Safari cancels pending requests and avoids the released port after driver exit", async () => {
   const child = new AbortController()
   const entered = Promise.withResolvers<void>()
@@ -156,6 +190,6 @@ test("Safari cancels pending requests and avoids the released port after driver 
     await safari[Symbol.asyncDispose]()
     expect(mock.requests).toHaveLength(2)
   } finally {
-    release.resolve(value("example.id"))
+    release.resolve(value({ extension: "example.id" }))
   }
 })

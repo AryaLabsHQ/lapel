@@ -36,7 +36,9 @@ export async function openSafari(launch = launchSafari) {
       } catch {
         // Safari does not replace a stable manifest ID in place. After an
         // uncertain mutation neither the old nor the new build can be trusted.
-        await resources.disposeAsync()
+        // Preserve the install failure if the session DELETE also fails.
+        // The driver still stops its owned child in either case.
+        await resources.disposeAsync().catch(() => {})
         throw new Diagnostic({
           code: "LAPEL_SAFARI_INSTALL",
           phase: "safari",
@@ -46,6 +48,18 @@ export async function openSafari(launch = launchSafari) {
         })
       }
     },
-    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+    async [Symbol.asyncDispose]() {
+      try {
+        await resources.disposeAsync()
+      } catch {
+        throw new Diagnostic({
+          code: "LAPEL_SAFARI_TEARDOWN",
+          phase: "safari",
+          target: "safari",
+          message: "SafariDriver did not confirm extension or session removal.",
+          next: "Check that the automation session ended before starting another one.",
+        })
+      }
+    },
   }
 }

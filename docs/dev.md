@@ -59,6 +59,8 @@ A successful reload removes the previous extension and installs the next build. 
 
 The Play case checks Markdown It’s shortcut settings UI with test services. SafariDriver cannot operate the toolbar, menus or native shortcuts. An empty or [unavailable trace](trace.md#privacy) cannot confirm a user action. Stop the watcher with Ctrl+C before running `bun lapel verify --target safari --clean --json` or [installing a temporary extension by hand](tooling.md#build-for-safari-on-macos).
 
+A forced kill (`SIGKILL`) prevents cleanup. If a new run reports `LAPEL_DRIVER_UNAVAILABLE`, check whether a driver is still running. End only a session you know belongs to the stopped command. If you cannot establish ownership, use a fresh disposable environment.
+
 ## Read the event stream
 
 Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. The event names are `building`, `loaded`, `reloaded`, `failed` for a build failure, and `rejected` for an installation failure. Recoverable failures include a diagnostic and leave the watcher running.
