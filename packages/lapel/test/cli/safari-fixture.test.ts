@@ -50,6 +50,7 @@ test("only same-extension content metadata travels through the authenticated Saf
   const packets: Request[] = []
   const first = Promise.withResolvers<Request>()
   const second = Promise.withResolvers<Request>()
+  const third = Promise.withResolvers<Request>()
   const child: TraceEvent = {
     host: "content",
     revision,
@@ -86,7 +87,8 @@ test("only same-extension content metadata travels through the authenticated Saf
         const packet = new Request(url, init)
         packets.push(packet)
         if (packets.length === 1) first.resolve(packet)
-        else second.resolve(packet)
+        else if (packets.length === 2) second.resolve(packet)
+        else third.resolve(packet)
         return new Response(null, { status: 204 })
       },
     }),
@@ -124,6 +126,12 @@ test("only same-extension content metadata travels through the authenticated Saf
   await post(packet.url, forwarded)
   expect(sink.last()?.events).toEqual([root, child])
   expect(packets).toHaveLength(2)
+
+  // A static invocation starts an independent action, unlike a popup request.
+  const direct = { ...child, trace: "b".repeat(32), root: true } as const
+  receive({ ...observation, data: direct, time: Date.now() + 1 }, sender)
+  await post(packet.url, new Uint8Array(await (await third.promise).arrayBuffer()))
+  expect(sink.last()?.events).toEqual([direct])
 })
 
 test("Safari dev keys stay in extension hosts and traces add no release code or permissions", async () => {
@@ -135,8 +143,13 @@ test("Safari dev keys stay in extension hosts and traces add no release code or 
   const read = (file: string) => readFileSync(join(outdir, file), "utf8")
   const hosts = ["worker.js", "popup.js"]
   const contents = production.scripts.map((script) => script.file)
+  const invocations = [...production.commands, ...production.menus].map((route) => route.invocation)
+  const page = "content/invoke/Page/CopyPage.js"
+  const selection = "content/invoke/Page/CopySelection.js"
+  expect(invocations).toEqual([page, page, selection])
+  const scripts = [page, selection].map((file) => [file, read(file)] as const)
   expect(contents.length).toBeGreaterThan(0)
-  for (const file of [...hosts, ...contents])
+  for (const file of [...hosts, ...contents, page, selection])
     expect(read(file)).not.toMatch(/__LAPEL_|lapel\/SafariObservation|http:\/\/127\.0\.0\.1:/)
   await using sink = safariTraces()
   const dev = await Effect.runPromise(
@@ -147,6 +160,10 @@ test("Safari dev keys stay in extension hosts and traces add no release code or 
     }),
   )
   expect(dev.manifest).toEqual(production.manifest)
+  for (const [file, source] of scripts) {
+    expect(read(file)).toEqual(source)
+    expect(read("worker.js")).toContain(file)
+  }
   for (const file of hosts) expect(read(file)).toContain(sink.nonce)
   for (const file of contents) {
     const text = read(file)
