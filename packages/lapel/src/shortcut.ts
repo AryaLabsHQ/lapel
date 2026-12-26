@@ -8,17 +8,16 @@ const normal =
 const media = /^Media(NextTrack|PlayPause|PrevTrack|Stop)$/
 
 function validFirefoxKey(key: string, modifiers: readonly string[]) {
-  const fn = /^F([1-9]|1[0-2])$/.test(key)
-  if (!modifiers.length) return fn
-  const [first, second] = modifiers
-  const primary = ["Ctrl", "Alt", "Command", "MacCtrl"]
-  return (
-    (normal.test(key) || fn) &&
-    modifiers.length <= 2 &&
-    first !== undefined &&
-    primary.includes(first) &&
-    (second === undefined || (first !== second && (second === "Shift" || primary.includes(second))))
-  )
+  const functionKey = /^F([1-9]|1[0-2])$/.test(key)
+  if (!normal.test(key) && !functionKey) return false
+  if (!modifiers.length) return functionKey
+  if (modifiers.length > 2) return false
+
+  // Firefox treats Ctrl and Command as the same accelerator. MacCtrl is distinct.
+  const allowed = ["Ctrl", "Alt", "Command", "MacCtrl", "Shift"]
+  if (!modifiers.every((modifier) => allowed.includes(modifier))) return false
+  const [first, second] = modifiers.map((modifier) => (modifier === "Command" ? "Ctrl" : modifier))
+  return second === undefined ? first !== "Shift" || functionKey : first !== second
 }
 
 function validChromeKey(key: string, parts: readonly string[], platform: string) {

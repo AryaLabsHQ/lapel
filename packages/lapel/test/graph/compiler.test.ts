@@ -116,17 +116,36 @@ test("Firefox desktop fails explicitly on ChromeOS shortcuts, while Chrome retai
 })
 
 test("Firefox accepts function keys and more than four suggested shortcuts", async () => {
-  const commands = ["F1", "F12", "Ctrl+Alt+K", "Alt+Shift+X", "MediaStop"].map((key, i) =>
+  const accepted = [
+    "F1",
+    "F12",
+    "Ctrl+Alt+K",
+    "Alt+Shift+X",
+    "MediaStop",
+    "Shift+F5",
+    "Shift+Ctrl+Y",
+    "Command+MacCtrl+K",
+  ]
+  const commands = accepted.map((key, i) =>
     Browser.Command(`cmd${i}`, { description: "Copy", shortcut: { default: key } }, Save),
   )
   const source = await graph(Effect.all(commands))
   expect(Object.keys(Effect.runSync(Firefox.compile(source)).manifest.commands ?? {})).toHaveLength(
-    5,
+    accepted.length,
   )
   expect(Effect.runSync(Effect.flip(Chrome.compile(source))).message).toContain(
     "Invalid default shortcut",
   )
-  for (const key of ["F13", "Shift+T", "Ctrl+Shift+Alt+Z", "Ctrl+Ctrl+J", "Ctrl+MediaStop"]) {
+  for (const key of [
+    "F13",
+    "Shift+T",
+    "Ctrl+Shift+Alt+Z",
+    "Ctrl+Ctrl+J",
+    "Ctrl+Command+K",
+    "Command+Ctrl+K",
+    "Shift+Shift+F5",
+    "Ctrl+MediaStop",
+  ]) {
     const invalid = await graph(
       Browser.Command("copy", { description: "Copy", shortcut: { default: key } }, Save),
     )
