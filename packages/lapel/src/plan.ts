@@ -116,10 +116,20 @@ function namedExport(
 function register<A>(
   graph: Registry["Service"],
   resource: Declare<A>,
+  source?: string,
 ): Effect.Effect<A, PlanError> {
   const exit = Effect.runSyncExit(Effect.provideService(resource, Registry, graph))
   if (Exit.isSuccess(exit)) return Effect.succeed(exit.value)
   const cause = Cause.squash(exit.cause)
+  if (cause instanceof PlanError && cause.details && source) {
+    return Effect.fail(
+      new PlanError({
+        message: cause.message,
+        cause: cause.cause,
+        details: { source, ...cause.details },
+      }),
+    )
+  }
   return Effect.fail(
     cause instanceof PlanError
       ? cause
@@ -150,11 +160,16 @@ function cycleIn(links: ScriptRegistration["locals"]) {
   }
 }
 
-function* registerTable(graph: Registry["Service"], script: ScriptRegistration, table: Table) {
+function* registerTable(
+  graph: Registry["Service"],
+  script: ScriptRegistration,
+  table: Table,
+  entry: string,
+) {
   const invalid = (message: string) =>
     new PlanError({
       message: `${script.id}: ${message}`,
-      details: { code: "LAPEL_ACTION_CONTRACT", resource: script.id },
+      details: { code: "LAPEL_ACTION_CONTRACT", source: entry, resource: script.id },
     })
   if (table.owner !== script.declaration)
     return yield* invalid("Expected the same content script declaration")
@@ -165,7 +180,7 @@ function* registerTable(graph: Registry["Service"], script: ScriptRegistration, 
   const validation = createRegistry(graph.namespace)
   validation.identities = graph.identities
   for (const action of Object.values(table.actions)) {
-    yield* register(validation, action)
+    yield* register(validation, action, entry)
   }
   const all = validation.scripts.get(script.id)
   if (!all) return yield* invalid("Empty implementation table")
@@ -173,7 +188,7 @@ function* registerTable(graph: Registry["Service"], script: ScriptRegistration, 
   if (cycle)
     return yield* new PlanError({
       message: `Circular action dependency: ${cycle.join(" → ")}`,
-      details: { code: "LAPEL_BINDING_CYCLE", resource: script.id, related: cycle },
+      details: { code: "LAPEL_BINDING_CYCLE", source: entry, resource: script.id, related: cycle },
     })
   const pending = new Set(script.contracts.keys())
   for (const id of pending) {
@@ -181,7 +196,7 @@ function* registerTable(graph: Registry["Service"], script: ScriptRegistration, 
     if (!action || (script.contracts.has(id) && script.contracts.get(id) !== action.contract)) {
       return yield* invalid(`Missing or mismatched implementation of ${id}`)
     }
-    yield* register(graph, action)
+    yield* register(graph, action, entry)
     for (const child of script.locals.get(id) ?? []) pending.add(child)
   }
 }
@@ -194,11 +209,11 @@ const scriptPlan = (graph: Registry["Service"], invoked: ReadonlySet<string>, so
     if ("implement" in script.declaration && !(table instanceof Table)) {
       return yield* new PlanError({
         message: `Expected a default export from ${script.id}.implement in ${entry}`,
-        details: { code: "LAPEL_ACTION_CONTRACT", resource: script.id },
+        details: { code: "LAPEL_ACTION_CONTRACT", source: entry, resource: script.id },
       })
     }
     if (table instanceof Table) {
-      yield* registerTable(graph, script, table)
+      yield* registerTable(graph, script, table, entry)
     } else {
       // Internal transport fixtures also exercise independently exported handlers.
       for (const [id, contract] of script.contracts) {
@@ -210,10 +225,10 @@ const scriptPlan = (graph: Registry["Service"], invoked: ReadonlySet<string>, so
         if (implementations.length !== 1 || !(implementation instanceof Resource)) {
           return yield* new PlanError({
             message: `${id} needs one exported implementation of its shared contract in ${entry}`,
-            details: { code: "LAPEL_ACTION_CONTRACT", resource: id },
+            details: { code: "LAPEL_ACTION_CONTRACT", source: entry, resource: id },
           })
         }
-        yield* register(graph, implementation)
+        yield* register(graph, implementation, entry)
       }
     }
     const actions: ActionPlan[] = []
@@ -245,6 +260,7 @@ const popupPlan = Effect.fn("Lapel.popup")(function* (
   const panel = loaded.default
   if (!(panel instanceof PanelImplementation) || panel.owner !== declaration) {
     return yield* new PlanError({
+      details: { code: "LAPEL_POPUP_CONTRACT", resource: popup.id, source: popup.entry },
       message: `${popup.entry} must default-export ${popup.id}.implement from the same popup declaration`,
     })
   }
@@ -266,7 +282,11 @@ const popupPlan = Effect.fn("Lapel.popup")(function* (
         return yield* Binding.discover(id, "popup", Binding.resolve(uses, "popup"))
       }),
     )
-    const bindings = yield* register(graph, Object.assign(command, { commands: panel.commands }))
+    const bindings = yield* register(
+      graph,
+      Object.assign(command, { commands: panel.commands }),
+      popup.entry,
+    )
     commands.push({ id, bindings })
   }
   const bindings = [...new Set(commands.flatMap((command) => command.bindings))].sort()

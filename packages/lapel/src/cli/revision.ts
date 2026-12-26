@@ -108,7 +108,7 @@ export function assertInputs(
   const paths = graph.scripts.map((script) => script.entry)
   if (popup) {
     paths.push(popup.entry)
-    if ("styles" in popup && Array.isArray(popup.styles)) paths.push(...popup.styles)
+    paths.push(...(popup.styles ?? []))
   }
   if (
     ![

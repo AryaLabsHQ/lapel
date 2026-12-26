@@ -22,12 +22,28 @@ function planDiagnostic(entry: string, error: unknown) {
     }
   // Rich planner failures carry declared ids and host names. Never use a thrown cause
   // or an arbitrary interpolated validation message as a machine diagnostic.
-  if ("details" in error && error.details) {
+  if (error.details) {
+    const { code, binding } = error.details
+    const messages: Record<string, string> = {
+      LAPEL_BINDING_HOST: "The selected binding cannot run in this host.",
+      LAPEL_BINDING_IDENTITY: "Reuse one valid declaration for this binding ID.",
+      LAPEL_BINDING_CYCLE: "The binding dependencies form a cycle.",
+      LAPEL_ACTION_CONTRACT: "Default-export the complete implementation for this content script.",
+      LAPEL_POPUP_CONTRACT: "Default-export the implementation of the declared popup.",
+    }
+    const symbol =
+      binding === "Popup/close"
+        ? "Chrome.closePopup"
+        : code === "LAPEL_ACTION_CONTRACT"
+          ? "Chrome.ContentScript"
+          : code === "LAPEL_POPUP_CONTRACT"
+            ? "Chrome.Popup"
+            : "Binding.make"
     const fields = Schema.decodeUnknownSync(DiagnosticFields)({
-      message: error.message,
+      message: messages[code] ?? "The resource declaration is invalid.",
       phase: "plan",
       source,
-      next: "bun lapel api --json",
+      next: `bun lapel api ${symbol} --json`,
       ...error.details,
     })
     if (fields.source) {
