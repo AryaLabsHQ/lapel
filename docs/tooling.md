@@ -40,9 +40,11 @@ bun lapel dev
 
 Open a regular web page in the new browser window and try the shortcut. Edit the outline color in `page.ts` and save. After the reload message, refresh the page before trying the shortcut again. Existing tabs can still contain DOM changes made by the previous script.
 
-Each rebuild uses a fresh Bun process. An unsuccessful build reports the error and keeps watching. When the next build succeeds, Chrome reloads the same extension and retains extension storage. Watch covers the entry directory and its descendants, excluding the output, dependencies, Git and Lapel work files. Restart development after editing an imported file outside that tree.
+Each rebuild uses a fresh Bun process. If a build fails or Chrome rejects the extension, Lapel reports the error and watches for the next edit, even on the first load. Successful reloads preserve the extension ID and storage.
 
-Use `--headless` for an unattended browser. Development enables the Chromium sandbox in both modes. If Chrome rejects a reload, Lapel reports the error and watches for your next edit. Closing the browser or pressing Ctrl+C ends the session and discards its temporary profile. Your normal Chrome profile stays separate.
+Lapel watches the entry directory and its descendants. It skips dependencies, Git and Lapel work files, and the output directory even when its parent is a symbolic link. Restart development after editing an imported file outside that tree.
+
+Use `--headless` for an unattended browser. Development enables the Chromium sandbox in both modes. Closing the browser or pressing Ctrl+C ends the session and discards its temporary profile. Your normal Chrome profile stays separate.
 
 ## Build and package
 

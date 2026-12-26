@@ -1,5 +1,5 @@
-import { watch } from "node:fs"
-import { dirname, resolve, sep } from "node:path"
+import { existsSync, realpathSync, watch } from "node:fs"
+import { dirname, relative, resolve, sep } from "node:path"
 import { Cause, Console, Data, Effect, Queue } from "effect"
 import { chromium } from "playwright"
 
@@ -28,12 +28,18 @@ function ignored(name: string) {
   )
 }
 
-function watchSources(root: string, outdir: string, changes: Queue.Queue<void, DevError>) {
+function watchSources(entryDir: string, outdir: string, changes: Queue.Queue<void, DevError>) {
+  const root = realpathSync(entryDir)
+  // Output parents can be aliases or not exist yet. Never follow the final output symlink.
+  let parent = dirname(outdir)
+  while (!existsSync(parent) && parent !== dirname(parent)) parent = dirname(parent)
+  const output = resolve(realpathSync(parent), relative(parent, outdir))
   let timer: ReturnType<typeof setTimeout> | undefined
   const watcher = watch(root, { recursive: true }, (_, file) => {
     if (file) {
       const path = resolve(root, file)
-      if (path === outdir || path.startsWith(outdir + sep)) return
+      // Ignore the output tree and creation of missing parent directories.
+      if (path === output || path.startsWith(output + sep) || output.startsWith(path + sep)) return
       // A build swaps directories alongside the destination, even for a custom outdir.
       if (file.split(sep).some(ignored)) return
     }
@@ -111,15 +117,19 @@ export function dev(
         catch: failure(`Cannot load extension from ${outdir}`),
       })
       const serve = Effect.gen(function* () {
-        const { id } = yield* load
-        yield* Console.log(`Loaded extension ${id} from ${outdir}`)
+        let installed = false
         while (true) {
-          yield* Queue.take(changes)
-          if (!(yield* build)) continue
           yield* Effect.matchEffect(load, {
             onFailure: (error) => Console.error(error.message),
-            onSuccess: (updated) => Console.log(`Reloaded extension ${updated.id} from ${outdir}`),
+            onSuccess: ({ id }) => {
+              const action = installed ? "Reloaded" : "Loaded"
+              installed = true
+              return Console.log(`${action} extension ${id} from ${outdir}`)
+            },
           })
+          do {
+            yield* Queue.take(changes)
+          } while (!(yield* build))
         }
       })
       yield* Effect.raceFirst(
