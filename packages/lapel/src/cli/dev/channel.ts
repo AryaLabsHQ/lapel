@@ -22,7 +22,9 @@ export function endpoint(entry: string) {
 // or the native connection error (which can contain paths).
 export function recovery(entry: string) {
   try {
-    return `Check for a running dev process. Move ${endpoint(entry).root} aside only if the process is gone and the directory is yours.`
+    const { root } = endpoint(entry)
+    if (!lstatSync(root, { throwIfNoEntry: false })) return "bun lapel dev --json"
+    return `Check for a running dev process. Move ${root} aside only if the process is gone and the directory is yours.`
   } catch {
     return "Check the entry directory and its permissions before starting dev."
   }

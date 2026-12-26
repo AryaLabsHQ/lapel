@@ -53,7 +53,9 @@ Check the reported revision, case count and `stale` flag. A failed or stale rece
 
 ## Isolation and recovery
 
-Each build runs in a fresh Bun process. The watcher polls the same content digest as the CLI, including tracked relative imports outside the project. Restart after dependency installation, changes to your local Lapel checkout or configuration changes outside the tracked inputs. The project revision identifies the tracked project sources. Use the artifact digest to compare built bytes.
+Each build runs in a fresh Bun process. If Bun cannot resolve an import, Lapel retries compilation once after a short delay in case a save briefly removed the file. Keep module initialization free of side effects. This retry never repeats a test or Chrome installation.
+
+The watcher polls the same content digest as the CLI, including tracked relative imports outside the project. Restart after dependency installation, changes to your local Lapel checkout or configuration changes outside the tracked inputs. The project revision identifies the tracked project sources. Use the artifact digest to compare built bytes.
 
 Machine mode writes to `.lapel/dev` by default. Interactive text mode uses `dist`. A custom `--outdir` applies to both. Chrome reads a separate private copy for each candidate. A temporary public key keeps its ID and storage stable across successful reloads. On rejection, the previous copy remains available and Lapel restores the previous accepted output if it can safely replace the generated directory. Use `build` or `zip` for a production artifact.
 

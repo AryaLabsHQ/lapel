@@ -60,7 +60,11 @@ test("only the owner can attach to a single entry's fixed development protocol",
     expect(lstatSync(path).mode & 0o777).toBe(0o600)
     await expect(listen(entry, async () => null)).rejects.toThrow()
     expect(await sessionStatus(other)).toBeNull()
-    await expect(requestTrace(other)).rejects.toBeInstanceOf(Diagnostic)
+    for (const request of [() => requestTrace(other), () => requestChrome(other, source, "Test")]) {
+      await expect(request()).rejects.toMatchObject({
+        fields: { code: "LAPEL_SESSION_UNAVAILABLE", next: "bun lapel dev --json" },
+      })
+    }
     const valid = { schemaVersion, project, command: { type: "status" } }
     for (const request of [
       { ...valid, project: endpoint(other).project },

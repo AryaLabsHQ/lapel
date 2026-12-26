@@ -35,8 +35,12 @@ async function compile(entry: string, outdir: string, revision: string, signal: 
     { stdout: "ignore", stderr: "pipe", signal, ipc: (message) => outputs.push(message) },
   )
   const [status, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
-  if (status !== 0) throw new Error(errors.trim() || `Build exited with status ${status}`)
   const [result] = outputs
+  if (status !== 0) {
+    const message = errors.trim() || `Build exited with status ${status}`
+    if (outputs.length === 1 && result === "missing-import") return { missingImport: message }
+    throw new Error(message)
+  }
   if (outputs.length === 1 && result === "rescan") return null
   if (
     outputs.length !== 1 ||
@@ -87,6 +91,7 @@ export function dev(
       let edits = 0
       // A save can invalidate any scan, including the one after a test. Latch
       // uncertainty through the next reload, even if the same digest returns.
+      let retriedImport: string | null = null
       let retryAt = 0
       let delay = 250
       const rescan = () => {
@@ -187,7 +192,7 @@ export function dev(
                 testing = undefined
               }
             }),
-          catch: failure(`Cannot start a private session. ${recovery(entry)}`),
+          catch: (cause) => failure(`Cannot start a private session. ${recovery(entry)}`)(cause),
         }),
         (close) => Effect.sync(close),
       )
@@ -201,7 +206,10 @@ export function dev(
             if (current === null) return
             if (current === observed) {
               if (!retryAt || Date.now() < retryAt) return
-            } else delay = 250
+            } else {
+              delay = 250
+              retriedImport = null
+            }
             observed = current
             retryAt = 0
             changing = true
@@ -238,6 +246,16 @@ export function dev(
               throw new Error("Cannot verify build inputs")
             }
             if (edits !== start) throw new Error("Sources changed during build")
+            // A file can disappear and return between polls. Retry compilation
+            // once for this digest, never a test or an installation.
+            if ("missingImport" in result) {
+              if (retriedImport !== source) {
+                retriedImport = source
+                rescan()
+              }
+              throw new Error(result.missingImport)
+            }
+            retriedImport = null
             const { hash, inspection } = result
             return { files: candidateFiles(outdir, hash), inspection }
           },

@@ -198,3 +198,86 @@ test("a child-only snapshot mismatch retries after the temporary file disappears
   expect(events).toEqual(["building", "failed", "building"])
   expect(launched).toBe(true)
 }, 8000)
+
+test.each(["restored", "missing", "unrelated error"])(
+  "only a missing module gets one delayed compile retry (%s)",
+  async (scenario) => {
+    using tmp = mkdtempDisposableSync(join(import.meta.dir, "watch-"))
+    const entry = join(tmp.path, "extension.ts")
+    const dependency = join(tmp.path, "dependency.ts")
+    const hidden = join(tmp.path, ".saving")
+    const outdir = join(tmp.path, "dist")
+    writeFileSync(dependency, "export const name = 'Fixture'")
+    writeFileSync(
+      entry,
+      scenario === "unrelated error"
+        ? 'throw new Error("ERR_MODULE_NOT_FOUND")'
+        : `
+        import { Effect } from "effect"
+        import { Extension } from "lapel"
+        import { name } from "./dependency.ts"
+        export default Extension.make("Example",{name,version:"1"},Effect.void)
+      `,
+    )
+    // The parent observes identical source bytes at every poll. Only the child sees the gap.
+    const source = sourceRevision(entry)
+    const finished = Promise.withResolvers<void>()
+    const events: string[] = []
+    let launches = 0
+    let failedAt = 0
+    let retryAt = 0
+    const fiber = Effect.runFork(
+      dev(
+        {
+          entry,
+          outdir,
+          json: true,
+          readRevision: () => source,
+        },
+        async () => {
+          launches++
+          finished.resolve()
+          throw new Error("Stop after compilation")
+        },
+      ).pipe(
+        Effect.provideService(Console.Console, {
+          ...console,
+          log(message) {
+            const { event } = JSON.parse(String(message))
+            events.push(event)
+            if (event === "building") {
+              if (events.length === 1) renameSync(dependency, hidden)
+              else retryAt = Date.now()
+            } else if (event === "failed") {
+              if (scenario === "restored" && events.length === 2) renameSync(hidden, dependency)
+              if (events.length === 2) failedAt = Date.now()
+              if (scenario === "unrelated error" || events.length === 4) finished.resolve()
+            }
+          },
+        }),
+      ),
+    )
+    try {
+      await finished.promise
+      if (scenario === "restored") {
+        expect(sourceRevision(entry)).toBe(source)
+        expect(launches).toBe(1)
+        expect(events).toEqual(["building", "failed", "building"])
+      } else {
+        // Wait through the next possible retry window, including the watcher tick.
+        await Bun.sleep(850)
+        expect(launches).toBe(0)
+        expect(await sessionStatus(entry)).toMatchObject({ stale: true, loaded: null })
+        expect(events).toEqual(
+          scenario === "missing"
+            ? ["building", "failed", "building", "failed"]
+            : ["building", "failed"],
+        )
+      }
+      if (scenario !== "unrelated error") expect(retryAt).toBeGreaterThan(failedAt)
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(fiber))
+    }
+  },
+  8000,
+)

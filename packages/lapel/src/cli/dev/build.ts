@@ -10,6 +10,10 @@ import { assertInputs, digest, snapshot } from "../revision.ts"
 import { testRefs } from "../tests.ts"
 import { watchParent } from "../worker.ts"
 
+function missingImport(cause: unknown) {
+  return cause instanceof ResolveMessage && cause.code === "ERR_MODULE_NOT_FOUND"
+}
+
 using _parent = watchParent()
 const [entry, outdir, devRevision] = process.argv.slice(2)
 if (!entry || !outdir || !devRevision) throw new Error("Missing development build arguments")
@@ -45,5 +49,17 @@ await Effect.runPromise(
       ? { ...inspect(graph, entry, tests), ok: true, revision: devRevision }
       : null
     process.send?.({ hash: digest(readFileSync(join(outdir, ".lapel"))), inspection })
-  }),
+  }).pipe(
+    Effect.tapError(({ cause }) =>
+      Effect.sync(() => {
+        // Bun wraps bundler resolution failures, but reports entry imports directly.
+        if (
+          missingImport(cause) ||
+          (cause instanceof AggregateError && cause.errors.some(missingImport))
+        ) {
+          process.send?.("missing-import")
+        }
+      }),
+    ),
+  ),
 )
