@@ -192,7 +192,8 @@ export function dev(
                 testing = undefined
               }
             }),
-          catch: (cause) => failure(`Cannot start a private session. ${recovery(entry)}`)(cause),
+          catch: (cause) =>
+            failure(`Cannot start a private session. ${recovery(entry, "start")}`)(cause),
         }),
         (close) => Effect.sync(close),
       )

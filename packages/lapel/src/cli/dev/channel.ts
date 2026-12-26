@@ -20,10 +20,14 @@ export function endpoint(entry: string) {
 
 // Only the synthesized socket directory is safe to disclose, never project paths
 // or the native connection error (which can contain paths).
-export function recovery(entry: string) {
+export function recovery(entry: string, operation: "connect" | "start" = "connect") {
   try {
     const { root } = endpoint(entry)
-    if (!lstatSync(root, { throwIfNoEntry: false })) return "bun lapel dev --json"
+    if (!lstatSync(root, { throwIfNoEntry: false })) {
+      return operation === "start"
+        ? "Check that you can create private directories and Unix sockets in /tmp."
+        : "bun lapel dev --json"
+    }
     return `Check for a running dev process. Move ${root} aside only if the process is gone and the directory is yours.`
   } catch {
     return "Check the entry directory and its permissions before starting dev."

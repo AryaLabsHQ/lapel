@@ -14,6 +14,7 @@ import {
 } from "node:fs"
 import { createConnection, createServer } from "node:net"
 import { join } from "node:path"
+import { recovery } from "../../../src/cli/dev/channel.ts"
 import { requestChrome, requestTrace, sessionStatus } from "../../../src/cli/dev/client.ts"
 import { endpoint, listen } from "../../../src/cli/dev/ipc.ts"
 import { Diagnostic, schemaVersion } from "../../../src/cli/protocol.ts"
@@ -59,6 +60,9 @@ test("only the owner can attach to a single entry's fixed development protocol",
     expect(lstatSync(root).mode & 0o777).toBe(0o700)
     expect(lstatSync(path).mode & 0o777).toBe(0o600)
     await expect(listen(entry, async () => null)).rejects.toThrow()
+    expect(recovery(entry, "start")).toContain(root)
+    expect(recovery(other, "start")).toContain("Unix sockets in /tmp")
+    expect(recovery(other, "start")).not.toContain(tmp.path)
     expect(await sessionStatus(other)).toBeNull()
     for (const request of [() => requestTrace(other), () => requestChrome(other, source, "Test")]) {
       await expect(request()).rejects.toMatchObject({
