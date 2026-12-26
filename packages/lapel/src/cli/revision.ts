@@ -9,12 +9,31 @@ export function digest(data: Uint8Array | string) {
   return new Bun.CryptoHasher("sha256").update(data).digest("hex")
 }
 
-const transpiler = new Bun.Transpiler({ loader: "tsx" })
+// TSX parses a generic arrow such as <T>(x: T) => x as the start of an element.
+const transpilers = new Map<string, Bun.Transpiler>(
+  (["ts", "tsx", "js", "jsx"] as const).map((loader) => [loader, new Bun.Transpiler({ loader })]),
+)
 const ignored = new Set(["node_modules", "coverage", "test-results", "dist"])
 const local = (root: string, path: string) => relative(root, path).split(sep).join("/")
 
+function styleImports(file: string, bytes: Buffer) {
+  // Track literal local @imports, including url(...) and nested stylesheets.
+  const code = bytes.toString().replace(/\/\*[\s\S]*?\*\//g, "")
+  const pattern = /@import\s+(?:url\(\s*)?(?:"([^"\n]+)"|'([^'\n]+)'|([^"'\s;)]+))/gi
+  const files: string[] = []
+  for (const [, double, single, plain] of code.matchAll(pattern)) {
+    const path = (double ?? single ?? plain)?.split(/[?#]/, 1)[0]
+    if (path && !/^([a-z]+:|\/)/i.test(path) && path.endsWith(".css"))
+      files.push(resolve(dirname(file), path))
+  }
+  return files
+}
+
 function imports(file: string, bytes: Buffer, root: string) {
-  if (!/\.[cm]?[tj]sx?$/.test(file)) return []
+  if (file.endsWith(".css")) return styleImports(file, bytes)
+  const suffix = /\.[cm]?([tj]sx?)$/.exec(file)?.[1]
+  const transpiler = suffix && transpilers.get(suffix)
+  if (!transpiler) return []
   const targets: string[] = []
   try {
     for (const { path } of transpiler.scanImports(bytes)) {
@@ -51,6 +70,7 @@ export function snapshot(entry: string, outdir?: string) {
   const root = realpathSync(dirname(resolve(entry)))
   const output = resolveThroughParent(outdir ?? join(root, "dist"))
   const files = new Map<string, string>()
+  const importers = new Map<string, Set<string>>()
 
   function add(file: string, asset: boolean) {
     const key = local(root, file)
@@ -62,8 +82,13 @@ export function snapshot(entry: string, outdir?: string) {
       if (
         !target.includes(`${sep}node_modules${sep}`) &&
         lstatSync(target, { throwIfNoEntry: false })?.isFile()
-      )
+      ) {
+        const path = local(root, target)
+        const parents = importers.get(path) ?? new Set()
+        parents.add(key)
+        importers.set(path, parents)
         add(target, false)
+      }
     }
   }
 
@@ -92,6 +117,12 @@ export function snapshot(entry: string, outdir?: string) {
   return {
     revision: digest(JSON.stringify([basename(entry), sorted])),
     files: Object.fromEntries(sorted),
+    importers: Object.fromEntries(
+      sorted.flatMap(([file]) => {
+        const parents = importers.get(file)
+        return parents ? [[file, [...parents].sort()] as const] : []
+      }),
+    ),
   }
 }
 

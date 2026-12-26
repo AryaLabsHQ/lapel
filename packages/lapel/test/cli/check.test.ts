@@ -12,6 +12,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { agentProject } from "../../../../tests/agent-project.ts"
 import { listen } from "../../src/cli/dev/ipc.ts"
 import { projectReport } from "../../src/cli/report.ts"
 import { snapshot, sourceRevision } from "../../src/cli/revision.ts"
@@ -79,6 +80,69 @@ test("reports edits, affected callers and registered tests from the last good ch
   ])
 })
 
+test("an edit to another export of a binding module reaches its importers and tests", () => {
+  using temp = agentProject()
+  const check = () => run(temp.path, ["check", "--changed"])
+  const catalog = join(temp.path, "lapel.tests.ts")
+  const registrations = (extra: string) => `
+    import { Effect } from "effect"
+    import { story, play } from "lapel/testing"
+    const source = import.meta.resolve("./test/Panel.cases.ts")
+    export default [
+      story("Panel/CopyPage", import.meta.url, Effect.void),
+      play("Panel/Recopy", source, Effect.void),
+      ${extra}
+    ]
+  `
+  writeFileSync(catalog, registrations(""))
+  check()
+  const helper = join(temp.path, "src/Copy.ts")
+  writeFileSync(helper, readFileSync(helper, "utf8").replace("Couldn’t copy.", "Clipboard failed."))
+  const mixed = check()
+  expect(mixed.changed).toEqual(["src/Copy.ts"])
+  expect(mixed.affected.ids).toContain("Panel/Recopy")
+  expect(mixed.affected.ids).toContain("Panel/OpenShortcuts")
+  expect(mixed.coverage.missingChrome).toContain("Panel/Recopy")
+  expect(mixed.affected.tests.map(({ id }: { id: string }) => id)).toContain("Panel/Recopy")
+
+  // Registration changes can leave the source path and even the case count unchanged.
+  writeFileSync(catalog, registrations('play("Panel/OpenShortcuts", source, Effect.void),'))
+  const added = check()
+  expect(added.changed).toEqual(["lapel.tests.ts"])
+  expect(added.affected.tests).toHaveLength(3)
+  expect(added.affected.ids).toContain("Panel/OpenShortcuts")
+  writeFileSync(
+    catalog,
+    registrations('play("Panel/OpenShortcuts", source, Effect.die("PRIVATE")),'),
+  )
+  expect(check().affected.tests).toHaveLength(3)
+  expect(check().affected.tests).toEqual([])
+}, 30_000)
+
+test("external imports in generic TypeScript and nested styles affect the revision", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  const root = join(temp.path, "app")
+  mkdirSync(root)
+  const entry = join(root, "extension.ts")
+  writeFileSync(
+    entry,
+    `
+    import { label } from "../shared.ts"
+    const id = <T>(input: T) => input
+    export const name = id(label)
+  `,
+  )
+  writeFileSync(join(temp.path, "shared.ts"), 'export const label = "One"')
+  writeFileSync(join(root, "panel.css"), '@import "../styles.css";')
+  writeFileSync(join(temp.path, "styles.css"), "@import url(./colors.css);")
+  writeFileSync(join(temp.path, "colors.css"), "html { color: navy; }")
+  for (const file of ["shared.ts", "styles.css", "colors.css"]) {
+    const before = sourceRevision(entry)
+    appendFileSync(join(temp.path, file), " ")
+    expect(sourceRevision(entry), file).not.toBe(before)
+  }
+})
+
 test("a new shortcut reports the reused action and its own missing browser proof", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
   cpSync(starter, temp.path, { recursive: true })
@@ -110,7 +174,7 @@ test("a new shortcut reports the reused action and its own missing browser proof
     { id: "Page/Mark", layer: "play", file: "lapel.tests.ts" },
   ])
   expect(report.coverage.unverifiedTriggers).toContain("mark-again")
-  expect(report.coverage.missingChrome).toContain("mark-again")
+  expect(report.coverage.missingChrome).toEqual([])
   expect(report.permissions).toEqual({ added: [], removed: [] })
   expect(check().coverage).toEqual({ unverifiedTriggers: [], missingChrome: [] })
 

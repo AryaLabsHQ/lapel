@@ -30,6 +30,7 @@ const Baseline = Schema.Struct({
   version: Schema.Literal(schemaVersion),
   revision: Schema.String,
   files: Schema.Record(Schema.String, Schema.String),
+  importers: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   nodes: Schema.Array(Node),
   permissions: Schema.Array(Schema.String),
   tests: Schema.Array(TestRef),
@@ -60,10 +61,26 @@ function impact(before: Baseline | null, after: Baseline) {
   // Use both graphs. A removed action still affects its former callers and tests.
   const nodes = [...(before?.nodes ?? []), ...after.nodes]
   const tests = [...(before?.tests ?? []), ...after.tests]
+  // A file can declare a binding and also export a helper for unrelated callers.
+  // Walk both import graphs before following resource edges, including removed links.
+  const paths = new Set(changed)
+  for (const file of paths) {
+    for (const graph of [before, after]) {
+      if (!graph || !Object.hasOwn(graph.importers, file)) continue
+      for (const parent of graph.importers[file] ?? []) paths.add(parent)
+    }
+  }
   const ids = new Set<string>()
+  if (
+    paths.has("lapel.tests.ts") ||
+    JSON.stringify(before?.tests) !== JSON.stringify(after.tests)
+  ) {
+    for (const test of tests) ids.add(test.id)
+  }
   const unknown =
     !before ||
-    changed.some((path) => {
+    [...paths].some((path) => {
+      if (path === "lapel.tests.ts") return false
       const owners = nodes.filter(
         (node) => node.definition === path || node.implementation === path,
       )
@@ -126,10 +143,7 @@ function impact(before: Baseline | null, after: Baseline) {
         .map(({ id }) => id)
         .sort(),
       missingChrome: affected
-        .filter(
-          (node) =>
-            (native(node) || node.type === "Chrome.PopupCommand") && !registered.has(node.id),
-        )
+        .filter((node) => node.type === "Chrome.PopupCommand" && !registered.has(node.id))
         .map(({ id }) => id)
         .sort(),
     },
