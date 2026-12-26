@@ -49,20 +49,50 @@ function mainContent(document: Document, scratch: Document) {
   return copy
 }
 
-// A range omits its common ancestor. Restore only the formatting shells,
-// never adjacent text from the page or a surrounding block.
+// A range omits its common ancestor. Restore formatting and numbering without
+// importing unselected siblings.
 const inline = new Set(["A", "B", "STRONG", "I", "EM", "CODE", "SPAN", "MARK", "SMALL", "U"])
 function selection(scratch: Document, range: Range) {
   const common = range.commonAncestorContainer
-  let ancestor: Node | null = common.nodeType === common.TEXT_NODE ? common.parentElement : common
   const selected = scratch.importNode(range.cloneContents(), true)
-  while (ancestor && inline.has(ancestor.nodeName)) {
+  if (common instanceof HTMLOListElement) {
+    const list = scratch.importNode(common, false)
+    let number = common.start
+    for (const item of common.children) {
+      if (!(item instanceof HTMLLIElement)) continue
+      if (item.hasAttribute("value")) number = item.value
+      if (range.intersectsNode(item)) break
+      number++
+    }
+    list.start = number
+    list.appendChild(selected)
+    selected.appendChild(list)
+    return selected
+  }
+  let ancestor = common instanceof Element ? common : common.parentElement
+  const pre = ancestor?.closest("pre")
+  while (ancestor && (pre || inline.has(ancestor.nodeName))) {
     const shell = scratch.importNode(ancestor, false)
     shell.appendChild(selected)
     selected.appendChild(shell)
+    if (ancestor === pre) break
     ancestor = ancestor.parentElement
   }
   return selected
+}
+
+// Highlighters may wrap the text in links and tokens, or omit CODE entirely.
+// Use the raw PRE text so their inline Markdown never changes the program.
+function fencedCode(_content: string, pre: HTMLElement) {
+  const code = pre.textContent ?? ""
+  const classes = pre.querySelector("code[class*='language-']")?.className ?? pre.className
+  const language = classes.match(/(?:^|\s)language-([^\s`]+)/)?.[1] ?? ""
+  let size = 3
+  for (const [line] of code.matchAll(/^ {0,3}`{3,}/gm)) {
+    size = Math.max(size, line.trimStart().length + 1)
+  }
+  const fence = "`".repeat(size)
+  return `\n\n${fence}${language}\n${code.replace(/\n$/, "")}\n${fence}\n\n`
 }
 
 type Source =
@@ -100,8 +130,8 @@ export const convert = (document: Document, source: Source, capturedAt: number) 
           headingStyle: "atx",
           bulletListMarker: "-",
           hr: "---",
-          codeBlockStyle: "fenced",
         })
+        converter.addRule("preformatted", { filter: "pre", replacement: fencedCode })
         converter.remove(["script", "style", "noscript", "iframe"])
         return converter.turndown(node).trim()
       },

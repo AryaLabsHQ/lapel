@@ -55,7 +55,15 @@ See the [runtime guide](docs/runtime.md) to share actions between a popup and pa
 
 ## Try Markdown It
 
-Run `bun lapel dev examples/markdown-it/extension.ts` and open an HTTPS article in the disposable Chrome profile. Use **Copy page** to preview Markdown, right-click selected text to copy a passage, or choose **Pick element** to capture a single heading or link. The popup keeps the latest clip for copying again or downloading as a Markdown file.
+From the repository root, install the dependencies and Chrome for Testing before the first run.
+
+```sh
+bun install --frozen-lockfile
+bunx playwright@1.66.1 install --no-shell chromium
+bun lapel dev examples/markdown-it/extension.ts
+```
+
+Open an HTTPS article in the disposable Chrome profile. Use **Copy page** to preview Markdown, right-click selected text to copy a passage, or choose **Pick element** to capture a heading, link or code block. The popup keeps the latest clip for copying again or downloading as a Markdown file.
 
 The [WXT porting guide](examples/markdown-it/PORTING.md) traces each route from its trigger to its Effect handler and explains which document gets the request.
 

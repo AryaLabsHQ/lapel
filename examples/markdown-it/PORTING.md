@@ -4,10 +4,11 @@ Use Markdown It to follow one user action from the toolbar to the page and back.
 
 ## Quickstart
 
-From the Lapel workspace root, use the Bun version in `.bun-version`.
+From the Lapel workspace root, use the Bun version in `.bun-version`. Install the matching Chrome for Testing binary before the first development run.
 
 ```sh
 bun install --frozen-lockfile
+bunx playwright@1.66.1 install --no-shell chromium
 bun lapel inspect examples/markdown-it/extension.ts
 bun lapel dev examples/markdown-it/extension.ts
 ```
@@ -16,7 +17,7 @@ In the disposable browser, visit an ordinary HTTPS page. Open **Markdown It** fr
 
 - Choose **Copy page** to put the main content on the clipboard and preview the Markdown. The shortcut shown in the popup and the page’s right-click menu also copy the page.
 - Highlight text and right-click **Copy Selection as Markdown** to keep inline formatting.
-- Choose **Pick element**, then click a heading or use the up and down arrows and Enter. Escape cancels.
+- Choose **Pick element**, then click a heading or use the up and down arrows and Enter. Clicking a syntax token copies its whole code block. Escape cancels.
 - Reopen the popup to **Copy again** or **Download** the latest clip as a Markdown file.
 
 Chrome blocks injection on internal pages and can deny access to embedded frames. The picker operates in the top document. In-page copying needs a focused, secure page. Only the latest clip is saved locally, including its source URL. Stop the development session before building in the same directory.

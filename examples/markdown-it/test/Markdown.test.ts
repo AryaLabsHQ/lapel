@@ -11,6 +11,11 @@ const source = `# Notes\n\n> Source: ${url}\n\n> Clipped: ${time}\n\n---\n\n`
 const fixture = (html: string) =>
   createWindow(`<title>Notes</title><body>${html}</body>`, url).document
 const page = (document: Document) => Effect.runSync(convert(document, { kind: "page" }, capturedAt))
+function picked(document: Document, selector: string) {
+  const element = document.querySelector(selector)
+  if (!element) throw new Error(`Missing fixture element: ${selector}`)
+  return Effect.runSync(convert(document, { kind: "element", element }, capturedAt))
+}
 
 test("prioritizes long articles over earlier main regions and skips exactly 100 characters", () => {
   const article = "a".repeat(101)
@@ -67,11 +72,25 @@ test("keeps code intact including embedded fences, spaces, and link-like text", 
   expect(page(document).markdown).toBe(`${source}${fence}\`ts\n${code}\n${fence}\``)
 })
 
+test("a picked pre preserves syntax tokens as code, including linked identifiers and blank lines", () => {
+  const document = fixture(
+    '<p>Before</p><pre><code class="highlight language-python"><span>def f():</span>\n\n    return <a href="/docs"><span>value</span></a>  \n</code></pre><p>After</p>',
+  )
+  expect(picked(document, "pre").markdown).toBe("```python\ndef f():\n\n    return value  \n```")
+})
+
+test("bare pre blocks fence both page and element copies around indented backticks", () => {
+  const code = "  first\n\n   ```\n\tlast"
+  const document = fixture(`<pre>${code}</pre>`)
+  const fence = "````"
+  const expected = `${fence}\n${code}\n${fence}`
+  expect(page(document).markdown).toBe(source + expected)
+  expect(picked(document, "pre").markdown).toBe(expected)
+})
+
 test("captures the selected element itself without the page header", () => {
   const document = fixture("<h3>Specific</h3><p>Other text</p>")
-  const element = document.querySelector("h3")
-  if (!element) throw new Error("Heading missing from fixture")
-  expect(Effect.runSync(convert(document, { kind: "element", element }, capturedAt))).toEqual({
+  expect(picked(document, "h3")).toEqual({
     markdown: "### Specific",
     title: "Element from: Notes",
     url,

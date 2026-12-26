@@ -55,8 +55,8 @@ function eligible(target: EventTarget | null): target is Element {
 
 function pickTarget(target: EventTarget | null) {
   if (!(target instanceof Element)) return null
-  // Keep a link's destination even when its visible label is a span or icon.
-  const candidate = target.closest("a[href]") ?? target
+  // A syntax token belongs to its code block, even if the highlighter adds links.
+  const candidate = target.closest("pre") ?? target.closest("a[href]") ?? target
   return eligible(candidate) ? candidate : null
 }
 
