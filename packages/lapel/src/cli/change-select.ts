@@ -112,8 +112,7 @@ function coverage(
     )
       unverifiedTriggers.push(node.id)
     if (node.type !== "Browser.PopupCommand") continue
-    if (!uses("popup") && !tests.some((test) => test.layer === "chrome"))
-      missingBrowser.push(node.id)
+    if (!tests.some((test) => test.layer === "chrome")) missingBrowser.push(node.id)
     const prior = before?.nodes.find((old) => old.id === node.id)
     // An edit to a shared panel file alone cannot identify the edited button.
     const direct = [node.definition, node.implementation].some(
@@ -142,11 +141,10 @@ export function selectChanges(
     : base.revision === after.revision
       ? after
       : matchingGraph(entry, target, base)
-  // Without a previously inspected graph, compare file bytes using today's
-  // ownership and imports. Any deletion with no owner expands to the full plan.
-  // Never present unknown permission or resource deltas as empty arrays.
-  const comparison = base && !before ? { ...after, files: base.files } : before
-  const changes = impact(comparison, after, basename(entry))
+  // Git can establish the exact file delta even when the previous graph is
+  // unknown. In that case select the entire current graph. Today's owners
+  // cannot identify a removed registration or a newly wired trigger.
+  const changes = impact(before, after, basename(entry), base?.files)
   // A popup registration may target its panel or a child command. Include
   // browser registrations for that panel without widening lower-layer tests.
   const ids = new Set(changes.affected.ids)

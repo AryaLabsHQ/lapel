@@ -169,7 +169,13 @@ test("a directly changed popup command needs its own registration, even with ano
   }
   expect(assess([popup], [fixture], coverage)).toMatchObject({
     status: "incomplete",
-    diagnostics: [{ code: "VerifyMissingPopupCommand", resource: "Panel/Copy" }],
+    diagnostics: [
+      {
+        code: "VerifyMissingPopupCommand",
+        resource: "Panel/Copy",
+        next: expect.stringContaining("Test.chrome"),
+      },
+    ],
   })
   expect(assess([popup], [fixture], { ...coverage, directPopupCommands: [] })).toMatchObject({
     status: "passed",

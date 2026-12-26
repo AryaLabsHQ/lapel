@@ -29,11 +29,17 @@ For example, adding a keyboard command that calls an existing action creates a n
 
 Each entry under `receipts` records a test group. Its `proof` links the run to the target, browser version, source revision, catalog digest, ZIP digest and Git base. Read individual scenario steps to distinguish an OS key from browser automation or a simulated interaction. The `evidence` array records which required trigger and subsequent outcome matched. A popup can have working toolbar evidence alongside individual commands that still lack browser registrations. Check `plan.coverage.missingBrowser` before claiming command coverage.
 
+A changed run also requires a matching `Test.chrome` fixture for each command in `plan.coverage.directPopupCommands`. A change to a file that defines several commands may leave the specific command unknown. A known base can identify a command whose graph entry changed. On an unknown base, review the missing list for every command you edited.
+
 ## Compare with a Git base
 
 `check --changed` is the fast local comparison with the last successful check. `verify --changed` pins the requested commit and compares the current project with its Git blobs. Running more checks or reloading a browser cannot move that commit. A changed base during a verification invalidates the result.
 
-Lapel reads the old files as data. It never runs the extension program from the old commit. When a matching local graph snapshot exists, `plan.base.graph` is `known` and resource and permission deltas include the prior state. A completed verification stores graph metadata for that input under `.lapel/` by entry, target and revision. This metadata does not grant test credit. On an unseen base, `graph` is `unknown` and unavailable deltas are `null`. Use the current permission reasons under `plan.permissions.reasons.after`. Keep all inputs under the entry directory for changed verification, or use `--clean`.
+Lapel reads the old files as data. It never runs the extension program from the old commit. When a matching local graph snapshot exists, `plan.base.graph` is `known` and resource and permission deltas include the prior state. A completed verification stores graph metadata for that input under `.lapel/` by entry, target and revision. This metadata does not grant test credit.
+
+If the files differ and there is no matching snapshot, `plan.base.graph` is `unknown`. Lapel still reports the exact file changes and selects every current trigger and test. This catches a removed test or newly connected shortcut even on a fresh checkout. The resource and permission deltas are `null`. Read the current permission reasons under `plan.permissions.reasons.after`. When the files match the base exactly, the selection is empty and execution returns `incomplete`.
+
+Use `--clean` for external project inputs or a Git base containing a tracked symlink or submodule in the source inventory. The `VerifyBasePath` diagnostic names the unsupported Git entry.
 
 ## Check the package
 

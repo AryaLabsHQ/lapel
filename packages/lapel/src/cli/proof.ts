@@ -194,7 +194,7 @@ export function assess(
       phase,
       resource: id,
       message: "The changed popup command has no matching browser registration.",
-      next: "Register a browser test for this command in lapel.tests.ts and run lapel verify --changed again.",
+      next: "Register a Test.chrome fixture for this command ID in lapel.tests.ts and run lapel verify --changed again.",
     })
   }
   if (!receipts.length)

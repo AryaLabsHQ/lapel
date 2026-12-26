@@ -56,8 +56,12 @@ function unique(items: readonly string[]) {
   return [...new Set(items)].sort()
 }
 
-export function impact(before: Baseline | null, after: Baseline, entry: string) {
-  const files = before?.files ?? {}
+export function impact(
+  before: Baseline | null,
+  after: Baseline,
+  entry: string,
+  files: Baseline["files"] = before?.files ?? {},
+) {
   const changed = unique([...Object.keys(files), ...Object.keys(after.files)]).filter(
     (path) => files[path] !== after.files[path],
   )

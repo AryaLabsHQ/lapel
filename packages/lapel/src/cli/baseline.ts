@@ -72,6 +72,14 @@ export function gitBaseline(entry: string, ref: string) {
     )
       continue
     const [mode, type, id] = item.slice(0, tab).split(" ")
+    if (mode === "120000" || mode === "160000")
+      throw new Diagnostic({
+        code: "VerifyBasePath",
+        phase: "plan",
+        source: path,
+        message: `The Git baseline contains an unsupported ${mode === "120000" ? "symlink" : "submodule"}.`,
+        next: "Run lapel verify --clean or choose a base with ordinary project files.",
+      })
     if ((mode !== "100644" && mode !== "100755") || type !== "blob" || !id || !oid.test(id))
       throw invalidBase()
     blobs.set(path, id)

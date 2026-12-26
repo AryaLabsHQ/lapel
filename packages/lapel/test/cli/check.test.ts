@@ -253,26 +253,28 @@ test("a new shortcut reports the reused action and its own missing browser proof
   expect(report.permissions).toEqual({ added: [], removed: [] })
   expect(check().coverage).toEqual({ unverifiedTriggers: [], missingChrome: [] })
 
-  // Even a popup scenario carrying the shortcut's id never presses the key.
-  const catalog = join(temp.path, "lapel.tests.ts")
-  const tests = readFileSync(catalog, "utf8")
-  writeFileSync(
-    catalog,
-    `
-    import { chrome } from "lapel/testing"
-    export default [chrome("mark-again", import.meta.url, {
-      html: "<p>Page</p>", click: "button", expect: {selector: "pre", text: "Page"}
-    })]
-  `,
-  )
-  const registered = check()
-  expect(registered.coverage.missingChrome).not.toContain("mark-again")
-  expect(registered.coverage.unverifiedTriggers).toContain("mark-again")
-  writeFileSync(catalog, tests)
   writeFileSync(path, source)
   const removed = check()
   expect(removed.resources).toEqual({ added: [], removed: ["mark-again"] })
   expect(removed.coverage.unverifiedTriggers).not.toContain("mark-again")
+})
+
+test("a Chrome popup fixture cannot certify a native shortcut with the same ID", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  cpSync(starter, temp.path, { recursive: true })
+  const catalog = join(temp.path, "lapel.tests.ts")
+  writeFileSync(
+    catalog,
+    `
+    import { chrome } from "lapel/testing"
+    export default [chrome("mark-page", import.meta.url, {
+      html: "<p>Page</p>", click: "button", expect: {selector: "pre", text: "Page"}
+    })]
+  `,
+  )
+  const registered = run(temp.path, ["check", "--changed"])
+  expect(registered.coverage.missingChrome).not.toContain("mark-page")
+  expect(registered.coverage.unverifiedTriggers).toContain("mark-page")
 })
 
 test("a rejected plan cannot hide later resource or permission removals", () => {

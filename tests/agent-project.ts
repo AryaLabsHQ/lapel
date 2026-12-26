@@ -42,7 +42,10 @@ export async function* events(stream: ReadableStream<Uint8Array>) {
 
 // A test archive need not be a checkout. Keep user config, hooks and index
 // overrides out of the disposable repository that owns the test baseline.
-export function commitFixture(directory: ReturnType<typeof mkdtempDisposableSync>, source: string) {
+export function commitFixture(
+  directory: ReturnType<typeof mkdtempDisposableSync>,
+  ...sources: [string, ...string[]]
+) {
   const cwd = directory.path
   assert.ok(!existsSync(join(cwd, ".git")))
   function git(...args: string[]) {
@@ -58,7 +61,7 @@ export function commitFixture(directory: ReturnType<typeof mkdtempDisposableSync
     assert.equal(child.exitCode, 0, child.stderr.toString())
   }
   git("init", "--quiet", "--template=")
-  git("add", "--", source)
+  git("add", "--", ...sources)
   git(
     "-c",
     "user.name=Lapel Test",

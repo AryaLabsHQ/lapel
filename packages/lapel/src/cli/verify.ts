@@ -337,7 +337,10 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
   } catch (error) {
     const code = error instanceof Diagnostic ? error.fields.code : undefined
     stale ||= code === "VerifyStale" || code === "LAPEL_SOURCE_CHANGED"
-    status = code === "LAPEL_DRIVER_UNAVAILABLE" || code === "VerifyBase" ? "blocked" : "failed"
+    status =
+      code === "LAPEL_DRIVER_UNAVAILABLE" || code === "VerifyBase" || code === "VerifyBasePath"
+        ? "blocked"
+        : "failed"
     checks[phase] = stale ? "stale" : status
     if (!stale)
       diagnostics.push(
