@@ -137,8 +137,12 @@ export async function lastTrace(entry: string, target: TargetName = "chrome") {
     throw new Diagnostic({
       code: "LAPEL_TRACE_EMPTY",
       phase: "trace",
-      message: "No command or binding has run in this development session.",
-      next: `Open the extension and use a command, then run bun lapel trace --target ${target} --last --json.`,
+      target,
+      message: "No command or binding trace was observed in this development session.",
+      next:
+        target === "safari"
+          ? "Check session.contexts with bun lapel check --target safari --changed --json. SafariDriver cannot trigger extension actions."
+          : `Open the extension and use a command, then run bun lapel trace --target ${target} --last --json.`,
     })
   const status = await sessionStatus(entry, target)
   const stale =
