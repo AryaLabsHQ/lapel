@@ -3,11 +3,12 @@ import { mkdtempDisposableSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-for (const [mode, worker, file] of [
+for (const [mode, worker, file, target] of [
   ["plan", "plan-worker.ts", "extension.ts"],
   ["catalog", "test-worker.ts", "lapel.tests.ts"],
   ["test", "test-worker.ts", "lapel.tests.ts"],
-  ["build", "dev/build.ts", "extension.ts"],
+  ["Chrome build", "dev/build.ts", "extension.ts", "chrome"],
+  ["Firefox build", "dev/build.ts", "extension.ts", "firefox"],
   ["catalog with a lingering timer", "test-worker.ts", "lapel.tests.ts"],
 ] as const) {
   test(`${mode} exits when its parent disconnects`, async () => {
@@ -23,7 +24,13 @@ for (const [mode, worker, file] of [
     const args = [process.execPath, join(import.meta.dir, "../../src/cli", worker)]
     if (mode === "plan") args.push("inspect")
     args.push(entry)
-    if (mode === "build") args.push(join(temp.path, "dist"), "a".repeat(64))
+    if (target)
+      args.push(
+        join(temp.path, "dist"),
+        "a".repeat(64),
+        target,
+        target === "firefox" ? crypto.randomUUID() : "",
+      )
     if (mode === "test") args.push("Page/Copy", "story")
     const entered = Promise.withResolvers<void>()
     const child = Bun.spawn(args, {

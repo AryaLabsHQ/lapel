@@ -162,13 +162,49 @@ test("warm tests accept only the requested layer, fresh counts and sanitized res
   })
   const args = ["test", entry, "--id", id, "--layer", layer, "--json"]
   try {
-    for (const other of ["unknown", "chrome", "--help"]) {
+    for (const other of ["unknown", "chrome", "toolbar", "browser", "--help"]) {
       expect(await warmReport([...args.slice(0, 5), other, "--json"])).toBeUndefined()
     }
     expect(requests).toBe(0)
     const pass = await query(tmp.path, "test", "--id", id, "--layer", layer, "--json")
     expect(pass.code).toBe(0)
-    expect(pass.report).toEqual({ ...receipt, command: "test", schemaVersion: 1, ok: true })
+    expect(pass.report).toEqual({
+      ...receipt,
+      target: "chrome",
+      command: "test",
+      schemaVersion: 1,
+      ok: true,
+    })
+    const stopFirefox = await listen(
+      entry,
+      async () => ({ ...receipt, attempted: 1, passed: 1 }),
+      "firefox",
+    )
+    try {
+      const firefox = await query(
+        tmp.path,
+        "test",
+        "--target",
+        "firefox",
+        "--id",
+        id,
+        "--layer",
+        layer,
+        "--json",
+      )
+      expect(firefox.report).toEqual({
+        ...receipt,
+        target: "firefox",
+        attempted: 1,
+        passed: 1,
+        command: "test",
+        schemaVersion: 1,
+        ok: true,
+      })
+      expect(requests).toBe(1)
+    } finally {
+      stopFirefox()
+    }
     result = { ...receipt, passed: 1, failed: 1, failedCases: [2] }
     const failed = await query(tmp.path, ...args)
     expect(failed.code).toBe(1)
