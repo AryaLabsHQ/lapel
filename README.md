@@ -53,6 +53,20 @@ export const Mark = Page.action(
 
 See the [runtime guide](docs/runtime.md) to share actions between a popup and page, target a context menu, migrate stored values and mount a page overlay.
 
+## Try Markdown It
+
+From the repository root, install the dependencies and Chrome for Testing before the first run.
+
+```sh
+bun install --frozen-lockfile
+bunx playwright@1.66.1 install --no-shell chromium
+bun lapel dev examples/markdown-it/extension.ts
+```
+
+Open an HTTPS article in the disposable Chrome profile. Use **Copy page** to preview Markdown, right-click selected text to copy a passage, or choose **Pick element** to capture a heading, link or code block. The popup keeps the latest clip for copying again or downloading as a Markdown file.
+
+The [WXT porting guide](examples/markdown-it/PORTING.md) traces each route from its trigger to its Effect handler and explains which document gets the request.
+
 ## What runs where
 
 - **Bun** imports the definition and evaluates the reachable resources. A resource has one identity per extension plan. Two consumers can share a declaration. Separate declarations with the same ID fail the build.
@@ -68,6 +82,7 @@ Keep actions as named exports in the module identified by `entry`. Place DOM wor
 bun run check
 bun run test:browser
 bun run test:runtime
+bun run test:markdown
 bun run test:dev
 ```
 
@@ -75,4 +90,5 @@ Install Chrome for Testing with `bunx playwright install --with-deps --no-shell 
 
 - `test:browser` restarts the extension worker and exercises cold and warm shortcuts.
 - `test:runtime` covers popup and overlay lifetimes, storage upgrades, frame targeting and navigation during delivery.
+- `test:markdown` extracts a fresh ZIP and exercises the installed popup, menus, picker, clipboard, storage and download.
 - `test:dev` exercises development reload and the generated starter in Chrome.

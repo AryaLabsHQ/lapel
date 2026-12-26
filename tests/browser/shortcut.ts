@@ -2,7 +2,11 @@ import assert from "node:assert/strict"
 import { resolve } from "node:path"
 import { type CDPSession, chromium, type Page } from "playwright"
 
-assert.equal(process.env.LAPEL_XVFB, "1", "Use shortcut.sh to run inside an isolated Xvfb display")
+assert.equal(
+  process.env.LAPEL_XVFB,
+  "1",
+  "Use bun run test:browser to run inside an isolated Xvfb display",
+)
 
 // Listen before sending CDP commands so even a fast shutdown is observable.
 function waitForWorker(session: CDPSession, url: string, status: "running" | "stopped") {

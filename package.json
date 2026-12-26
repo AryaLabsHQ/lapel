@@ -13,10 +13,11 @@
     "check": "bun run typecheck && bun run lint && bun run test",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "bun test packages",
+    "test": "bun test packages examples/markdown-it/test",
     "build:example": "bun run examples/shortcut/build.ts",
-    "test:runtime": "bun packages/lapel/test/ui/browser.ts && bun tests/browser/runtime-build.ts && sh tests/browser/runtime.sh",
-    "test:browser": "bun run build:example && sh tests/browser/shortcut.sh"
+    "test:runtime": "bun packages/lapel/test/ui/browser.ts && bun tests/browser/runtime-build.ts && bun tests/browser/run.ts runtime",
+    "test:browser": "bun run build:example && bun tests/browser/run.ts shortcut",
+    "test:markdown": "bun tests/browser/run.ts markdown"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

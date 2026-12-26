@@ -24,6 +24,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends xdotool xauth xvfb
       - run: bun run test:runtime
       - run: bun run test:browser
+      - run: bun run test:markdown
       - run: bun run test:dev
         env:
           LAPEL_TEST_NO_SANDBOX: "1"
