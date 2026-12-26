@@ -83,3 +83,6 @@ export const ContextMenu = (
       return { name }
     }),
   )
+
+export { Clipboard, ClipboardError } from "./clipboard.ts"
+export { Storage, StorageError, type StorageOptions } from "./storage.ts"
