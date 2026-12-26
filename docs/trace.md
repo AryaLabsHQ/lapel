@@ -18,6 +18,8 @@ Reading the trace does not repeat the action. The CLI returns the most recently 
 
 The session keeps up to 16 traces in memory, with up to 256 events each. `truncated` indicates overflow. A running command or a popup closed during execution may have no final event. A missing result leaves the outcome unknown.
 
+The collector attaches a debugger to the extension service worker. That can keep the worker alive during development. Test idle shutdown and cold starts separately with the production build.
+
 ## Privacy
 
 Development builds project selected metadata into debug events collected through Chrome's private debugging pipe. Keep secrets out of declared IDs and tags. The projection excludes page contents, URLs, arguments, storage values, shortcut labels, exception details and full UI logs. It does not sanitize other logs written by extension code. Production builds omit the collector hooks and the development request envelope.

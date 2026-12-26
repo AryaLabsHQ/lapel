@@ -114,7 +114,7 @@ describe(
   "Chrome.Command",
   ["worker"],
   remote,
-  "Dispatch a keyboard command to a content action with no payload. Bind the returned command’s shortcut in a popup to read the assigned keys.",
+  "Dispatch a keyboard command to a content action with no payload. Bind the returned command’s shortcut in a popup to read the assigned keys. ChromeTest.shortcut only supplies that value. To check dispatch, focus a fixture page in isolated Chrome, press the assigned keys and verify the action runs once.",
   'Chrome.Command("copy", { description: "Copy title", shortcut: { default: "Ctrl+Shift+Y", mac: "Command+Shift+Y" } }, Page.Copy)',
   ["Chrome.ContentScript", "Action.make", "Chrome.ContextMenu", "Chrome.openShortcuts"],
   [
@@ -122,18 +122,17 @@ describe(
     "A shortcut needs a default key combination. Ctrl and Alt cannot be combined.",
     "Chrome allows at most four suggested shortcuts per extension.",
   ],
-  ["ChromeTest.shortcut", "Test.chrome"],
+  ["ChromeTest.shortcut"],
 )
 describe(
   chrome,
   "Chrome.ContextMenu",
   ["worker"],
   [...remote, "contextMenus"],
-  "Dispatch a menu click on a matching context to a content action with no payload.",
+  "Dispatch a menu click to a content action with no payload. To check dispatch, right-click a matching page, frame or selection in isolated Chrome, choose the menu item and verify the action runs once.",
   'Chrome.ContextMenu("copy-title", { title: "Copy title", contexts: ["page"] }, Page.Copy)',
   ["Chrome.Command", "Chrome.ContentScript"],
   ["Use a nonempty, unique list of page, frame or selection contexts."],
-  ["Test.chrome"],
 )
 describe(
   chrome,

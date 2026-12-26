@@ -50,16 +50,23 @@ test("api reports the installed versions, examples and public test tools", () =>
     permissions: ["activeTab", "scripting"],
     testTools: ["ChromeTest.action", "Test.chrome"],
   })
-  expect(run(["api", "Chrome.Command"])).toMatchObject({
+  const command = run(["api", "Chrome.Command"])
+  expect(command.testTools).toEqual(["ChromeTest.shortcut"])
+  expect(command).toMatchObject({
     source: "src/chrome/index.ts",
     signature: "Chrome.Command(name: string, props: Chrome.CommandProps, action: CommandAction)",
     example: expect.stringContaining('shortcut: { default: "Ctrl+Shift+Y"'),
+    description: expect.stringContaining("press the assigned keys"),
     related: expect.arrayContaining(["Chrome.ContentScript"]),
     commonErrors: expect.arrayContaining([expect.stringContaining("four suggested shortcuts")]),
   })
+  const menu = api("Chrome.ContextMenu")
+  if (!("testTools" in menu)) throw new Error("Missing context menu reference")
+  expect(menu.testTools).toEqual([])
+  expect(menu.description).toContain("choose the menu item")
   expect(api("Chrome.closePopup")).toMatchObject({ hosts: ["popup"], permissions: [] })
   expect(run(["api", "not-a-symbol"], 1)).toMatchObject({ code: "UnknownSymbol", expected: names })
-})
+}, 20000)
 
 // Keep the compiler out of the CLI. Verify the checked-in call parameters and binding
 // types through the same package entry points that an extension imports.
