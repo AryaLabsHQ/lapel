@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "Preserve",
+    "allowImportingTsExtensions": true,
+    "types": ["bun", "chrome"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  }
+}

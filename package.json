@@ -8,6 +8,7 @@
     "examples/*"
   ],
   "scripts": {
+    "test:dev": "bun packages/lapel/test/cli/dev/browser.ts && bun packages/lapel/test/cli/browser.ts",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun run lint && bun run test",
     "lint": "biome check .",
@@ -21,6 +22,7 @@
     "@types/bun": "1.5.0",
     "@types/chrome": "0.3.10",
     "effect": "4.2.2",
+    "lapel": "workspace:*",
     "playwright": "1.66.1",
     "typescript": "7.1.2"
   }
