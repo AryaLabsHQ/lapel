@@ -13,16 +13,22 @@ export class BuildError extends Data.TaggedError("BuildError")<{
 function contentEntry(script: ScriptPlan) {
   const exports = script.actions.map(({ exportName }, i) => `${exportName} as action${i}`)
   const endpoints = script.actions.map(
-    ({ bindings }, i) => `action${i}.endpoint(${JSON.stringify(bindings)})`,
+    ({ id, bindings }, i) =>
+      `endpoints.set(${JSON.stringify(id)}, action${i}.endpoint(${JSON.stringify(bindings)}, endpoints))`,
   )
+  const receivers = script.actions
+    .filter((a) => a.remote)
+    .map(({ id }) => `endpoints.get(${JSON.stringify(id)})`)
   return `
     import { installContent } from "../browser/content.ts"
     import { ${exports.join(",")} } from ${JSON.stringify(fileURLToPath(script.entry))}
-    installContent(${JSON.stringify(script.id)}, [${endpoints.join(",")}])
+    const endpoints = new Map()
+    ${endpoints.join("\n")}
+    installContent(${JSON.stringify(script.id)}, [${receivers.join(",")}])
   `
 }
 
-async function bundle(file: string, source: string, scriptId?: string) {
+async function bundle(files: Map<string, string>, file: string, source: string, scriptId?: string) {
   const entry = `${import.meta.dir}/generated.ts`
   const result = await Bun.build({
     entrypoints: [entry],
@@ -35,21 +41,23 @@ async function bundle(file: string, source: string, scriptId?: string) {
       : {
           format: "iife" as const,
           // Chrome injects a classic script. Guard even the imported modules' initializers.
-          define: { "import.meta": JSON.stringify({ url: `lapel:${file}` }) },
+          define: { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) },
           banner: `{const key = Symbol.for(${JSON.stringify(`lapel:loaded:${scriptId}`)}); if (!globalThis[key]) {`,
           footer: "globalThis[key] = true; }}",
         }),
   })
-  const [artifact] = result.outputs
+  const [artifact, css] = result.outputs
   if (
     artifact?.kind !== "entry-point" ||
-    result.outputs.length !== 1 ||
+    result.outputs.length > 2 ||
+    (css && (file !== "popup.js" || !css.path.endsWith(".css"))) ||
     !result.metafile ||
     Object.values(result.metafile.outputs).some((output) => output.imports.length > 0)
   ) {
     throw new Error(`${file} must bundle into a single self-contained script`)
   }
-  return artifact.text()
+  files.set(file, await artifact.text())
+  if (css) files.set("popup.css", await css.text())
 }
 
 async function compile(graph: Plan) {
@@ -61,10 +69,37 @@ async function compile(graph: Plan) {
       import { installWorker } from "../browser/worker.ts"
       installWorker(${JSON.stringify(graph.commands)}, ${JSON.stringify(graph.menus)})
     `
-    files.set(workerFile, await bundle(workerFile, worker))
+    await bundle(files, workerFile, worker)
   }
   for (const script of graph.scripts) {
-    files.set(script.file, await bundle(script.file, contentEntry(script), script.id))
+    await bundle(files, script.file, contentEntry(script), script.id)
+  }
+  if (graph.popup) {
+    const { entry, exportName, title, bindings } = graph.popup
+    await bundle(
+      files,
+      "popup.js",
+      `
+      import { installPopup } from "../browser/popup.ts"
+      import { ${exportName} as panel } from ${JSON.stringify(fileURLToPath(entry))}
+      installPopup(panel.setup, ${JSON.stringify(bindings)})
+    `,
+    )
+    files.set(
+      "popup.html",
+      `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${Bun.escapeHTML(title)}</title>
+${files.has("popup.css") ? '<link rel="stylesheet" href="popup.css">' : ""}
+<script type="module" src="popup.js"></script>
+</head>
+<body><div id="root"></div></body>
+</html>
+`,
+    )
   }
   return files
 }

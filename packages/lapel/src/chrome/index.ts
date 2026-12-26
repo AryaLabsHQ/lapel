@@ -27,12 +27,13 @@ export const ContentScript = (id: string, props: ContentScriptProps) => {
         file: `content/${id}.js`,
         entry: props.entry,
         actions: new Map(),
+        contracts: new Map(),
       }
       graph.scripts.set(id, script)
       return script
     }),
   )
-  return Object.assign(host, { action: Action.on(host) })
+  return Object.assign(host, { action: Action.on(host), contract: Action.contract(host) })
 }
 
 type CommandAction = Resource<Action.Reference> & {
@@ -84,5 +85,8 @@ export const ContextMenu = (
     }),
   )
 
+export { ActionDefect, TransportError } from "../browser/dispatch.ts"
 export { Clipboard, ClipboardError } from "./clipboard.ts"
+export { client, closePopup, openShortcuts, Popup, PopupError, shortcut } from "./popup.ts"
 export { Storage, StorageError, type StorageOptions } from "./storage.ts"
+export { ContentUI, type ContentUISession } from "./ui.ts"

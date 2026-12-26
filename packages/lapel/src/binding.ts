@@ -1,9 +1,11 @@
 import { Context, Effect } from "effect"
+import type { Endpoint } from "./protocol.ts"
 import { PlanError, Registry, type Resource } from "./resource.ts"
 
 type Host = "content" | "popup"
 
 interface Constraints {
+  readonly localTo?: string
   readonly owner?: Resource<unknown>
   readonly hosts?: readonly Host[]
 }
@@ -15,7 +17,13 @@ interface Capability extends Constraints {
 
 type Access =
   | { readonly mode: "plan"; readonly record: (capability: Capability) => void }
-  | { readonly mode: "live"; readonly host: Host; readonly allowed: ReadonlySet<string> }
+  | {
+      readonly mode: "live"
+      readonly host: Host
+      readonly allowed: ReadonlySet<string>
+      readonly endpoints?: ReadonlyMap<string, Endpoint>
+      readonly tab?: Effect.Effect<number | undefined, unknown>
+    }
 
 /** Only setup has this service. Event handlers close over the resulting clients. */
 export class Bindings extends Context.Service<Bindings, Access>()("lapel/Bindings") {}
@@ -72,6 +80,11 @@ export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, n
     for (const capability of capabilities) {
       if (capability.hosts && !capability.hosts.includes(host)) {
         return yield* new PlanError({ message: `${id} cannot use ${capability.id} in ${host}` })
+      }
+      if (capability.localTo && !id.startsWith(`${capability.localTo}/`)) {
+        return yield* new PlanError({
+          message: `${id} cannot call ${capability.id} across scripts`,
+        })
       }
       if (capability.owner) yield* capability.owner
       yield* link(id, "use", capability.id, capability.permissions)

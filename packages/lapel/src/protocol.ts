@@ -1,4 +1,5 @@
 import { type Effect, Schema } from "effect"
+import type { Action } from "./action.ts"
 
 /** Chrome uses JSON messaging. Void crosses this boundary as null. */
 export const Reply = Schema.TaggedUnion({
@@ -19,3 +20,12 @@ export const Request = Schema.TaggedStruct("lapel/Action", {
   payload: Schema.Json,
 })
 export type Request = typeof Request.Type
+
+/** Both same-document and popup clients consume the decoded side of the RPC. */
+export function clientCodec<P, S, E>(rpc: Action<P, S, E>["rpc"]) {
+  return {
+    payload: Schema.encodeEffect(Schema.toCodecJson(rpc.payloadSchema)),
+    success: Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.successSchema)),
+    failure: Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.errorSchema)),
+  }
+}
