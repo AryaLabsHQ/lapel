@@ -75,7 +75,7 @@ bun lapel build examples/shortcut/safari.ts --target safari
 bun lapel zip examples/shortcut/safari.ts --target safari
 ```
 
-Check the manifest for `activeTab` and `scripting` from `mark-page`. Lapel sets the [minimum Safari version](https://developer.apple.com/documentation/safariservices/optimizing-your-web-extension-for-safari) and registers the shortcut listener in a nonpersistent background page.
+Check the manifest for `activeTab` and `scripting` from `mark-page`. Lapel sets the [minimum Safari version](https://developer.apple.com/documentation/safariservices/optimizing-your-web-extension-for-safari) and registers the shortcut listener in a nonpersistent background page. Safari requires a description. If you omit `description` or leave it blank, Lapel uses the extension name in the Safari manifest.
 
 To test manually in an isolated macOS environment, follow Apple’s [temporary installation guide](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension). In Safari, choose **Settings → Developer → Add Temporary Extension** and select `examples/shortcut/dist-safari/` or its ZIP. On an ordinary HTTPS page, try **Command+Shift+Y** and look for a green outline. Safari removes temporary extensions on quit or after 24 hours.
 

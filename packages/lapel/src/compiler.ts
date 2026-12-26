@@ -167,13 +167,16 @@ export const compileTarget = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(fu
   const commands = yield* manifestCommands(view)
   const background = view.commands.length > 0 || view.menus.length > 0
   const fields = yield* manifestFields(target, background)
+  // WebKit reports a manifest error when the description is missing or empty.
+  const description =
+    target.name === "safari" && !metadata.description?.trim() ? metadata.name : metadata.description
   const manifest: Manifest = {
     manifest_version: 3,
     ...fields,
     name: metadata.name,
     ...(metadata.icons && { icons: metadata.icons }),
     version: metadata.version,
-    ...(metadata.description !== undefined && { description: metadata.description }),
+    ...(description !== undefined && { description }),
     ...(view.commands.length > 0 && { commands }),
     ...((background || popup) && {
       action: popup ? { default_popup: "popup.html", default_title: popup.title } : {},

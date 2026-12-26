@@ -22,6 +22,7 @@ test("Safari emits a nonpersistent classic background page only when needed", as
     manifest_version: 3,
     name: "Example",
     version: "1.0",
+    description: "Example",
     browser_specific_settings: { safari: { strict_min_version: "27.0" } },
     background: { scripts: ["worker.js"], persistent: false },
     action: {},
@@ -32,6 +33,26 @@ test("Safari emits a nonpersistent classic background page only when needed", as
   expect(empty.manifest).not.toHaveProperty("background")
   expect(empty.manifest).not.toHaveProperty("action")
   expect(empty.manifest.permissions).toEqual([])
+})
+
+test("only Safari substitutes the extension name for a missing or blank description", async () => {
+  for (const [description, expected] of [
+    [undefined, "Example"],
+    ["", "Example"],
+    ["  ", "Example"],
+    ["  Custom description  ", "  Custom description  "],
+  ] as const) {
+    const options = { ...metadata, ...(description !== undefined && { description }) }
+    const source = await Effect.runPromise(
+      Extension.plan(Extension.make("Example", options, Effect.void)),
+    )
+    const safari = Effect.runSync(Safari.compile(source))
+    expect(safari.manifest.description).toBe(expected)
+    expect(safari.metadata.description).toBe(description)
+    for (const compile of [Chrome.compile, Firefox.compile]) {
+      expect(Effect.runSync(compile(source)).manifest.description).toBe(description)
+    }
+  }
 })
 
 test("Safari validates its effective Mac shortcut without changing other targets", async () => {
