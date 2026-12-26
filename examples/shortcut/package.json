@@ -1,0 +1,9 @@
+{
+  "name": "@lapel/shortcut",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "effect": "4.2.2",
+    "lapel": "workspace:*"
+  }
+}

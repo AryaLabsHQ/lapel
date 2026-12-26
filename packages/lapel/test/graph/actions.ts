@@ -1,0 +1,47 @@
+import { Effect } from "effect"
+import * as Chrome from "../../src/chrome/index.ts"
+import { Binding } from "../../src/index.ts"
+
+const Page = Chrome.ContentScript("Page", {
+  entry: import.meta.url,
+  injection: "on-demand",
+  world: "isolated",
+})
+
+const write = Binding.define("test.write", {
+  permissions: ["storage"],
+  run: () => Effect.die(new Error("Planning ran a handler")),
+})
+
+export const Save = Page.action(
+  "Save",
+  {},
+  Effect.gen(function* () {
+    const store = yield* write
+    return () => store()
+  }),
+)
+
+export const Bad = Page.action(
+  "Bad",
+  {},
+  Effect.gen(function* () {
+    const store = yield* write
+    yield* store()
+    return () => Effect.void
+  }),
+)
+
+export const Ambiguous = Page.action(
+  "Alias",
+  {},
+  Effect.succeed(() => Effect.void),
+)
+export { Ambiguous as AnotherName }
+
+export const PrivateAction = () =>
+  Page.action(
+    "Private",
+    {},
+    Effect.succeed(() => Effect.void),
+  )

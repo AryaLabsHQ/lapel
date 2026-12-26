@@ -1,0 +1,16 @@
+{
+  "name": "lapel",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./chrome": "./src/chrome/index.ts"
+  },
+  "peerDependencies": {
+    "effect": "^4.2.2"
+  },
+  "devDependencies": {
+    "effect": "4.2.2"
+  }
+}

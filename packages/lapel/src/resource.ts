@@ -1,0 +1,77 @@
+import { Context, Data, Effect, Effectable } from "effect"
+import type { CommandRegistration, ScriptRegistration } from "./chrome/manifest.ts"
+import type { Edge } from "./plan.ts"
+
+export class PlanError extends Data.TaggedError("PlanError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+export const validId = (id: string) => /^[A-Za-z][A-Za-z0-9_-]*$/.test(id)
+
+interface Node {
+  readonly owner: object
+  readonly type: string
+  readonly value: unknown
+}
+
+export const createRegistry = (namespace: string) => ({
+  namespace,
+  nodes: new Map<string, Node>(),
+  resolving: new Set<string>(),
+  commands: new Map<string, CommandRegistration>(),
+  scripts: new Map<string, ScriptRegistration>(),
+  permissions: new Map<chrome.runtime.ManifestPermission, Set<string>>(),
+  edges: new Map<string, Edge>(),
+})
+
+export class Registry extends Context.Service<Registry, ReturnType<typeof createRegistry>>()(
+  "lapel/Registry",
+) {}
+
+export type Declare<A> = Effect.Effect<A, PlanError, Registry>
+
+export class Resource<A> extends Effectable.Class<A, PlanError, Registry> {
+  constructor(
+    readonly type: string,
+    readonly id: string,
+    private readonly initialize: Declare<A>,
+  ) {
+    super()
+  }
+
+  asEffect(): Declare<A> {
+    return Registry.use((graph) =>
+      Effect.gen({ self: this }, function* () {
+        if (!this.id.split("/").every(validId)) {
+          return yield* new PlanError({ message: `Invalid ${this.type} id "${this.id}"` })
+        }
+        const key = `${graph.namespace}/${this.id}`
+        const existing = graph.nodes.get(key)
+        if (existing) {
+          if (existing.owner !== this) {
+            return yield* new PlanError({
+              message: `Duplicate resource ${key} (${existing.type} and ${this.type}). Reuse the declaration or change its id.`,
+            })
+          }
+          // Only this particular Resource<A> can write its initialized value.
+          return existing.value as A
+        }
+        if (graph.resolving.has(key)) {
+          return yield* new PlanError({
+            message: `Circular resource dependency: ${[...graph.resolving, key].join(" → ")}`,
+          })
+        }
+        graph.resolving.add(key)
+        const value = yield* this.initialize.pipe(
+          Effect.ensuring(Effect.sync(() => graph.resolving.delete(key))),
+        )
+        graph.nodes.set(key, { owner: this, type: this.type, value })
+        return value
+      }),
+    )
+  }
+}
+
+export const make = <A>(type: string, id: string, initialize: Declare<A>) =>
+  new Resource(type, id, initialize)

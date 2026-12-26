@@ -1,0 +1,69 @@
+import { expect, test } from "bun:test"
+import { Effect } from "effect"
+import * as Chrome from "../../src/chrome/index.ts"
+import { Extension, Resource } from "../../src/index.ts"
+import { plan } from "../../src/plan.ts"
+import { Ambiguous, Bad, PrivateAction, Save } from "./actions.ts"
+
+const extension = (roots: Extension.Definition["roots"], version = "1.0") =>
+  Extension.make("Graph", { name: "Graph", version }, roots)
+const failing = (roots: Extension.Definition["roots"]) =>
+  Effect.runPromise(Effect.flip(plan(extension(roots))))
+
+test("shared actions initialize once per graph while retaining each caller", async () => {
+  const first = Chrome.Command("save", { description: "Save" }, Save)
+  const second = Chrome.Command("save-again", { description: "Save again" }, Save)
+  const a = extension(Effect.all([second, first, first]))
+  const b = extension(Effect.all([first, second]))
+  const [left, right] = await Promise.all(
+    [a, b].map((definition) => Effect.runPromise(plan(definition))),
+  )
+  expect(left).toEqual(right)
+  expect(left?.commands).toHaveLength(2)
+  expect(left?.resources).toHaveLength(4)
+  expect(left?.scripts).toMatchObject([
+    { id: "Page", actions: [{ id: "Page/Save", exportName: "Save", bindings: ["test.write"] }] },
+  ])
+  expect(left?.manifest.permissions).toEqual(["activeTab", "scripting", "storage"])
+  expect(left?.permissions.activeTab).toHaveLength(2)
+  expect(left?.permissions.storage).toEqual(["Page/Save → use → test.write"])
+  expect(left?.manifest.host_permissions).toBeUndefined()
+  const unused = await Effect.runPromise(plan(extension(Effect.void)))
+  expect(unused.resources).toEqual([])
+  expect(unused.manifest.permissions).toEqual([])
+})
+
+test("duplicate ids, cycles and asynchronous planning fail with context", async () => {
+  const one = Resource.make("A", "same", Effect.void)
+  const two = Resource.make("A", "same", Effect.void)
+  expect((await failing(Effect.all([one, two]))).message).toContain("Graph/same")
+  const loop: Resource.Resource<void> = Resource.make(
+    "Cycle",
+    "loop",
+    Effect.suspend(() => loop),
+  )
+  expect((await failing(loop)).message).toContain("Graph/loop → Graph/loop")
+  expect((await failing(Effect.sleep(1))).message).toContain("synchronously")
+  expect((await failing(Bad)).message).toContain("cannot be called while planning")
+})
+
+test("each handler has one unambiguous named export", async () => {
+  for (const action of [PrivateAction(), Ambiguous]) {
+    expect((await failing(action)).message).toContain("exactly one named export")
+  }
+})
+
+test("rejects invalid MV3 versions and commands before bundling", async () => {
+  for (const version of ["0", "1.02", "65536", "1.2.3.4.5", "1.0-beta"]) {
+    const error = await Effect.runPromise(Effect.flip(plan(extension(Effect.void, version))))
+    expect(error.message).toContain("Invalid Chrome version")
+  }
+  for (const key of ["Shift+T", "Ctrl+Alt+K", "Alt+X+K", "Command+Y", "Ctrl+Jpg", "Ctrl+Ctrl+T"]) {
+    const bad = Chrome.Command("copy", { description: "Copy", shortcut: { default: key } }, Save)
+    expect((await failing(bad)).message).toContain("Invalid default shortcut")
+  }
+  const commands = [..."ABCDE"].map((c) =>
+    Chrome.Command(c, { description: c, shortcut: { default: `Alt+${c}` } }, Save),
+  )
+  expect((await failing(Effect.all(commands))).message).toContain("at most four")
+})
