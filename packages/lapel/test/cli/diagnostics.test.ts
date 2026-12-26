@@ -155,3 +155,30 @@ test("a full check reports an unavailable session separately from the fresh plan
     rmdirSync(root)
   }
 })
+
+test("text commands explain a failed import while machine reports redact the cause", () => {
+  using temp = project()
+  const cli = join(import.meta.dir, "../../src/cli/lapel.ts")
+  writeFileSync(join(temp.path, "page.ts"), 'throw new Error("PRIVATE_INIT_FAILURE")')
+  const run = (...args: string[]) => {
+    const child = Bun.spawnSync([process.execPath, cli, ...args], { cwd: temp.path })
+    expect(child.exitCode).toBe(1)
+    return { stdout: child.stdout.toString(), stderr: child.stderr.toString() }
+  }
+  for (const command of ["inspect", "build", "zip"]) {
+    const { stderr } = run(command)
+    expect(stderr).toContain("page.ts")
+    expect(stderr).toContain("PRIVATE_INIT_FAILURE")
+  }
+  for (const args of [["inspect"], ["check", "--changed"], ["verify", "--clean"]]) {
+    const { stdout, stderr } = run(...args, "--json")
+    expect(stderr).toBe("")
+    expect(stdout).not.toContain(temp.path)
+    expect(stdout).not.toContain("PRIVATE_INIT_FAILURE")
+    expect(JSON.parse(stdout)).toMatchObject(
+      args[0] === "verify"
+        ? { ok: false, checks: { build: "failed" } }
+        : { ok: false, code: "LAPEL_ENTRY_LOAD", source: "page.ts", resource: "Page" },
+    )
+  }
+}, 20_000)

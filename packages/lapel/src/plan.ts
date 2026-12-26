@@ -89,7 +89,8 @@ const loadEntry = ({ entry, id }: { readonly entry: string; readonly id: string 
     },
     catch: (cause) =>
       new PlanError({
-        message: `Could not load entry for ${id}.`,
+        // Human-facing commands show the local cause. Machine diagnostics use only details.
+        message: `Could not load entry for ${id} at ${entry}: ${cause}`,
         details: {
           code: "LAPEL_ENTRY_LOAD",
           resource: id,
