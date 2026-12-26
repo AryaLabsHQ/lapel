@@ -104,25 +104,28 @@ test("optional bindings check the execution host without omitting gesture-only o
     "content",
   )
   const definition = Extension.make("Example", metadata, discover("Page/Copy", "content", setup))
-  const graph = await Effect.runPromise(plan(definition, "safari"))
-  expect(graph.omissions).toEqual([
-    {
-      capability: "scripting",
-      resource: "Page/Copy",
-      field: "Copy.uses.inject",
-      reason: "safari does not support scripting in content",
-    },
-  ])
-  expect(graph.manifest.permissions).toEqual([])
-  expect(graph.bindings).toMatchObject([{ to: "Clipboard/write", requiresUserGesture: true }])
-  const resolved = Effect.runSync(
-    Effect.provideService(setup, Bindings, {
-      mode: "live",
-      target: "safari",
-      host: "content",
-      allowed: new Set(["Clipboard/write"]),
-    }),
-  )
-  expect(resolved.inject).toBeUndefined()
-  expect(resolved.copy).toBeFunction()
+  for (const { name: target } of metadata.targets) {
+    const graph = await Effect.runPromise(plan(definition, target))
+    expect(graph.omissions).toEqual([
+      {
+        capability: "scripting",
+        resource: "Page/Copy",
+        field: "Copy.uses.inject",
+        reason: `${target} does not support scripting in content`,
+      },
+    ])
+    expect(graph.manifest.permissions).toEqual(target === "safari" ? [] : ["clipboardWrite"])
+    expect(graph.bindings.map((edge) => edge.to)).toEqual(["Clipboard/write"])
+    expect(graph.bindings[0]?.requiresUserGesture).toBe(target === "safari" ? true : undefined)
+    const resolved = Effect.runSync(
+      Effect.provideService(setup, Bindings, {
+        mode: "live",
+        target,
+        host: "content",
+        allowed: new Set(["Clipboard/write"]),
+      }),
+    )
+    expect(resolved.inject).toBeUndefined()
+    expect(resolved.copy).toBeFunction()
+  }
 })

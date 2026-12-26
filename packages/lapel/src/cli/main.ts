@@ -64,7 +64,8 @@ function describe(graph: Plan) {
       ? [
           "Requires a user gesture",
           ...gestures.map(
-            ({ host, from, operation, to }) => `  ${host}  ${from} → ${operation} → ${to}`,
+            ({ host, field, from, operation, to }) =>
+              `  ${host}  ${from} → ${operation} → ${to}${field ? `  ${field}` : ""}`,
           ),
         ]
       : []),

@@ -170,7 +170,7 @@ describe(
   "Browser.whenSupported",
   ["plan"],
   [],
-  "Register a declaration only on targets that support the capability. For an optional binding, the implementation receives undefined when the capability is unavailable.",
+  "Register a declaration only on targets that support the capability. An optional binding resolves to undefined if the capability is unavailable in the target browser or the host where the handler runs.",
   "Browser.whenSupported(Browser.Capability.serviceWorker, Shortcut)",
   ["Browser.Capability", "Browser.matchCapability"],
   ["Declarations used by another resource can still be reachable."],

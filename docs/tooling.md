@@ -108,7 +108,9 @@ const shortcut = Browser.matchCapability(Browser.Capability.chromeosShortcut, {
 })
 ```
 
-Only the selected branch registers resources. JavaScript still evaluates the arguments, so keep module initialization free of side effects. Use `Browser.whenSupported(capability, declaration)` to omit an optional root where the capability is missing. In a handler’s `uses`, `Browser.whenSupported(capability, binding)` resolves to `undefined` on those targets. Handle that case explicitly. The [popup fixtures](runtime.md#test-the-component-and-its-commands) can exercise both paths.
+Only the selected branch registers resources. JavaScript still evaluates the arguments, so keep module initialization free of side effects. Use `Browser.whenSupported(capability, declaration)` to omit an optional root where the capability is missing.
+
+In a handler’s `uses`, `Browser.whenSupported(capability, binding)` checks both the target browser and the host where the handler runs. For example, a content script cannot inject another script, so a binding guarded by `Browser.Capability.scripting` resolves to `undefined` there on all three browsers. Handle that case explicitly. The [popup fixtures](runtime.md#test-the-component-and-its-commands) can exercise both paths.
 
 Run `bun lapel inspect --target firefox --json` on the modified starter. Look under `omissions` for the skipped capability, reason and any associated resource or binding field. In this example the Firefox manifest still contains `mark-page` with its common shortcut.
 

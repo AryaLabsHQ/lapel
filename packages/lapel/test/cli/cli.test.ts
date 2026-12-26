@@ -274,7 +274,9 @@ test("Safari inspection distinguishes gesture-bound writes from manifest permiss
     "safari",
   ]
   const output = run(root, args)
-  expect(output).toContain("Requires a user gesture\n  content  Page/Copy → use → Clipboard/write")
+  expect(output).toContain(
+    "Requires a user gesture\n  content  Page/Copy → use → Clipboard/write  Copy.uses.write",
+  )
   expect(output).not.toContain("clipboardWrite")
   const graph = JSON.parse(run(root, [...args, "--json"]))
   expect(graph.manifest.permissions).not.toContain("clipboardWrite")
