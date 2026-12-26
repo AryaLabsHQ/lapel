@@ -2,6 +2,21 @@
 
 Build Chrome extensions with Effect and Bun. Describe a shortcut, the action it invokes and where the action runs. Lapel generates the Manifest V3 extension, service worker and isolated scripts.
 
+## Start a project
+
+Use Bun 1.5.0 and a local checkout of Lapel. The starter uses this checkout as a private file dependency.
+
+```sh
+bun install --frozen-lockfile
+bun lapel create ../page-outline
+cd ../page-outline
+bun install
+bun lapel inspect
+bun lapel build
+```
+
+See the [tooling guide](docs/tooling.md) for live reload in an isolated Chrome profile, public assets and reproducible ZIPs.
+
 ## Try the shortcut
 
 Use Bun 1.5.0 from `.bun-version`. From the repository root run

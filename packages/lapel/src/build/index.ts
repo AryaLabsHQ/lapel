@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url"
 import { Data, Effect } from "effect"
 import type { Definition } from "../extension.ts"
 import { type Plan, type PlanError, plan, type ScriptPlan } from "../plan.ts"
+import { withAssets } from "./assets.ts"
 import { writeOutput } from "./output.ts"
 
 export class BuildError extends Data.TaggedError("BuildError")<{
@@ -106,12 +107,15 @@ ${files.has("popup.css") ? '<link rel="stylesheet" href="popup.css">' : ""}
 
 export const build = Effect.fn("Lapel.build")(function* (
   extension: Definition,
-  { outdir }: { readonly outdir: string },
+  { outdir, publicDir }: { readonly outdir: string; readonly publicDir?: string },
 ): Effect.fn.Return<Plan, PlanError | BuildError> {
   const graph = yield* plan(extension)
   const onError = (cause: unknown) => new BuildError({ outdir, cause, message: String(cause) })
   const files = yield* Effect.tryPromise({ try: () => compile(graph), catch: onError })
-  yield* Effect.try({ try: () => writeOutput(outdir, files), catch: onError })
+  yield* Effect.try({
+    try: () => writeOutput(outdir, withAssets(files, graph, publicDir, outdir)),
+    catch: onError,
+  })
   return graph
 })
 

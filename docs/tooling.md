@@ -1,0 +1,62 @@
+# Develop a Chrome extension
+
+Use Bun 1.5.0. From a checkout of this private repository, run
+
+```sh
+bun install --frozen-lockfile
+bun lapel create ../page-outline
+cd ../page-outline
+bun install
+bun run typecheck
+bun lapel inspect
+bun lapel build
+```
+
+The starter toggles an outline around the active page with Ctrl+Shift+Y or Command+Shift+Y on macOS. Its `package.json` points to the local framework with a relative `file:` dependency. Lapel resolves symbolic links before computing that path. Keep the checkout available. If you move either folder, update the dependency and run `bun install` again.
+
+The local binaries are `lapel` and `create-lapel`. Running `bun create-lapel ../page-outline` is equivalent to the create command above. Choose a new or empty destination. Lapel refuses to replace existing work.
+
+## Inspect the plan
+
+`extension.ts` exports the result of `Extension.make` as its default export. Lapel imports this module and evaluates its reachable declarations with your process privileges. Only run these commands on trusted source. Keep module initialization and action setup free of side effects.
+
+```sh
+bun lapel inspect
+bun lapel inspect --json
+```
+
+The text report explains which resources request permissions. For the starter, `activeTab` and `scripting` both come from `mark-page → invoke → Page/Mark`. The JSON report includes the manifest, script entry URLs, bindings and permission reasons. Inspect writes no build files.
+
+Pass an entry module after any of `inspect`, `build`, `dev` or `zip` to work from another directory. For example, from this repository run `bun lapel inspect examples/shortcut/extension.ts`. The defaults for source watching, `public/` and `dist/` follow the directory containing the entry. For commands that write files, `--outdir` selects an absolute path or a path relative to that directory.
+
+## Develop in an isolated browser
+
+Install the matching Chrome for Testing binary once, then start development.
+
+```sh
+bunx playwright@1.66.1 install --no-shell chromium
+bun lapel dev
+```
+
+Open a regular web page in the new browser window and try the shortcut. Edit the outline color in `page.ts` and save. After the reload message, refresh the page before trying the shortcut again. Existing tabs can still contain DOM changes made by the previous script.
+
+Each rebuild uses a fresh Bun process. If a build fails or Chrome rejects the extension, Lapel reports the error and watches for the next edit, even on the first load. Successful reloads preserve the extension ID and storage.
+
+Lapel watches the entry directory and its descendants. It skips dependencies, Git and Lapel work files, and the output directory even when its parent is a symbolic link. Restart development after editing an imported file outside that tree.
+
+Use `--headless` for an unattended browser. Development enables the Chromium sandbox in both modes. Closing the browser or pressing Ctrl+C ends the session and discards its temporary profile. Your normal Chrome profile stays separate.
+
+## Build and package
+
+```sh
+bun lapel build
+bun lapel zip
+```
+
+Build creates an unpacked Manifest V3 extension in `dist/`. For static files, put only distributable assets in `public/`. A file at `public/images/logo.png` appears at `images/logo.png`. Hidden files are skipped. Symbolic links, special files and collisions with generated output fail the build. Match directory casing across all targets. For example, if Lapel generates `content/Page.js`, use `public/content/logo.png`. A capitalized `Content` directory would produce different results on different filesystems.
+
+Programmatic builds opt in with `build(extension, { outdir: "dist", publicDir: "public" })`.
+
+Choose an output directory outside `public/`, including when a symbolic link points into it. Otherwise subsequent builds could copy earlier bundles and ZIPs as assets. Lapel replaces an intact generated directory on successful builds, removing stale files. The hidden `.lapel` file records the generated paths and hashes. If you add or edit output files, move your work aside or choose a fresh `--outdir` before rebuilding.
+
+Zip builds again, verifies the inventory and writes a sibling file such as `dist-6bc294f9b1fb.zip`. The suffix comes from the archive bytes. The manifest is at the root, and the inventory stays out. Identical inputs with the same toolchain produce the same archive. A changed build gets its own filename. Extract the archive to an empty folder to load it unpacked in Chrome.

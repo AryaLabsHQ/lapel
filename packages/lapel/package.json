@@ -13,5 +13,14 @@
   },
   "devDependencies": {
     "effect": "4.2.2"
+  },
+  "bin": {
+    "lapel": "./src/cli/lapel.ts",
+    "create-lapel": "./src/cli/create-lapel.ts"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "4.2.2",
+    "fflate": "0.8.4",
+    "playwright": "1.66.1"
   }
 }
