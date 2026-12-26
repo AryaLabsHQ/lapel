@@ -42,7 +42,9 @@ export const Copy = Page.action(
 
 ## Mount a popup
 
-Export the panel from `popup.ts`. Its setup acquires clients synchronously during planning and again in the browser. The returned Effect runs in the generated popup's `#root`. Use `Effect.addFinalizer` or `Effect.forkScoped` for resources that should stop on pagehide. Import local CSS from the popup entry. Load browser-only dependencies inside the mount Effect so Bun can evaluate the declaration without a DOM.
+Export the panel from `popup.ts`. Its setup acquires clients synchronously during planning and again in the browser. The returned Effect runs in the generated popup's `#root`. Use `Effect.addFinalizer` or `Effect.forkScoped` for resources that should stop on pagehide. Load browser-only dependencies inside the mount Effect so Bun can evaluate the declaration without a DOM.
+
+Import local styles with `import "./style.css"` in the popup entry. Lapel bundles them as `popup.css`. Generated starters include `css.d.ts` for TypeScript. In an older project, add `declare module "*.css" {}` to a `css.d.ts` file at the project root.
 
 ```ts
 import { Effect } from "effect"

@@ -25,6 +25,9 @@ const run = (cwd: string, ...args: string[]) => {
 run(root, "create-lapel", join(alias, "shortcut"))
 const project = realpathSync(join(alias, "shortcut"))
 run(project, "install", "--ignore-scripts")
+// Typecheck a real popup stylesheet in the standalone project, outside the repo's declarations.
+writeFileSync(join(project, "style.css"), ".popup-only { color: navy }")
+writeFileSync(join(project, "popup.ts"), 'import "./style.css"\n')
 run(project, "run", "typecheck")
 const cli = join(project, "node_modules/.bin/lapel")
 const entry = join(project, "extension.ts")
