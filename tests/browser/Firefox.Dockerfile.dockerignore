@@ -1,0 +1,12 @@
+*
+!package.json
+!bun.lock
+!tsconfig.json
+!packages
+!examples
+!tests
+**/node_modules
+**/.lapel
+**/dist
+**/*.zip
+**/.env*

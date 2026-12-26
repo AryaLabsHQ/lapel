@@ -15,8 +15,9 @@ function missingImport(cause: unknown) {
 }
 
 using _parent = watchParent()
-const [entry, outdir, devRevision] = process.argv.slice(2)
-if (!entry || !outdir || !devRevision) throw new Error("Missing development build arguments")
+const [entry, outdir, devRevision, target, devTraceNonce] = process.argv.slice(2)
+if (!entry || !outdir || !devRevision || (target !== "chrome" && target !== "firefox"))
+  throw new Error("Missing development build arguments")
 await Effect.runPromise(
   Effect.gen(function* () {
     const extension = yield* load(entry)
@@ -26,6 +27,8 @@ await Effect.runPromise(
           outdir,
           publicDir: join(dirname(entry), "public"),
           devRevision,
+          target,
+          ...(devTraceNonce && { devTraceNonce }),
         }),
         Effect.promise(() => testRefs(entry).catch(() => null)),
       ],

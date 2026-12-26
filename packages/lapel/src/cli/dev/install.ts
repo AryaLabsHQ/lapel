@@ -13,13 +13,27 @@ export function candidateFiles(outdir: string, expected?: string) {
   return files
 }
 
-// Chrome can read an unpacked extension's popup and scripts long after accepting the
+export interface Loader {
+  readonly key?: string
+  install(path: string): Promise<string>
+}
+
+export function chromeLoader(session: CDPSession): Loader {
+  return {
+    key: generateKeyPairSync("ed25519")
+      .publicKey.export({ type: "spki", format: "der" })
+      .toString("base64"),
+    async install(path) {
+      const { id } = await session.send("Extensions.loadUnpacked", { path })
+      return id
+    },
+  }
+}
+
+// A browser can read an unpacked extension's popup and scripts long after accepting the
 // manifest. Never replace files under a running extension, even while loading a candidate.
-// A session-only public key gives successive immutable directories the same extension ID.
+// A session-only key preserves Chrome's ID. Firefox declares the ID in its manifest.
 export class Installation {
-  private readonly key = generateKeyPairSync("ed25519")
-    .publicKey.export({ type: "spki", format: "der" })
-    .toString("base64")
   private current?: DisposableTempDir
   private accepted?: ReturnType<typeof readOutput>
 
@@ -27,16 +41,18 @@ export class Installation {
     this.current?.remove()
   }
 
-  async load(session: CDPSession, outdir: string, files: ReturnType<typeof readOutput>) {
+  async load(loader: Loader, outdir: string, files: ReturnType<typeof readOutput>) {
     const candidate = mkdtempDisposableSync(join(tmpdir(), "lapel-dev-"))
     let accepted: { id: string; artifactSha256: string }
     try {
-      const manifest = JSON.parse(new TextDecoder().decode(files.get("manifest.json")))
       const copy = new Map(files)
-      copy.set("manifest.json", Buffer.from(JSON.stringify({ ...manifest, key: this.key })))
+      if (loader.key) {
+        const manifest = JSON.parse(new TextDecoder().decode(files.get("manifest.json")))
+        copy.set("manifest.json", Buffer.from(JSON.stringify({ ...manifest, key: loader.key })))
+      }
       writeOutput(candidate.path, copy)
       const artifactSha256 = digest(readFileSync(join(candidate.path, ".lapel")))
-      const { id } = await session.send("Extensions.loadUnpacked", { path: candidate.path })
+      const id = await loader.install(candidate.path)
       accepted = { id, artifactSha256 }
     } catch (cause) {
       candidate.remove()

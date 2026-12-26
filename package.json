@@ -19,6 +19,7 @@
     "test:native": "bun tests/browser/native.ts",
     "test:runtime": "bun packages/lapel/test/ui/browser.ts && bun packages/lapel/test/panel/browser.ts && bun tests/browser/runtime-build.ts && bun tests/browser/run.ts runtime",
     "test:browser": "bun run build:example && bun tests/browser/run.ts shortcut",
+    "test:firefox": "bun tests/browser/firefox-run.ts",
     "test:markdown": "bun tests/browser/run.ts markdown"
   },
   "devDependencies": {
