@@ -1,0 +1,51 @@
+# Lapel
+
+Build Chrome extensions with Effect and Bun. Describe a shortcut, the action it invokes and where the action runs. Lapel generates the Manifest V3 extension, service worker and isolated scripts.
+
+## Try the shortcut
+
+Use Bun 1.5.0 from `.bun-version`. From the repository root run
+
+```sh
+bun install --frozen-lockfile
+bun run build:example
+```
+
+In `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select `examples/shortcut/dist`. Open an ordinary HTTPS page and press **Ctrl+Shift+Y** (**Command+Shift+Y** on macOS). The page gets a green outline. Each press increments the root element’s `data-lapel-count`. If the key is already taken, choose another in `chrome://extensions/shortcuts`.
+
+The [page module](examples/shortcut/page.ts) exports one action. The [extension definition](examples/shortcut/extension.ts) connects it to the command.
+
+```ts
+import { Effect } from "effect"
+import * as Chrome from "lapel/chrome"
+
+const Page = Chrome.ContentScript("Page", {
+  entry: import.meta.url,
+  injection: "on-demand",
+  world: "isolated",
+})
+
+export const Mark = Page.action("Mark", {}, Effect.succeed(() =>
+  Effect.sync(() => {
+    document.documentElement.style.outline = "4px solid #008265"
+  }),
+))
+```
+
+## What runs where
+
+- **Bun** imports the definition and evaluates the reachable resources. A resource has one identity per extension plan. Two consumers can share a declaration. Separate declarations with the same ID fail the build.
+- **Setup** acquires bindings synchronously. A binding records its permissions and supplies a client for later use. Keep module initialization and setup free of side effects. Code runs with the privileges of the build process, so only build trusted projects.
+- **The worker** registers its listener at startup. A shortcut grants access to the event tab. Lapel injects the script on demand and sends one schema-checked request to the returned document ID. It never redirects or replays a request when a page disappears.
+- **The isolated script** initializes the handler lazily and runs it for every invocation. Use Effect schemas for `payload`, `success` and `error`. Omitting them means a void request, a void reply and no declared error. A void value crosses Chrome’s JSON message boundary as `null`.
+
+Keep actions as named exports in the module identified by `entry`. Place DOM work inside handlers. Inspect the build graph with `plan(extension)` from `lapel/build`. Its permissions list explains which binding requested each permission.
+
+## Verify
+
+```sh
+bun run check
+bun run test:browser
+```
+
+The browser test stops the extension worker and sends two native shortcuts to Chrome for Testing on a disposable Linux display. On macOS it uses Docker. On Linux install Xvfb, xauth and xdotool, then run `bunx playwright install --with-deps --no-shell chromium`. The test runs with a fresh browser profile.

@@ -12,7 +12,9 @@
     "check": "bun run typecheck && bun run lint && bun run test",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "bun test packages"
+    "test": "bun test packages",
+    "build:example": "bun run examples/shortcut/build.ts",
+    "test:browser": "bun run build:example && sh tests/browser/shortcut.sh"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
