@@ -41,6 +41,12 @@ test("a popup can be the only route to a document action", async () => {
   expect(content).toContain("private page implementation")
   expect(content).not.toContain("effect/ui/Command")
   expect(await Bun.file(join(outdir, "popup.css")).text()).toContain("#root")
+  const devRevision = "a".repeat(64)
+  await Effect.runPromise(build(extension(Panel), { outdir, devRevision }))
+  const dev = await Bun.file(join(outdir, "popup.js")).text()
+  expect(dev).toContain(devRevision)
+  expect(dev).toContain("two siblings share the key")
+  expect(dev).toContain("effect/ui/hot")
 })
 
 test("a popup entry cannot implement a different declaration with the same id", async () => {

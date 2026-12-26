@@ -1,0 +1,251 @@
+import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
+import { Schema } from "effect"
+import { workdir } from "./cache.ts"
+import type { Status } from "./dev/ipc.ts"
+import { schemaVersion, TestRef, validateResources } from "./protocol.ts"
+import { digest, snapshot } from "./revision.ts"
+
+const Node = Schema.Struct({
+  id: Schema.String,
+  type: Schema.String,
+  definition: Schema.optionalKey(Schema.String),
+  implementation: Schema.optionalKey(Schema.String),
+  uses: Schema.Array(Schema.String),
+  permissions: Schema.Array(Schema.String),
+})
+
+export const Inspection = Schema.Struct({
+  ok: Schema.Literal(true),
+  revision: Schema.String,
+  nodes: Schema.Array(
+    Schema.Struct({ ...Node.fields, uses: Schema.Array(Schema.Struct({ id: Schema.String })) }),
+  ),
+  permissions: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  tests: Schema.Array(TestRef),
+})
+export type Inspection = typeof Inspection.Type
+
+const Baseline = Schema.Struct({
+  version: Schema.Literal(schemaVersion),
+  revision: Schema.String,
+  files: Schema.Record(Schema.String, Schema.String),
+  importers: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  nodes: Schema.Array(Node),
+  permissions: Schema.Array(Schema.String),
+  tests: Schema.Array(TestRef),
+})
+
+type Baseline = typeof Baseline.Type
+const decode = Schema.decodeUnknownSync(Baseline)
+
+function previous(path: string) {
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return null
+  try {
+    return decode(JSON.parse(readFileSync(path, "utf8")))
+  } catch {
+    // Discard an unreadable baseline. Report the entire plan, never "no changes".
+    return null
+  }
+}
+
+function unique(items: readonly string[]) {
+  return [...new Set(items)].sort()
+}
+
+function impact(before: Baseline | null, after: Baseline, entry: string) {
+  const files = before?.files ?? {}
+  const changed = unique([...Object.keys(files), ...Object.keys(after.files)]).filter(
+    (path) => files[path] !== after.files[path],
+  )
+  // Use both graphs. A removed action still affects its former callers and tests.
+  const nodes = [...(before?.nodes ?? []), ...after.nodes]
+  const tests = [...(before?.tests ?? []), ...after.tests]
+  // A file can declare a binding and also export a helper for unrelated callers.
+  // Walk both import graphs before following resource edges, including removed links.
+  const paths = new Set(changed)
+  for (const file of paths) {
+    for (const graph of [before, after]) {
+      if (!graph || !Object.hasOwn(graph.importers, file)) continue
+      for (const parent of graph.importers[file] ?? []) paths.add(parent)
+    }
+  }
+  const ids = new Set<string>()
+  // A private or re-exported declaration has no unique source file. If the edit
+  // reaches the extension definition, include those IDs even when the entry
+  // also exports named resources. A standalone test importer cannot trigger this.
+  if (paths.has(entry)) {
+    for (const node of nodes) {
+      if (!node.definition && node.type !== "Capability") ids.add(node.id)
+    }
+  }
+  if (
+    paths.has("lapel.tests.ts") ||
+    JSON.stringify(before?.tests) !== JSON.stringify(after.tests)
+  ) {
+    for (const test of tests) ids.add(test.id)
+  }
+  const unknown =
+    !before ||
+    [...paths].some((path) => {
+      if (path === "lapel.tests.ts") return false
+      const owners = nodes.filter(
+        (node) => node.definition === path || node.implementation === path,
+      )
+      const suites = tests.filter((test) => test.file === path)
+      for (const owner of [...owners, ...suites]) ids.add(owner.id)
+      // A standalone test may import the popup without being part of the plan
+      // or catalog. Keep walking past ownerless importers to find actual consumers.
+      // Fall back only when the edit itself or the root entry has no owner.
+      return owners.length + suites.length === 0 && (path === entry || changed.includes(path))
+    })
+  const old = new Map(before?.nodes.map((node) => [node.id, node]))
+  const current = new Map(after.nodes.map((node) => [node.id, node]))
+  for (const node of nodes) {
+    if (unknown || JSON.stringify(old.get(node.id)) !== JSON.stringify(current.get(node.id)))
+      ids.add(node.id)
+  }
+  // Reverse edges transitively, including cycles from a previous tool version.
+  const callers = new Map<string, Set<string>>()
+  for (const node of nodes) {
+    for (const id of node.uses) {
+      const parents = callers.get(id) ?? new Set()
+      parents.add(node.id)
+      callers.set(id, parents)
+    }
+  }
+  for (const id of ids) for (const caller of callers.get(id) ?? []) ids.add(caller)
+  // Rerun an existing action when a shortcut or menu starts targeting it.
+  // Do this after traversing callers so unrelated triggers stay out of the result.
+  const actions = new Set(nodes.filter((node) => node.type === "Action").map((node) => node.id))
+  const native = (node: typeof Node.Type) =>
+    node.type === "Chrome.Command" || node.type === "Chrome.ContextMenu"
+  for (const node of nodes) {
+    if (!native(node) || !ids.has(node.id)) continue
+    for (const id of node.uses) if (actions.has(id)) ids.add(id)
+  }
+
+  const affected = after.nodes.filter((node) => ids.has(node.id))
+  const registered = new Set(
+    after.tests.filter((test) => test.layer === "chrome").map((test) => test.id),
+  )
+  const resources = (graph: Baseline | null) =>
+    (graph?.nodes ?? []).filter((node) => node.type !== "Capability" && node.type !== "Binding")
+  const added = after.permissions.filter((name) => !before?.permissions.includes(name))
+  const removed = before?.permissions.filter((name) => !after.permissions.includes(name)) ?? []
+  return {
+    baseline: before?.revision ?? null,
+    changed,
+    resources: {
+      added: resources(after)
+        .filter(({ id }) => !old.has(id))
+        .map(({ id }) => id)
+        .sort(),
+      removed: resources(before)
+        .filter(({ id }) => !current.has(id))
+        .map(({ id }) => id)
+        .sort(),
+    },
+    coverage: {
+      // A browser registration drives a popup click. Even a matching id cannot
+      // establish delivery by Chrome's native command or context menu.
+      unverifiedTriggers: affected
+        .filter(native)
+        .map(({ id }) => id)
+        .sort(),
+      missingChrome: affected
+        .filter((node) => node.type === "Chrome.PopupCommand" && !registered.has(node.id))
+        .map(({ id }) => id)
+        .sort(),
+    },
+    affected: {
+      ids: [...ids].sort(),
+      actions: [...ids].filter((id) => actions.has(id)).sort(),
+      tests: after.tests.filter((test) => unknown || ids.has(test.id)),
+      permissions: unique([
+        ...added,
+        ...removed,
+        ...nodes.filter((node) => ids.has(node.id)).flatMap((node) => node.permissions),
+      ]),
+    },
+    permissions: { added, removed },
+  }
+}
+
+interface CheckOptions {
+  readonly entry: string
+  readonly incremental: boolean
+  readonly source: ReturnType<typeof snapshot>
+  readonly inspection: Inspection
+  readonly session: typeof Status.Type | null
+  readonly origin: "dev" | "fresh"
+}
+
+export function fastCheck(
+  entry: string,
+  outdir: string,
+  inspection: Inspection | null,
+  session: typeof Status.Type,
+) {
+  if (
+    !inspection ||
+    session.stale ||
+    session.loaded !== inspection.revision ||
+    session.built !== inspection.revision ||
+    session.source !== inspection.revision
+  )
+    return null
+  if (inspection.tests.some((test) => !inspection.nodes.some((node) => node.id === test.id)))
+    return null
+  const source = snapshot(entry, outdir)
+  if (source.revision !== inspection.revision) return null
+  return check({ entry, incremental: true, source, inspection, session, origin: "dev" })
+}
+
+export function check({ entry, incremental, source, inspection, session, origin }: CheckOptions) {
+  const { nodes: graph, tests } = inspection
+  validateResources(graph, tests)
+  const stale =
+    session !== null &&
+    (session.stale ||
+      session.source !== source.revision ||
+      session.loaded !== source.revision ||
+      session.built !== source.revision)
+  const path = join(workdir(entry), `check-${digest(basename(entry))}.json`)
+  const before = incremental ? previous(path) : null
+  const after: Baseline = {
+    version: schemaVersion,
+    ...source,
+    nodes: graph.map(({ id, type, definition, implementation, uses, permissions }) => ({
+      id,
+      type,
+      ...(definition && { definition }),
+      ...(implementation && { implementation }),
+      uses: unique(uses.map(({ id }) => id)),
+      permissions: unique(permissions),
+    })),
+    permissions: Object.keys(inspection.permissions).sort(),
+    tests,
+  }
+  const changes = impact(before, after, basename(entry))
+  if (!stale && (!before || JSON.stringify(before) !== JSON.stringify(after))) {
+    const stage = `${path}.${crypto.randomUUID()}`
+    writeFileSync(stage, JSON.stringify(after), { flag: "wx", mode: 0o600 })
+    renameSync(stage, path)
+  }
+  return {
+    ok: !stale,
+    revision: source.revision,
+    session,
+    stale,
+    planOrigin: origin,
+    checks: { plan: "passed", typecheck: "not-run", tests: "not-run" },
+    ...changes,
+    ...(stale && {
+      code: "LAPEL_STALE",
+      phase: "dev",
+      message: "Chrome has not accepted this source revision.",
+      next: "Check the development stream and retry after a successful reload.",
+    }),
+  }
+}

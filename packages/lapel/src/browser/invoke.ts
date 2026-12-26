@@ -9,7 +9,7 @@ export function invokeLocal<P, S, E>(
   endpoints: ReadonlyMap<string, Endpoint> | undefined,
   payload: P,
 ): Effect.Effect<S, E> {
-  return Effect.gen(function* () {
+  const run = Effect.gen(function* () {
     const endpoint = endpoints?.get(rpc._tag)
     if (!endpoint) return yield* Effect.die(new Error(`Missing endpoint: ${rpc._tag}`))
     const codec = clientCodec(rpc)
@@ -24,6 +24,7 @@ export function invokeLocal<P, S, E>(
         return yield* Effect.die(new Error(reply.message))
     }
   })
+  return globalThis.__LAPEL_TRACE__?.observe("binding", rpc._tag, run) ?? run
 }
 
 /** Use the popup's captured tab. A failed send or malformed reply may follow a side effect. */
@@ -33,7 +34,7 @@ export function invokeRemote<P, S, E>(
   tab: Effect.Effect<number | undefined, unknown> | undefined,
   payload: P,
 ): Effect.Effect<S, E | ActionDefect | TransportError> {
-  return Effect.gen(function* () {
+  const run = Effect.gen(function* () {
     const action = rpc._tag
     if (!tab) return yield* new TransportError({ action, stage: "tab" })
     const tabId = yield* tab.pipe(
@@ -51,4 +52,5 @@ export function invokeRemote<P, S, E>(
     )
     return yield* codec.success(result).pipe(Effect.mapError(invalid))
   })
+  return globalThis.__LAPEL_TRACE__?.observe("binding", rpc._tag, run) ?? run
 }

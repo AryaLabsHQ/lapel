@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url"
-import { Data, Effect } from "effect"
+import { Data, Effect, Schema } from "effect"
+import { Revision } from "../cli/trace-protocol.ts"
 import type { Definition } from "../extension.ts"
 import { type Plan, type PlanError, plan, type ScriptPlan } from "../plan.ts"
 import { withAssets } from "./assets.ts"
@@ -30,21 +31,38 @@ function contentEntry(script: ScriptPlan) {
   `
 }
 
-async function bundle(files: Map<string, string>, file: string, source: string, scriptId?: string) {
+async function bundle(
+  files: Map<string, string>,
+  file: string,
+  source: string,
+  revision?: string,
+  scriptId?: string,
+  commands: readonly string[] = [],
+) {
   const entry = `${import.meta.dir}/generated.ts`
+  if (revision !== undefined) {
+    if (!Schema.is(Revision)(revision)) throw new Error("Expected a SHA-256 development revision")
+    const host = scriptId ? "content" : file === "popup.js" ? "popup" : "worker"
+    source = `
+      import {installTrace} from "../browser/trace.ts"
+      ${host === "popup" ? 'import { MessageLog } from "effect/ui"' : ""}
+      globalThis.__LAPEL_DEV_REVISION__=${JSON.stringify(revision)}
+      globalThis.__LAPEL_TRACE__=installTrace(${JSON.stringify({ host, revision })},${JSON.stringify(commands)}${host === "popup" ? ",MessageLog.MessageLog" : ""})
+      ${source}
+    `
+  }
   const result = await Bun.build({
     entrypoints: [entry],
     files: { [entry]: source },
     target: "browser",
     // Effect UI selects its development and hot-reload hooks by import condition.
-    conditions: ["production"],
-    define: {
-      "process.env.NODE_ENV": JSON.stringify("production"),
-      ...(scriptId === undefined
-        ? {}
-        : { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) }),
-    },
+    ...(revision === undefined ? { conditions: ["production"] } : {}),
     minify: true,
+    define: {
+      "process.env.NODE_ENV": JSON.stringify(revision === undefined ? "production" : "development"),
+      ...(revision === undefined ? { "globalThis.__LAPEL_TRACE__": "undefined" } : {}),
+      ...(scriptId ? { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) } : {}),
+    },
     metafile: true,
     ...(scriptId === undefined
       ? { format: "esm" as const }
@@ -69,7 +87,7 @@ async function bundle(files: Map<string, string>, file: string, source: string, 
   if (css) files.set("popup.css", await css.text())
 }
 
-async function compile(graph: Plan) {
+async function compile(graph: Plan, revision?: string) {
   const files = new Map<string, string>()
   files.set("manifest.json", `${JSON.stringify(graph.manifest, null, 2)}\n`)
   const workerFile = graph.manifest.background?.service_worker
@@ -78,10 +96,10 @@ async function compile(graph: Plan) {
       import { installWorker } from "../browser/worker.ts"
       installWorker(${JSON.stringify(graph.commands)}, ${JSON.stringify(graph.menus)})
     `
-    await bundle(files, workerFile, worker)
+    await bundle(files, workerFile, worker, revision)
   }
   for (const script of graph.scripts) {
-    await bundle(files, script.file, contentEntry(script), script.id)
+    await bundle(files, script.file, contentEntry(script), revision, script.id)
   }
   if (graph.popup) {
     const { entry, exportName, title, bindings, styles } = graph.popup
@@ -99,6 +117,9 @@ async function compile(graph: Plan) {
       import { ${exportName} as panel } from ${JSON.stringify(fileURLToPath(entry))}
       installPopup(${setup}, ${JSON.stringify(bindings)}${native ? `, ${captureTab}` : ""})
     `,
+      revision,
+      undefined,
+      graph.bindings.filter((edge) => edge.operation === "command").map((edge) => edge.to),
     )
     files.set(
       "popup.html",
@@ -121,11 +142,15 @@ ${files.has("popup.css") ? '<link rel="stylesheet" href="popup.css">' : ""}
 
 export const build = Effect.fn("Lapel.build")(function* (
   extension: Definition,
-  { outdir, publicDir }: { readonly outdir: string; readonly publicDir?: string },
+  {
+    outdir,
+    publicDir,
+    devRevision,
+  }: { readonly outdir: string; readonly publicDir?: string; readonly devRevision?: string },
 ): Effect.fn.Return<Plan, PlanError | BuildError> {
   const graph = yield* plan(extension)
   const onError = (cause: unknown) => new BuildError({ outdir, cause, message: String(cause) })
-  const files = yield* Effect.tryPromise({ try: () => compile(graph), catch: onError })
+  const files = yield* Effect.tryPromise({ try: () => compile(graph, devRevision), catch: onError })
   yield* Effect.try({
     try: () => writeOutput(outdir, withAssets(files, graph, publicDir, outdir)),
     catch: onError,

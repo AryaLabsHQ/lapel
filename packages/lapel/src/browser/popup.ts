@@ -28,7 +28,7 @@ export function installPopup(
     yield* Effect.never
   })
   const fiber = Effect.runFork(
-    run.pipe(
+    (globalThis.__LAPEL_TRACE__?.popup(run) ?? run).pipe(
       Effect.scoped,
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)

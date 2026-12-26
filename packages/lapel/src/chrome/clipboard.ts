@@ -19,7 +19,10 @@ export const Clipboard = {
           return yield* new ClipboardError({ reason: "Unavailable" })
         }
         yield* Effect.tryPromise({
-          try: () => navigator.clipboard.writeText(text),
+          try: () => {
+            globalThis.__LAPEL_TRACE__?.clipboardAttempt()
+            return navigator.clipboard.writeText(text)
+          },
           catch: () => new ClipboardError({ reason: "WriteFailed" }),
         })
       }),

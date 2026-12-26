@@ -1,0 +1,72 @@
+# Diagnose an extension edit
+
+Run these commands in a trusted extension project. The examples below use [Markdown It](../examples/markdown-it), with Bun dependencies installed from the repository root and [Chrome for Testing](tooling.md#develop-in-an-isolated-browser) installed locally. The same commands work in a separate project created with `bun lapel create`. Use IDs and layers from that project's inspection report.
+
+## Find a command and its dependencies
+
+```sh
+bun lapel api --json
+bun lapel api Chrome.ContentScript --json
+bun lapel inspect --json
+bun lapel inspect --id Panel/CopyPage --json
+```
+
+The API catalog works without an extension. Look up the exact `symbol` to see its source file, TypeScript signature, an example, supported hosts, permission costs, common errors and applicable test helpers. Long inferred return types are omitted. The repository checks signatures and examples against the installed TypeScript compiler and public exports.
+
+Inspection evaluates the extension plan and reads `lapel.tests.ts` if present. Keep module initialization and setup free of side effects. They run with local process privileges. Full inspection gives the manifest, permission reasons, reachable nodes and available tests. Use `nodes[].id` for a focused report. Follow `uses` for direct calls, `dependencies` for indirect calls and `consumers` for callers. Missing source or schema names mean Lapel could not identify them uniquely. Test registration shows which checks an author associated with the resource. Only an execution receipt says what ran.
+
+## Edit with one browser
+
+Start a disposable browser and leave the process running. Use `--headless` to run without a window.
+
+```sh
+bun lapel dev --json
+```
+
+Wait for `loaded` with `stale: false`. From a second terminal, in the same directory, establish a baseline with `bun lapel check --changed --json`. Edit the extension and wait for a successful reload. Then run the checks you need.
+
+```sh
+bun lapel check --changed --json
+bun lapel test --id Panel/CopyPage --layer story --json
+bun lapel test --id Panel/CopyPage --layer scene --json
+bun lapel test --id Panel/CopyPage --layer play --json
+bun lapel test --id Panel/CopyPage --layer chrome --json
+bun lapel trace --last --json
+```
+
+See [Follow a command through Chrome](trace.md) to interpret a trace and its limits.
+
+Each command except `api` also accepts an entry path, for example `bun lapel check examples/markdown-it/extension.ts --changed --json` from the repository root. Select the same entry for the [development session](dev.md). Use Ctrl+C to stop it.
+
+### Read the change report
+
+`check` evaluates the plan in a fresh process. With `--changed --json`, it can reuse the [plan Chrome accepted](dev.md#reuse-the-accepted-plan) for matching sources. It skips TypeScript, bundling and tests. With `--changed` it compares content hashes against the previous successful check for this entry in `.lapel/`. Without a usable baseline, including on the first run, it reports the entire project. Running `check` without `--changed` also gives a full report and establishes a fresh baseline.
+
+- `changed` lists added, edited and removed files relative to the entry directory.
+- `resources.added` and `resources.removed` list declared IDs that entered or left the plan. `affected.actions` includes actions reached by changed shortcuts and menus, even if their implementation stayed the same.
+- `coverage.missingChrome` lists affected popup commands without a registered Chrome scenario. `coverage.unverifiedTriggers` lists affected native shortcuts and menus that still need a real browser event. The Chrome fixture clicks a popup control, so a registration alone cannot prove that Chrome delivered a keyboard or menu event.
+- `affected.ids` follows imports and resource dependencies back to callers in both the old and new plans. A helper can change callers even when its file also declares a resource. A changed file or extension entry without a known owner conservatively selects the whole plan. If the edit reaches the extension entry, the report also includes declarations without a unique source file, such as private or re-exported commands. A standalone test importing a resource does not widen an edit to unrelated commands. `affected.tests` lists current registrations to rerun. Editing `lapel.tests.ts` selects every registered case.
+- `affected.permissions` names permissions used by affected resources. `permissions.added` and `permissions.removed` describe changes to the requested permission set.
+- If a session directory exists, a full `check` can fall back to an independent plan only after verifying that the directory is private to the current user and the socket is missing or refuses the connection. In that case it returns `session: null` with a `sessionDiagnostic`. An untrusted endpoint, a timeout or an invalid reply fails the check. `check --changed` requires a working connection when a session directory exists. With a session, compare `revision` with `session.loaded`. A stale session or a failed check leaves the previous successful baseline intact.
+
+Revisions hash project files including tests and distributable public assets. The scan skips hidden files, dependency and generated output directories, generated ZIPs, coverage, test results and TypeScript build caches. The scan follows module aliases that Bun resolves inside the project. It also tracks literal relative module imports and local CSS `@import` paths ending in `.css` outside the project, including explicit relative script and style paths. Keep entries under the project whenever possible. A resolved entry outside the snapshot fails validation. If you change installed packages, environment variables, external aliases or runtime-loaded files, restart development and run clean verification. Those inputs can escape a source scan.
+
+### Register tests
+
+Export an array of cases from `lapel.tests.ts` in the entry directory. Reference a project file with `import.meta.url` and supply a scoped Effect for a story, scene or play. For Chrome, describe a local fixture, popup control and expected visible text. See the [Markdown It registrations](../examples/markdown-it/lapel.tests.ts) for examples of all four layers.
+
+A Story checks model transitions and issued commands. An HTML Scene checks how controls respond and what they render. An HTML Play runs the commands with test services and checks their effects. The author supplies those Effects and chooses the layer. Chrome tests drive the installed popup in the development browser, with fresh fixture documents and cleared extension storage. They replace the popup clipboard writer with a counting fixture by default. Only use `LAPEL_TEST_SYSTEM_CLIPBOARD=1` on a disposable, isolated Linux display when the test should write to the system clipboard.
+
+Read `layer`, `id`, `revision`, `attempted`, `passed`, `failed` and `stale` together. A missing selection, failed case or stale run exits nonzero. A successful play covers the mounted UI. Run the Chrome layer separately for the installed extension.
+
+## Consume the result
+
+With `--json`, read one JSON object from stdout, or one object per line for the development stream. Check `schemaVersion` (currently 1), `command` and `ok`. An unsuccessful command exits nonzero. Development can recover after an unsuccessful event. Diagnostic fields include `phase`, `code`, `message` and `next`, plus source, resource, field, binding or host information when known. Treat `next` as guidance. Do not automatically retry a side effect.
+
+Keep secrets out of declared names, source filenames and manifest metadata. Inspection includes public extension metadata. The machine reports omit project console output and exception causes. For details available only on the local machine, run `bun lapel inspect` without JSON.
+
+Finish with [clean verification](verification.md), which builds and extracts a fresh production ZIP and launches a separate browser.
+
+```sh
+bun lapel verify --clean --json
+```

@@ -1,0 +1,21 @@
+import { chrome, play, scene, story } from "lapel/testing"
+import * as cases from "./test/Panel.cases.ts"
+
+const id = "Panel/CopyPage"
+const source = import.meta.resolve("./test/Panel.cases.ts")
+
+export default [
+  story(id, source, cases.story),
+  scene(id, source, cases.scene),
+  scene(id, source, cases.emptyCopy),
+  play(id, source, cases.play),
+  play(id, source, cases.storageDefect),
+  play(id, source, cases.failedCopy),
+  play(id, source, cases.unreachable),
+  chrome(id, import.meta.url, {
+    html: "<title>Field notes</title><h2>Morning</h2><p>Bring water.</p>",
+    click: "#convert button",
+    expect: { selector: "pre", text: "## Morning", clipboardAttempts: 1 },
+  }),
+  play("Panel/StartPicker", source, cases.pickerReady),
+]

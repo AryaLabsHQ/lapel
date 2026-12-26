@@ -1,0 +1,32 @@
+import { type Effect, Schema, type Scope } from "effect"
+
+export const testLayers = ["story", "scene", "play", "chrome"] as const
+
+/** Register a scoped Effect, without evaluating it during discovery. */
+function register<const L extends Exclude<(typeof testLayers)[number], "chrome">>(layer: L) {
+  return (id: string, source: string, run: Effect.Effect<void, unknown, Scope.Scope>) => ({
+    id,
+    source,
+    layer,
+    run,
+  })
+}
+
+export const story = register("story")
+export const scene = register("scene")
+export const play = register("play")
+
+/** A local page, one toolbar popup interaction and a required text assertion. */
+export const ChromeFixture = Schema.Struct({
+  html: Schema.NonEmptyString,
+  click: Schema.NonEmptyString,
+  expect: Schema.Struct({
+    selector: Schema.NonEmptyString,
+    text: Schema.NonEmptyString,
+    clipboardAttempts: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
+})
+
+export function chrome(id: string, source: string, fixture: typeof ChromeFixture.Type) {
+  return { id, source, layer: "chrome" as const, fixture }
+}

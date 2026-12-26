@@ -25,13 +25,27 @@ const run = (cwd: string, ...args: string[]) => {
 }
 run(root, "create-lapel", join(alias, "shortcut"))
 const project = realpathSync(join(alias, "shortcut"))
-run(project, "install", "--ignore-scripts")
+run(
+  project,
+  "install",
+  "--ignore-scripts",
+  ...(process.env.LAPEL_TEST_OFFLINE === "1" ? ["--offline"] : []),
+)
 // Typecheck a real popup stylesheet in the standalone project, outside the repo's declarations.
 writeFileSync(join(project, "style.css"), ".popup-only { color: navy }")
 writeFileSync(join(project, "popup.ts"), 'import "./style.css"\n')
 run(project, "run", "typecheck")
 const cli = join(project, "node_modules/.bin/lapel")
 const entry = join(project, "extension.ts")
+const inspect = () => JSON.parse(run(project, cli, "inspect", "--json"))
+const initial = inspect()
+function changed() {
+  const report = JSON.parse(run(project, cli, "check", "--changed", "--json"))
+  assert.equal(report.planOrigin, "dev")
+  assert.equal(report.revision, report.session.loaded)
+  assert.equal(report.stale, false)
+  return report
+}
 const child = Bun.spawn([process.execPath, cli, "dev", "--headless"], {
   cwd: project,
   stdout: "pipe",
@@ -41,19 +55,44 @@ const timeout = setTimeout(() => child.kill("SIGTERM"), 15000)
 try {
   let loaded = false
   let reloaded = false
+  let recovered = false
   let output = ""
   for await (const chunk of child.stdout) {
     output += new TextDecoder().decode(chunk)
     if (!loaded && output.includes("Loaded extension")) {
       loaded = true
+      assert.deepEqual(inspect(), initial)
+      const first = changed()
+      assert.equal(first.revision, initial.revision)
+      assert.equal(first.baseline, null)
+      assert.deepEqual(changed().changed, [])
       writeFileSync(entry, readFileSync(entry, "utf8").replace("Page Outline", "New Outline"))
     }
-    if (output.includes("Reloaded extension")) {
+    if (!reloaded && output.includes("Reloaded extension")) {
       reloaded = true
+      const update = changed()
+      assert.deepEqual(update.changed, ["extension.ts"])
+      assert.equal(update.baseline, initial.revision)
+      assert.notEqual(update.revision, initial.revision)
+      assert.equal(inspect().manifest.name, "New Outline")
+      assert.deepEqual(changed().affected, { ids: [], actions: [], permissions: [], tests: [] })
+      const fresh = JSON.parse(run(project, cli, "check", "--json"))
+      assert.equal(fresh.planOrigin, "fresh")
+      assert.equal(fresh.revision, update.revision)
+      output = ""
+      writeFileSync(join(project, "lapel.tests.ts"), 'throw new Error("PRIVATE_CATALOG")')
+    } else if (reloaded && output.includes("Reloaded extension")) {
+      const invalid = Bun.spawnSync([process.execPath, cli, "check", "--changed", "--json"], {
+        cwd: project,
+      })
+      assert.equal(invalid.exitCode, 1)
+      assert.equal(JSON.parse(invalid.stdout.toString()).code, "InvalidTestCatalog")
+      assert.ok(!invalid.stdout.toString().includes("PRIVATE_CATALOG"))
+      recovered = true
       break
     }
   }
-  assert.ok(loaded && reloaded, "CLI did not load and reload the starter")
+  assert.ok(loaded && reloaded && recovered, "CLI did not reload the starter after edits")
   assert.equal((await Bun.file(join(project, "dist/manifest.json")).json()).name, "New Outline")
 } finally {
   clearTimeout(timeout)

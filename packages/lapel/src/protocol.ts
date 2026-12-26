@@ -1,5 +1,11 @@
 import { type Effect, Schema } from "effect"
 import type { Action } from "./action.ts"
+import type { installTrace } from "./browser/trace.ts"
+
+declare global {
+  // Replaced with undefined at bundle time outside of dev.
+  var __LAPEL_TRACE__: ReturnType<typeof installTrace> | undefined
+}
 
 /** Chrome uses JSON messaging. Void crosses this boundary as null. */
 export const Reply = Schema.TaggedUnion({
