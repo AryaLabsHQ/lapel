@@ -1,0 +1,212 @@
+import { afterEach, expect, mock, test } from "bun:test"
+import { Effect } from "effect"
+import { installContent } from "../../src/browser/content.ts"
+import { dispatchContent } from "../../src/browser/dispatch.ts"
+import { installWorker } from "../../src/browser/worker.ts"
+import type { Endpoint, Request } from "../../src/protocol.ts"
+
+const route = { name: "mark", action: "Page.Mark", file: "content/Page.js" }
+const request: Request = { _tag: "lapel/Action", action: route.action, payload: null }
+const sender = { id: "test-extension" }
+const document = { frameId: 0, documentId: "original" }
+const originalChrome = Object.getOwnPropertyDescriptor(globalThis, "chrome")
+
+afterEach(() => {
+  if (originalChrome) Object.defineProperty(globalThis, "chrome", originalChrome)
+  else Reflect.deleteProperty(globalThis, "chrome")
+})
+
+type Receiver = (
+  message: unknown,
+  from: chrome.runtime.MessageSender,
+  respond: (reply: unknown) => void,
+) => boolean | undefined
+type Shortcut = (name: string, tab?: Pick<chrome.tabs.Tab, "id">) => void
+
+function browser({
+  executeScript = async () => [document],
+  sendMessage = async () => {
+    throw new Error("Unexpected message")
+  },
+}: {
+  executeScript?: (target: chrome.scripting.ScriptInjection<[], unknown>) => Promise<unknown>
+  sendMessage?: (
+    tabId: number,
+    message: Request,
+    options: chrome.tabs.MessageSendOptions,
+  ) => Promise<unknown>
+} = {}) {
+  const receivers: Receiver[] = []
+  const commands: Shortcut[] = []
+  const scripting = { executeScript: mock(executeScript) }
+  const tabs = { sendMessage: mock(sendMessage) }
+  Object.defineProperty(globalThis, "chrome", {
+    configurable: true,
+    value: {
+      runtime: {
+        ...sender,
+        onMessage: { addListener: (handle: Receiver) => receivers.push(handle) },
+      },
+      commands: { onCommand: { addListener: (handle: Shortcut) => commands.push(handle) } },
+      scripting,
+      tabs,
+    },
+  })
+  return { receivers, commands, ...scripting, ...tabs }
+}
+
+test("commands inject into the supplied tab and address only the injected document", async () => {
+  const sent = Promise.withResolvers<void>()
+  const { commands, executeScript, sendMessage } = browser({
+    sendMessage: async () => {
+      sent.resolve()
+      return { _tag: "Success", value: null }
+    },
+  })
+  installWorker([route])
+  const [command] = commands
+  if (!command) throw new Error("Command listener was not installed synchronously")
+  command("other", { id: 23 })
+  command(route.name, { id: 42 })
+  await sent.promise
+  expect(executeScript).toHaveBeenCalledTimes(1)
+  expect(executeScript).toHaveBeenCalledWith({
+    target: { tabId: 42 },
+    files: [route.file],
+    world: "ISOLATED",
+  })
+  expect(sendMessage).toHaveBeenCalledWith(42, request, { documentId: "original" })
+})
+
+test("navigation during dispatch never retries or redirects to a replacement document", async () => {
+  const cause = new Error("The receiving end does not exist")
+  const { executeScript, sendMessage } = browser({
+    sendMessage: async () => {
+      throw cause
+    },
+  })
+  expect(await Effect.runPromise(Effect.flip(dispatchContent(42, route, null)))).toMatchObject({
+    _tag: "TransportError",
+    stage: "send",
+    cause,
+  })
+  expect(executeScript).toHaveBeenCalledTimes(1)
+  expect(sendMessage).toHaveBeenCalledTimes(1)
+  expect(sendMessage).toHaveBeenCalledWith(42, request, { documentId: "original" })
+})
+
+test("absent tab, denied injection, or absent document cannot send a message", async () => {
+  const { sendMessage, executeScript } = browser({
+    executeScript: async () => {
+      throw new Error("Cannot access this page")
+    },
+  })
+  const failure = (tabId?: number) =>
+    Effect.runPromise(Effect.flip(dispatchContent(tabId, route, null)))
+  expect(await failure()).toMatchObject({ stage: "tab" })
+  expect(await failure(-1)).toMatchObject({ stage: "tab" })
+  expect(executeScript).not.toHaveBeenCalled()
+  expect(await failure(42)).toMatchObject({ stage: "inject" })
+  for (const results of [[], [{ frameId: 0 }], [{ ...document, frameId: 1 }]]) {
+    executeScript.mockResolvedValueOnce(results)
+    expect(await failure(42)).toMatchObject({ stage: "document" })
+  }
+  expect(sendMessage).not.toHaveBeenCalled()
+})
+
+test("JSON cannot turn an invalid numeric argument into a void invocation", async () => {
+  const { executeScript } = browser()
+  for (const payload of [NaN, Infinity]) {
+    expect(await Effect.runPromise(Effect.flip(dispatchContent(42, route, payload)))).toMatchObject(
+      {
+        _tag: "TransportError",
+        stage: "request",
+      },
+    )
+  }
+  expect(executeScript).not.toHaveBeenCalled()
+})
+
+test("malformed replies cannot be mistaken for action results", async () => {
+  const { sendMessage } = browser()
+  for (const invalid of [
+    null,
+    {},
+    { _tag: "Success" },
+    { _tag: "Failure" },
+    { _tag: "Defect", message: 42 },
+    { _tag: "Success", value: null, error: "unexpected" },
+  ]) {
+    sendMessage.mockResolvedValueOnce(invalid)
+    expect(await Effect.runPromise(Effect.flip(dispatchContent(42, route, null)))).toMatchObject({
+      _tag: "TransportError",
+      stage: "reply",
+    })
+  }
+})
+
+test("dispatch forwards payloads and preserves declared failures separately from defects", async () => {
+  const { sendMessage } = browser()
+  const payload = { selection: "hello" }
+  const dispatch = dispatchContent(42, route, payload)
+  sendMessage.mockResolvedValueOnce({ _tag: "Success", value: 0 })
+  expect(await Effect.runPromise(dispatch)).toBe(0)
+  expect(sendMessage).toHaveBeenCalledWith(42, { ...request, payload }, { documentId: "original" })
+  sendMessage.mockResolvedValueOnce({ _tag: "Failure", error: { reason: "empty" } })
+  expect(await Effect.runPromise(Effect.flip(dispatch))).toMatchObject({
+    _tag: "ActionFailure",
+    error: { reason: "empty" },
+  })
+  sendMessage.mockResolvedValueOnce({ _tag: "Defect", message: "Invalid payload" })
+  expect(await Effect.runPromise(Effect.flip(dispatch))).toMatchObject({
+    _tag: "ActionDefect",
+    message: "Invalid payload",
+  })
+})
+
+test("each receiver owns only its actions, checks sender and input, and survives reinjection", async () => {
+  const { receivers } = browser()
+  const handle = mock<Endpoint["handle"]>((payload) =>
+    Effect.succeed({ _tag: "Success", value: String(payload) }),
+  )
+  const id = crypto.randomUUID()
+  const endpoint = { id: route.action, handle }
+  installContent(id, [endpoint])
+  installContent(id, [endpoint])
+  installContent(crypto.randomUUID(), [{ ...endpoint, id: "Other.Read" }])
+  expect(receivers).toHaveLength(2)
+  const [receive, other] = receivers
+  if (!receive || !other) throw new Error("Missing receivers")
+  const reply = Promise.withResolvers<unknown>()
+  expect(other(request, sender, reply.resolve)).toBeUndefined()
+  expect(receive(request, { id: "foreign" }, reply.resolve)).toBeUndefined()
+  expect(receive(request, {}, reply.resolve)).toBeUndefined()
+  expect(
+    receive({ _tag: request._tag, action: route.action }, sender, reply.resolve),
+  ).toBeUndefined()
+  expect(receive({ ...request, _tag: "other" }, sender, reply.resolve)).toBeUndefined()
+  expect(handle).not.toHaveBeenCalled()
+  expect(receive({ ...request, payload: 42 }, sender, reply.resolve)).toBe(true)
+  expect(await reply.promise).toEqual({ _tag: "Success", value: "42" })
+  expect(handle).toHaveBeenCalledTimes(1)
+})
+
+test("a thrown or dying endpoint returns a sanitized defect", async () => {
+  const { receivers } = browser()
+  const secret = new Error("private text")
+  const handle = mock<Endpoint["handle"]>(() => Effect.die(secret))
+  installContent(crypto.randomUUID(), [{ id: route.action, handle }])
+  const [receive] = receivers
+  if (!receive) throw new Error("Missing receiver")
+  handle.mockImplementationOnce(() => {
+    throw secret
+  })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = Promise.withResolvers<unknown>()
+    expect(receive(request, sender, response.resolve)).toBe(true)
+    expect(await response.promise).toEqual({
+      _tag: "Defect",
+      message: "Content action failed unexpectedly",
+    })
+  }
+})

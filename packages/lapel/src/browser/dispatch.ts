@@ -1,0 +1,64 @@
+import { Data, Effect, Schema } from "effect"
+import type { CommandPlan } from "../plan.ts"
+import { Reply, Request } from "../protocol.ts"
+
+export class TransportError extends Data.TaggedError("TransportError")<{
+  action: string
+  stage: "tab" | "request" | "inject" | "document" | "send" | "reply"
+  cause?: unknown
+}> {}
+
+export class ActionFailure extends Data.TaggedError("ActionFailure")<{
+  action: string
+  error: Schema.Json
+}> {}
+
+export class ActionDefect extends Data.TaggedError("ActionDefect")<{
+  action: string
+  message: string
+}> {}
+
+const decodeReply = Schema.decodeUnknownEffect(Reply, { onExcessProperty: "error" })
+
+/** Accepts encoded action input. Callers decode the success or failure with the action schema. */
+export const dispatchContent = Effect.fn("Lapel.dispatchContent")(function* (
+  tabId: number | undefined,
+  { action, file }: Pick<CommandPlan, "action" | "file">,
+  payload: Schema.Json,
+) {
+  if (tabId === undefined || tabId < 0 || !Number.isInteger(tabId)) {
+    return yield* new TransportError({ action, stage: "tab" })
+  }
+
+  const request = yield* Request.makeEffect({ action, payload }).pipe(
+    Effect.mapError((cause) => new TransportError({ action, stage: "request", cause })),
+  )
+  const [injected] = yield* Effect.tryPromise({
+    try: () =>
+      chrome.scripting.executeScript({ target: { tabId }, files: [file], world: "ISOLATED" }),
+    catch: (cause) => new TransportError({ action, stage: "inject", cause }),
+  })
+  // A tab or frame ID can survive navigation. Never fall back to either address.
+  if (injected?.frameId !== 0 || typeof injected.documentId !== "string" || !injected.documentId) {
+    return yield* new TransportError({ action, stage: "document" })
+  }
+
+  const response = yield* Effect.tryPromise({
+    try: () =>
+      chrome.tabs.sendMessage<Request, unknown>(tabId, request, {
+        documentId: injected.documentId,
+      }),
+    catch: (cause) => new TransportError({ action, stage: "send", cause }),
+  })
+  const reply = yield* decodeReply(response).pipe(
+    Effect.mapError((cause) => new TransportError({ action, stage: "reply", cause })),
+  )
+  switch (reply._tag) {
+    case "Success":
+      return reply.value
+    case "Failure":
+      return yield* new ActionFailure({ action, error: reply.error })
+    case "Defect":
+      return yield* new ActionDefect({ action, message: reply.message })
+  }
+})
