@@ -11,7 +11,7 @@ import {
 import { dirname, join, resolve, sep } from "node:path"
 
 // Recompute from the actual tree. Never trust paths supplied by a previous build.
-function inventory(root: string) {
+function inventory(root: string, contents?: Map<string, Uint8Array>) {
   const files: string[] = []
   function visit(dir: string) {
     for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
@@ -22,7 +22,9 @@ function inventory(root: string) {
       } else if (!entry.isFile()) {
         throw new Error(`Unexpected link or special file in output directory: ${path}`)
       } else if (path !== ".lapel") {
-        const hash = new Bun.CryptoHasher("sha256").update(readFileSync(join(root, path)))
+        const bytes = readFileSync(join(root, path))
+        contents?.set(path.split(sep).join("/"), bytes)
+        const hash = new Bun.CryptoHasher("sha256").update(bytes)
         files.push(`${path}:${hash.digest("hex")}`)
       }
     }
@@ -31,7 +33,7 @@ function inventory(root: string) {
   return JSON.stringify(files.sort())
 }
 
-function needsBackup(root: string) {
+function verifyOutput(root: string, contents?: Map<string, Uint8Array>) {
   const current = lstatSync(root, { throwIfNoEntry: false })
   if (!current) return false
   if (!current.isDirectory()) throw new Error(`Expected an output directory at ${root}`)
@@ -39,14 +41,20 @@ function needsBackup(root: string) {
   const record = join(root, ".lapel")
   if (
     !lstatSync(record, { throwIfNoEntry: false })?.isFile() ||
-    readFileSync(record, "utf8") !== inventory(root)
+    readFileSync(record, "utf8") !== inventory(root, contents)
   ) {
     throw new Error(`Refusing to replace unrecognized or modified output at ${root}`)
   }
   return true
 }
 
-export function writeOutput(outdir: string, files: ReadonlyMap<string, string>) {
+export function readOutput(outdir: string) {
+  const files = new Map<string, Uint8Array>()
+  if (!verifyOutput(resolve(outdir), files)) throw new Error(`No build found at ${outdir}`)
+  return files
+}
+
+export function writeOutput(outdir: string, files: ReadonlyMap<string, string | Uint8Array>) {
   const root = resolve(outdir)
   const parent = dirname(root)
   mkdirSync(parent, { recursive: true })
@@ -59,7 +67,7 @@ export function writeOutput(outdir: string, files: ReadonlyMap<string, string>) 
       writeFileSync(path, contents, { flag: "wx" })
     }
     writeFileSync(join(stage, ".lapel"), inventory(stage), { flag: "wx" })
-    if (!needsBackup(root)) {
+    if (!verifyOutput(root)) {
       renameSync(stage, root)
       return
     }
