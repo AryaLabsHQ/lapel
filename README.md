@@ -25,11 +25,15 @@ const Page = Chrome.ContentScript("Page", {
   world: "isolated",
 })
 
-export const Mark = Page.action("Mark", {}, Effect.succeed(() =>
-  Effect.sync(() => {
-    document.documentElement.style.outline = "4px solid #008265"
-  }),
-))
+export const Mark = Page.action(
+  "Mark",
+  {},
+  Effect.succeed(() =>
+    Effect.sync(() => {
+      document.documentElement.style.outline = "4px solid #008265"
+    }),
+  ),
+)
 ```
 
 ## What runs where
