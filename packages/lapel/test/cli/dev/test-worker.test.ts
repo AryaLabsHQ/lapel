@@ -9,7 +9,7 @@ import { runTests } from "../../../src/cli/tests.ts"
 const id = "Panel/CopyPage"
 const command = { type: "test", layer: "story", id } as const
 const file = "lapel.tests.ts"
-function project(body: string) {
+function project(body: string, withScene = false) {
   const scratch = join(import.meta.dir, "../../../../../.lapel")
   mkdirSync(scratch, { recursive: true })
   const temp = mkdtempDisposableSync(join(scratch, "standby-"))
@@ -19,11 +19,11 @@ function project(body: string) {
     join(temp.path, file),
     `
     import { appendFileSync, writeFileSync, existsSync } from "node:fs"
-    import { story } from "lapel/testing"
+    import { scene, story } from "lapel/testing"
     import { Effect } from "effect"
     appendFileSync(import.meta.dir+"/.imports",process.pid+"\\n")
     const run=Effect.sync(()=>{appendFileSync(import.meta.dir+"/.attempts","1");${body}})
-    export default [story("${id}",import.meta.url,run)]
+    export default [story("${id}",import.meta.url,run)${withScene ? `, scene("${id}",import.meta.url,run)` : ""}]
   `,
   )
   const graph: Inspection = {
@@ -31,7 +31,10 @@ function project(body: string) {
     revision: sourceRevision(entry),
     permissions: {},
     nodes: [{ id, type: "Chrome.PopupCommand", permissions: [], uses: [] }],
-    tests: [{ id, layer: command.layer, file }],
+    tests: [
+      { id, layer: command.layer, file },
+      ...(withScene ? [{ id, layer: "scene", file }] : []),
+    ],
   }
   const workers = new TestWorkers(entry, join(temp.path, "dist"))
   return {
@@ -74,6 +77,27 @@ test("standby imports no project code, executes one selection per process and re
   expect(readFileSync(p.attempts, "utf8")).toBe("11")
   await p.workers.close()
   expect(await p.workers.run(command, p.graph, () => true)).toBeNull()
+})
+
+test("a second warm layer is isolated from a discarded first worker and closed on reload", async () => {
+  await using p = project("", true)
+  const scene = { ...command, layer: "scene" } as const
+  p.workers.prime(p.graph)
+  // An invalidated preflight consumes one standby without executing or replenishing it.
+  await expect(p.workers.run(command, p.graph, () => false)).rejects.toMatchObject({
+    fields: { code: "LAPEL_SESSION_STALE" },
+  })
+  expect(existsSync(p.imported)).toBe(false)
+  expect(await p.workers.run(scene, p.graph, () => true)).toMatchObject({
+    layer: "scene",
+    attempted: 1,
+    passed: 1,
+    stale: false,
+  })
+  expect(readFileSync(p.attempts, "utf8")).toBe("1")
+  await p.workers.close()
+  expect(await p.workers.run(command, p.graph, () => true)).toBeNull()
+  expect(await p.workers.run(scene, p.graph, () => true)).toBeNull()
 })
 
 test("a stale preflight or changed catalog never runs an Effect", async () => {

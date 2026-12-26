@@ -45,7 +45,7 @@ Use `check --json` for a fresh full plan. Clean verification always runs indepen
 bun lapel test --id Panel/CopyPage --layer play --json
 ```
 
-Use `story`, `scene` or `play` to run the corresponding registered cases without opening a popup. With a current development session, the command can use a fresh Bun process that already loaded framework code. The worker loads your project for that request and exits after one run. Test state never carries into the next invocation. Without a session, these layers still work independently.
+Use `story`, `scene` or `play` to run the corresponding registered cases without opening a popup. With a current development session, the command can use a fresh Bun process that already loaded framework code. Lapel keeps up to two such processes ready when the project registers several local test layers. Each worker loads your project for a single request and exits after the run. Test state never carries into the next invocation. Without a session, these layers still work independently.
 
 Check the reported revision, case count and `stale` flag. A failed or stale receipt exits nonzero. Wait for a successful reload before using a stale result to decide what to test again. If the connection drops after dispatch, Lapel reports an unconfirmed outcome and leaves the decision to rerun with you.
 
@@ -55,4 +55,4 @@ Each build runs in a fresh Bun process. The watcher polls the same content diges
 
 Machine mode writes to `.lapel/dev` by default. Interactive text mode uses `dist`. A custom `--outdir` applies to both. Chrome reads a separate private copy for each candidate. A temporary public key keeps its ID and storage stable across successful reloads. On rejection, the previous copy remains available and Lapel restores the previous accepted output if it can safely replace the generated directory. Use `build` or `zip` for a production artifact.
 
-The CLI uses an owner-only Unix socket for the entry path. It supports status, inspection, registered Chrome tests and the latest trace. Chrome debugging stays on Playwright's private pipe. No TCP listener is required. Closing Chrome, Ctrl+C or SIGTERM ends the session and removes its socket, private installation and temporary profile. A forced kill can leave a stale directory in `/tmp`. Lapel refuses to take it over. Check that the previous process is gone and the directory belongs to your account before moving it aside.
+The CLI uses an owner-only Unix socket for the entry path. It supports status, inspection, incremental checks, registered tests and the latest trace. Chrome debugging stays on Playwright's private pipe. No TCP listener is required. Closing Chrome, Ctrl+C or SIGTERM ends the session and removes its socket, private installation and temporary profile. A forced kill can leave a stale directory in `/tmp`. Lapel refuses to take it over. Check that the previous process is gone and the directory belongs to your account before moving it aside.

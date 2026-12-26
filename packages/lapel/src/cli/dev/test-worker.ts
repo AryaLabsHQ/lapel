@@ -34,10 +34,10 @@ function spawn() {
 type Worker = ReturnType<typeof spawn>
 type TestCommand = Extract<Command, { type: "test" }>
 
-// Keep one unused process per accepted project. Its replacement starts while
-// the selected process runs, but no process can ever handle two requests.
+// Preload a second process for back-to-back layers. Every process receives
+// one request at most and starts without importing any project modules.
 export class TestWorkers {
-  private idle: Worker | undefined
+  private readonly idle: Worker[] = []
   private active: Worker | undefined
 
   constructor(
@@ -46,9 +46,10 @@ export class TestWorkers {
   ) {}
 
   prime(graph: Inspection | null) {
-    if (!graph?.tests.some(({ layer }) => layer !== "chrome") || this.idle) return
+    const layers = new Set(graph?.tests.map(({ layer }) => layer))
+    layers.delete("chrome")
     try {
-      this.idle = spawn()
+      while (this.idle.length < Math.min(2, layers.size)) this.idle.push(spawn())
     } catch {
       // Standby is optional. A failure before dispatch can use the normal CLI.
     }
@@ -62,9 +63,8 @@ export class TestWorkers {
     const selection = { entry, id, layer, revision }
     const count = tests.filter((test) => test.id === id && test.layer === layer).length
     if (!count) return receipt(selection, [])
-    const worker = this.idle
+    const worker = this.idle.shift()
     if (!worker) return null
-    this.idle = undefined
     this.active = worker
     const deadline = setTimeout(worker.stop, 30_000)
     try {
@@ -91,10 +91,9 @@ export class TestWorkers {
   }
 
   async close() {
-    const { idle, active } = this
-    this.idle = undefined
-    idle?.stop()
-    active?.stop()
-    await Promise.all([idle?.child.exited, active?.child.exited])
+    const workers = this.idle.splice(0)
+    if (this.active) workers.push(this.active)
+    for (const worker of workers) worker.stop()
+    await Promise.all(workers.map((worker) => worker.child.exited))
   }
 }
