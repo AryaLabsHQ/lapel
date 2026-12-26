@@ -1,8 +1,7 @@
 import { Data, Effect, type Scope } from "effect"
 import type { Contract } from "../action.ts"
 import { Bindings, define, discover } from "../binding.ts"
-import { dispatchContent, TransportError } from "../browser/dispatch.ts"
-import { clientCodec } from "../protocol.ts"
+import { invokeRemote } from "../browser/invoke.ts"
 import { make, PlanError, Registry, validId } from "../resource.ts"
 
 export type Mount = (root: HTMLElement) => Effect.Effect<void, unknown, Scope.Scope>
@@ -40,16 +39,14 @@ export class PopupError extends Data.TaggedError("PopupError")<{
   readonly cause: unknown
 }> {}
 
-export const shortcut = define("Popup/shortcut", {
-  hosts: ["popup"],
-  run: (name: string) =>
-    Effect.tryPromise({
-      try: async () =>
-        (await chrome.commands.getAll()).find((command) => command.name === name)?.shortcut ||
-        undefined,
-      catch: (cause) => new PopupError({ operation: "shortcut", cause }),
-    }),
-})
+export const lookupShortcut = (name: string) =>
+  Effect.tryPromise({
+    try: async () =>
+      (await chrome.commands.getAll()).find((command) => command.name === name)?.shortcut ||
+      undefined,
+    catch: (cause) => new PopupError({ operation: "shortcut", cause }),
+  })
+export const shortcut = define("Popup/shortcut", { hosts: ["popup"], run: lookupShortcut })
 
 export const openShortcuts = define("Popup/openShortcuts", {
   hosts: ["popup"],
@@ -67,32 +64,11 @@ export const closePopup = define("Popup/close", {
 
 export const client = <P, S, E>({ id: action, file, rpc, owner }: Contract<P, S, E>) =>
   Bindings.use((access) => {
-    const codec = clientCodec(rpc)
     return define(`Client/${action}`, {
       owner,
       hosts: ["popup"],
       permissions: ["activeTab", "scripting"],
       run: (payload: P) =>
-        Effect.gen(function* () {
-          if (access.mode !== "live" || !access.tab)
-            return yield* new TransportError({ action, stage: "tab" })
-          const tab = yield* access.tab.pipe(
-            Effect.mapError((cause) => new TransportError({ action, stage: "tab", cause })),
-          )
-          const input = yield* codec
-            .payload(payload)
-            .pipe(
-              Effect.mapError((cause) => new TransportError({ action, stage: "request", cause })),
-            )
-          const invalid = (cause: unknown) => new TransportError({ action, stage: "reply", cause })
-          const result = yield* dispatchContent(tab, { action, file }, input).pipe(
-            Effect.catchTag("ActionFailure", (failure) =>
-              codec
-                .failure(failure.error)
-                .pipe(Effect.mapError(invalid), Effect.flatMap(Effect.fail)),
-            ),
-          )
-          return yield* codec.success(result).pipe(Effect.mapError(invalid))
-        }),
+        invokeRemote(rpc, file, access.mode === "live" ? access.tab : undefined, payload),
     })
   })

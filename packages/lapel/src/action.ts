@@ -1,9 +1,12 @@
 import { Effect, Schema } from "effect"
 import { Rpc } from "effect/rpc"
+import * as Binding from "./binding.ts"
 import { Bindings, define, discover } from "./binding.ts"
+import type { ActionDefect, TransportError } from "./browser/dispatch.ts"
+import { invokeLocal, invokeRemote } from "./browser/invoke.ts"
 import type { ScriptRegistration } from "./chrome/manifest.ts"
-import { clientCodec, type Endpoint, Reply } from "./protocol.ts"
-import { type Resource, make as resource } from "./resource.ts"
+import { type Endpoint, Reply } from "./protocol.ts"
+import { type Resource, make as resource, validId } from "./resource.ts"
 
 type Codec<A> = Schema.Codec<A, unknown>
 
@@ -31,7 +34,9 @@ function endpointFor<P, S, E>(
   allowed: readonly string[],
   endpoints: ReadonlyMap<string, Endpoint>,
 ): Endpoint {
-  const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema))
+  const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema), {
+    onExcessProperty: "error",
+  })
   const success = Schema.encodeEffect(Schema.toCodecJson(rpc.successSchema))
   const failure = Schema.encodeEffect(Schema.toCodecJson(rpc.errorSchema))
   // Only a valid invocation can initialize the host. Cache setup, never a handler's result.
@@ -40,6 +45,7 @@ function endpointFor<P, S, E>(
       Effect.provideService(setup, Bindings, {
         mode: "live",
         host: "content",
+        scriptId: rpc._tag.slice(0, rpc._tag.indexOf("/")),
         endpoints,
         allowed: new Set(allowed),
       }),
@@ -139,27 +145,128 @@ export const on =
 /** Call a sibling through its existing endpoint so both routes share setup and validation. */
 export const local = <P, S, E>(target: Action<P, S, E>) =>
   Bindings.use((access) => {
-    const codec = clientCodec(target.rpc)
     return define(`Local/${target.id}`, {
       owner: target,
       hosts: ["content"],
       localTo: target.contract.host,
-      run: (payload: P): Effect.Effect<S, E> =>
-        Effect.gen(function* () {
-          const endpoint = access.mode === "live" && access.endpoints?.get(target.id)
-          if (!endpoint) return yield* Effect.die(new Error(`Missing endpoint: ${target.id}`))
-          const input = yield* codec.payload(payload).pipe(Effect.orDie)
-          const reply = yield* endpoint.handle(input)
-          switch (reply._tag) {
-            case "Success":
-              return yield* codec.success(reply.value).pipe(Effect.orDie)
-            case "Failure":
-              return yield* codec
-                .failure(reply.error)
-                .pipe(Effect.orDie, Effect.flatMap(Effect.fail))
-            case "Defect":
-              return yield* Effect.die(new Error(reply.message))
-          }
-        }),
+      run: (payload: P) =>
+        invokeLocal(target.rpc, access.mode === "live" ? access.endpoints : undefined, payload),
     })
   })
+
+const definition = Symbol("lapel/action")
+export const make = <P = void, S = void, E = never>(schemas: Schemas<P, S, E>) => ({
+  [definition]: schemas,
+})
+
+type Spec<P, S, E> = ReturnType<typeof make<P, S, E>>
+export type Definitions = Readonly<Record<string, { readonly [definition]: object }>>
+
+type Invoke<P, S, E> = (payload: P) => Effect.Effect<S, E>
+type Method<P, S, E> = Omit<Contract<P, S, E>, "implement"> &
+  Binding.Handle<Binding.Host, Invoke<P, S, E>, Invoke<P, S, E | TransportError | ActionDefect>>
+type Methods<D> = {
+  readonly [K in keyof D]: D[K] extends Spec<infer P, infer S, infer E> ? Method<P, S, E> : never
+}
+
+type Handler<U extends Binding.Uses<"content">, D> =
+  D extends Spec<infer P, infer S, infer E>
+    ? {
+        readonly uses: U
+        readonly run: (values: Binding.Resolved<U, "content">, payload: P) => Effect.Effect<S, E>
+      }
+    : never
+
+export class Table {
+  constructor(
+    readonly owner: Resource<ScriptRegistration>,
+    readonly actions: Readonly<Record<string, Action<unknown, unknown, unknown>>>,
+    readonly issue?: string,
+  ) {}
+}
+
+function reference<P, S, E>(
+  host: Resource<ScriptRegistration>,
+  name: string,
+  schemas: Schemas<P, S, E>,
+) {
+  const shared = contract(host)(name, schemas)
+  const { id, rpc, file } = shared
+  const ref = Binding.handle<
+    Binding.Host,
+    Invoke<P, S, E>,
+    Invoke<P, S, E | TransportError | ActionDefect>
+  >((caller) =>
+    caller === "popup"
+      ? {
+          id: `Client/${id}`,
+          target: id,
+          owner: shared.owner,
+          permissions: ["activeTab", "scripting"],
+          get:
+            ({ tab }) =>
+            (payload: P) =>
+              invokeRemote(rpc, file, tab, payload),
+        }
+      : {
+          id: `Local/${id}`,
+          target: id,
+          owner: host,
+          localTo: host.id,
+          get:
+            ({ endpoints }) =>
+            (payload: P) =>
+              invokeLocal(rpc, endpoints, payload),
+        },
+  )
+  return {
+    reference: Object.assign(ref, { id, rpc, file, owner: shared.owner, host: host.id }),
+    shared,
+  }
+}
+
+export function methods<const D extends Definitions>(
+  host: Resource<ScriptRegistration>,
+  definitions: D,
+) {
+  const names = Object.keys(definitions)
+  const actionsByName = Object.fromEntries(
+    names.map((name) => {
+      const spec = definitions[name]
+      if (!validId(name) || name in host || name === "implement" || !spec || !(definition in spec))
+        throw new Error(`Invalid action declaration: ${host.id}/${name}`)
+      return [name, reference(host, name, spec[definition])]
+    }),
+  )
+
+  function implement<const U extends { [K in keyof D]: Binding.Uses<"content"> }>(
+    handlers: { [K in keyof U]: K extends keyof D ? Handler<U[K], D[K]> : never },
+  ): Table {
+    const actions: Record<string, Action<unknown, unknown, unknown>> = {}
+    if (Object.keys(handlers).length !== names.length)
+      return new Table(host, actions, `Expected exactly these actions: ${names.join(", ")}`)
+    for (const name of names) {
+      const method = actionsByName[name]?.shared
+      const handler = handlers[name]
+      if (
+        !method ||
+        !Object.hasOwn(handlers, name) ||
+        !handler ||
+        typeof handler.run !== "function" ||
+        !handler.uses
+      )
+        return new Table(host, actions, `Invalid implementation of ${host.id}/${name}`)
+      actions[method.id] = method.implement(
+        Effect.map(
+          Binding.resolve(handler.uses, "content"),
+          (values) => (input: unknown) => handler.run(values, input),
+        ),
+      )
+    }
+    return new Table(host, actions)
+  }
+  const methods = Object.fromEntries(
+    Object.entries(actionsByName).map(([key, method]) => [key, method.reference]),
+  )
+  return Object.assign(host, methods as Methods<D>, { implement })
+}

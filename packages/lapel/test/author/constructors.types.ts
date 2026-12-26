@@ -1,8 +1,9 @@
 import { Context, Effect, Schema } from "effect"
 import * as Chrome from "../../src/chrome/index.ts"
+import { legacyScript } from "../../src/chrome/script.ts"
 import { Extension } from "../../src/index.ts"
 
-const Page = Chrome.ContentScript("Page", {
+const Page = legacyScript("Page", {
   entry: import.meta.url,
   injection: "on-demand",
   world: "isolated",

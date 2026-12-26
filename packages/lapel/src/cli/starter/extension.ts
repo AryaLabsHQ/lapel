@@ -1,6 +1,6 @@
 import { Extension } from "lapel"
 import * as Chrome from "lapel/chrome"
-import { Mark } from "./page.ts"
+import { Page } from "./resources.ts"
 
 const shortcut = Chrome.Command(
   "mark-page",
@@ -8,7 +8,7 @@ const shortcut = Chrome.Command(
     description: "Toggle the page outline",
     shortcut: { default: "Ctrl+Shift+Y", mac: "Command+Shift+Y" },
   },
-  Mark,
+  Page.Mark,
 )
 
 export default Extension.make("Outline", { name: "Page Outline", version: "1.0.0" }, shortcut)

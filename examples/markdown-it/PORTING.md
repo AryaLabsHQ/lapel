@@ -34,6 +34,12 @@ For each WXT entrypoint, record the trigger, the browser context that owns the o
 | Popup **Pick element**         | `StartPicker` mounts a document-owned overlay. The popup closes once mounting succeeds.            | Choosing a link copies it without navigating. Canceling removes the overlay and listeners.     |
 | **Copy again** or **Download** | The popup uses the displayed clip.                                                                 | No page access or reconversion is needed.                                                      |
 
+## Map message handlers to contracts
+
+For a new port, start with the [runtime guide](../../docs/runtime.md). Declare each content action in the script’s `actions` table with `Action.make`. Give data that crosses the boundary a schema. Keep live values such as a selection range inside the page handler. Use the same reference, such as `Page.ReadPage`, in the popup and in another handler’s `uses`. The popup gets a call to the targeted document. A sibling handler calls it locally.
+
+Move shared work such as copying and saving into a `Binding.make` declaration. Each host resolves the binding’s dependencies in its own context, so a clipboard write runs where the user has focus. A shortcut or menu can target `Page.CopyPage` directly. The [shortcut](../shortcut/extension.ts) shows how to connect the trigger without importing its implementation.
+
 ## Move one route at a time
 
 1. **Create a separate project.** Run `bun lapel create ../my-port` from the Lapel root with a new or empty destination. Install dependencies in that project. The starter points at the local framework. Keep the WXT project available to compare behavior. Inventory unsupported targets before replacing any entrypoint, especially persistent scripts, Firefox builds and store submission.

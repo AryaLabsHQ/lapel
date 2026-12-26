@@ -4,7 +4,7 @@ Build Chrome extensions with Effect and Bun. Describe a shortcut, the action it 
 
 ## Start a project
 
-Use Bun 1.5.0 and a local checkout of Lapel. The starter uses this checkout as a private file dependency.
+Use Bun 1.5.0 and a local checkout of Lapel. The starter uses this checkout as a private file dependency and enables TypeScript’s `strict` and `exactOptionalPropertyTypes` options.
 
 ```sh
 bun install --frozen-lockfile
@@ -28,28 +28,25 @@ bun run build:example
 
 In `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select `examples/shortcut/dist`. Open an ordinary HTTPS page and press **Ctrl+Shift+Y** (**Command+Shift+Y** on macOS). The page gets a green outline. Each press increments the root element’s `data-lapel-count`. If the key is already taken, choose another in `chrome://extensions/shortcuts`.
 
-The [page module](examples/shortcut/page.ts) exports one action. The [extension definition](examples/shortcut/extension.ts) connects it to the command.
+The [resource declaration](examples/shortcut/resources.ts) describes the two actions that run on the page. The [extension](examples/shortcut/extension.ts) points the shortcut at `Page.Mark`.
 
 ```ts
-import { Effect } from "effect"
+import { Schema } from "effect"
+import { Action } from "lapel"
 import * as Chrome from "lapel/chrome"
 
-const Page = Chrome.ContentScript("Page", {
-  entry: import.meta.url,
+export const Page = Chrome.ContentScript("Page", {
+  entry: "./page.ts",
   injection: "on-demand",
   world: "isolated",
+  actions: {
+    ReadTitle: Action.make({ success: Schema.String }),
+    Mark: Action.make({}),
+  },
 })
-
-export const Mark = Page.action(
-  "Mark",
-  {},
-  Effect.succeed(() =>
-    Effect.sync(() => {
-      document.documentElement.style.outline = "4px solid #008265"
-    }),
-  ),
-)
 ```
+
+In [page.ts](examples/shortcut/page.ts), `Page.implement` requires a handler for each action. `Mark` declares `uses: { doc: Chrome.document, read: Page.ReadTitle }`. Lapel gives it the current document and a typed `read()` function. That call stays inside the page. Only `Mark` accepts messages from the worker.
 
 See the [runtime guide](docs/runtime.md) to share actions between a popup and page, target a context menu, migrate stored values and mount a page overlay.
 
@@ -70,11 +67,11 @@ The [WXT porting guide](examples/markdown-it/PORTING.md) traces each route from 
 ## What runs where
 
 - **Bun** imports the definition and evaluates the reachable resources. A resource has one identity per extension plan. Two consumers can share a declaration. Separate declarations with the same ID fail the build.
-- **Setup** acquires bindings synchronously. A binding records its permissions and supplies a client for later use. Keep module initialization and setup free of side effects. Code runs with the privileges of the build process, so only build trusted projects.
+- **Planning** follows each handler’s named dependencies in `uses` and collects permissions from reachable bindings. Lapel resolves the dependencies in the browser when it needs to run the handler. Keep module initialization and setup free of side effects. Code runs with the privileges of the build process, so only build trusted projects.
 - **The worker** registers its listener at startup. A shortcut grants access to the event tab. Lapel injects the script on demand and sends one schema-checked request to the returned document ID. It never redirects or replays a request when a page disappears.
 - **The isolated script** initializes the handler lazily and runs it for every invocation. Use Effect schemas for `payload`, `success` and `error`. Omitting them means a void request, a void reply and no declared error. A void value crosses Chrome’s JSON message boundary as `null`.
 
-Keep actions as named exports in the module identified by `entry`. Place DOM work inside handlers. Inspect the build graph with `plan(extension)` from `lapel/build`. Its permissions list explains which binding requested each permission.
+Export `Page.implement({ ... })` as the default from the content entry. Keep DOM work inside `run`. Use `bun lapel inspect examples/shortcut/extension.ts` to see why the extension needs each permission.
 
 ## Verify
 
@@ -88,7 +85,7 @@ bun run test:dev
 
 Install Chrome for Testing with `bunx playwright install --with-deps --no-shell chromium`. The browser checks use disposable profiles. Native input runs in a fresh Linux display. On macOS these checks use Docker. On Linux install Xvfb, xauth and xdotool.
 
-- `test:browser` restarts the extension worker and exercises cold and warm shortcuts.
+- `test:browser` restarts the extension worker, exercises cold and warm shortcuts and checks which actions accept messages.
 - `test:runtime` covers popup and overlay lifetimes, storage upgrades, frame targeting and navigation during delivery.
 - `test:markdown` extracts a fresh ZIP and exercises the installed popup, menus, picker, clipboard, storage and download.
-- `test:dev` exercises development reload and the generated starter in Chrome.
+- `test:dev` exercises development reload and the generated starter in Chrome. It also typechecks and builds the runtime guide outside the workspace.

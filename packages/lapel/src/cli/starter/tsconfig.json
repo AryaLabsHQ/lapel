@@ -5,6 +5,7 @@
     "allowImportingTsExtensions": true,
     "types": ["bun", "chrome"],
     "strict": true,
+    "exactOptionalPropertyTypes": true,
     "skipLibCheck": true,
     "noEmit": true
   }

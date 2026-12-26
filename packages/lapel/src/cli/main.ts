@@ -5,7 +5,7 @@ import { Console, Effect, Schema } from "effect"
 import { Argument, CliError, Command, Flag } from "effect/cli"
 import { version } from "../../package.json" with { type: "json" }
 import { BuildError, build, type Plan, plan } from "../build/index.ts"
-import type { Definition } from "../extension.ts"
+import * as Extension from "../extension.ts"
 import { archive } from "./archive.ts"
 import { create } from "./create.ts"
 
@@ -24,8 +24,11 @@ const output = {
 const isDefinition = Schema.is(
   Schema.Struct({
     id: Schema.String,
+    source: Schema.optionalKey(Schema.String),
     metadata: Schema.Struct({ name: Schema.String, version: Schema.String }),
-    roots: Schema.declare((value): value is Definition["roots"] => Effect.isEffect(value)),
+    roots: Schema.declare((value): value is Extension.Definition["roots"] =>
+      Effect.isEffect(value),
+    ),
   }),
 )
 
@@ -40,9 +43,10 @@ function diagnostic(cause: unknown) {
 function load(path: string) {
   return Effect.tryPromise({
     try: async () => {
-      const { default: extension } = await import(pathToFileURL(resolve(path)).href)
+      const url = pathToFileURL(resolve(path)).href
+      const { default: extension } = await import(url)
       if (!isDefinition(extension)) throw new Error("Expected a default export from Extension.make")
-      return extension
+      return extension.source === undefined ? Extension.at(extension, url) : extension
     },
     catch: (cause) =>
       new CliError.UserError({ cause, userMessage: `Cannot load ${path}. ${cause}` }),

@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { Bindings } from "../../src/binding.ts"
 import { installPopup } from "../../src/browser/popup.ts"
 import * as Chrome from "../../src/chrome/index.ts"
+import { client as legacyclient, shortcut as legacyshortcut } from "../../src/chrome/popup.ts"
 import { Read } from "./contracts.ts"
 
 const globals = ["chrome", "document", "window"].map((key) => ({
@@ -42,7 +43,7 @@ function browser() {
 
 const lookup = (tab: Effect.Effect<number | undefined, unknown>) =>
   Effect.runSync(
-    Effect.provideService(Chrome.client(Read), Bindings, {
+    Effect.provideService(legacyclient(Read), Bindings, {
       mode: "live",
       host: "popup",
       allowed: new Set(["Client/Article/Read"]),
@@ -91,7 +92,7 @@ test("one popup captures one tab and frees scoped resources on pagehide", async 
   const tornDown = Promise.withResolvers<void>()
   installPopup(
     Effect.gen(function* () {
-      const read = yield* Chrome.client(Read)
+      const read = yield* legacyclient(Read)
       return () =>
         Effect.gen(function* () {
           yield* Effect.addFinalizer(() => Effect.sync(tornDown.resolve))
@@ -114,7 +115,7 @@ test("popup operations read the assigned shortcut and open its settings without 
   const mounted = Promise.withResolvers<(string | undefined)[]>()
   installPopup(
     Effect.gen(function* () {
-      const shortcut = yield* Chrome.shortcut
+      const shortcut = yield* legacyshortcut
       const open = yield* Chrome.openShortcuts
       const finish = yield* Chrome.closePopup
       return () =>

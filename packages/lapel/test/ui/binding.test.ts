@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
-import { Bindings, discover } from "../../src/binding.ts"
+import { Bindings, discover, resolve } from "../../src/binding.ts"
+import { Clipboard } from "../../src/chrome/clipboard.ts"
 import { ContentUI } from "../../src/chrome/ui.ts"
 import { createRegistry, Registry } from "../../src/resource.ts"
 
@@ -23,4 +24,30 @@ test("ContentUI plans without a DOM or extra permissions and rejects popup use",
       ),
     ),
   ).toThrow("Unplanned binding")
+})
+
+test("a named start plans nested permissions in content without mounting", () => {
+  const graph = createRegistry("Demo")
+  let mounted = false
+  const notice = ContentUI("Notice", {
+    uses: { copy: Clipboard.write },
+    run: ({ copy }) => {
+      mounted = true
+      return copy("hello")
+    },
+  })
+  const uses = { show: notice.start }
+  const plan = discover("Page/Copy", "content", resolve(uses, "content"))
+  expect(Effect.runSync(plan.pipe(Effect.provideService(Registry, graph)))).toEqual([
+    "Clipboard/write",
+    "ContentUI/Notice",
+  ])
+  expect([...graph.permissions.keys()]).toEqual(["clipboardWrite"])
+  expect(mounted).toBe(false)
+
+  // @ts-expect-error A popup cannot open a document-owned UI directly.
+  const popup = discover("Panel/Copy", "popup", resolve(uses, "popup"))
+  expect(() => Effect.runSync(popup.pipe(Effect.provideService(Registry, graph)))).toThrow(
+    "cannot use ContentUI/Notice in popup",
+  )
 })

@@ -12,6 +12,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
 const root = resolve(import.meta.dir, "../../../..")
 const cli = join(root, "node_modules/.bin/lapel")
@@ -38,6 +39,8 @@ test("create resolves the private dependency from the physical directory of an e
   symlinkSync(parent, alias)
   run(root, [cli, "create", join(alias, "project")])
   const project = join(parent, "project")
+  const { compilerOptions } = JSON.parse(readFileSync(join(project, "tsconfig.json"), "utf8"))
+  expect(compilerOptions).toMatchObject({ strict: true, exactOptionalPropertyTypes: true })
   const { dependencies } = JSON.parse(readFileSync(join(project, "package.json"), "utf8"))
   const dependency = resolve(realpathSync(project), dependencies.lapel.replace(/^file:/, ""))
   expect(dependency).toBe(realpathSync(join(root, "packages/lapel")))
@@ -50,7 +53,11 @@ test("the local binaries create a project and package the inspected plan", async
   expect(run(root, [cli, "create", project], 1)).toContain("Refusing to replace")
   const inspect = run(project, [cli, "inspect"])
   expect(inspect).toContain("activeTab  mark-page → invoke → Page/Mark")
-  const graph = JSON.parse(run(project, [cli, "inspect", "--json"]))
+  // A relative content entry follows the extension, even when the caller is elsewhere.
+  const entry = join(project, "extension.ts")
+  const graph = JSON.parse(run(root, [cli, "inspect", entry, "--json"]))
+  expect(graph.manifest.permissions).toEqual(["activeTab", "scripting"])
+  expect(graph.scripts[0].entry).toBe(pathToFileURL(join(project, "page.ts")).href)
   const outdir = join(project, "dist")
   expect(existsSync(outdir)).toBe(false)
   const assets = join(project, "public")
@@ -58,7 +65,7 @@ test("the local binaries create a project and package the inspected plan", async
   const icon = Buffer.from([0, 255, 1, 2])
   writeFileSync(join(assets, "icon.png"), icon)
   writeFileSync(join(assets, ".env"), "hidden")
-  run(project, [cli, "build"])
+  run(root, [cli, "build", entry])
   expect(JSON.parse(readFileSync(join(outdir, "manifest.json"), "utf8"))).toEqual(graph.manifest)
   const zip = run(project, [cli, "zip"])
     .trim()
@@ -99,5 +106,14 @@ test("diagnoses missing definitions and invalid plans without emitting output", 
   `,
   )
   expect(run(temp.path, [cli, "zip"], 1)).toContain("Invalid Chrome version")
+  writeFileSync(
+    path,
+    `
+    import { Extension } from "lapel"
+    import { Effect } from "effect"
+    export default Extension.at(Extension.make("Invalid", { name: "Bad", version: "1" }, Effect.void), 42)
+  `,
+  )
+  expect(run(temp.path, [cli, "inspect"], 1)).toContain("Extension.make")
   expect(readdirSync(temp.path)).toEqual(["extension.ts"])
 })

@@ -9,6 +9,8 @@ export interface ScriptRegistration {
   readonly file: string
   readonly entry: string
   readonly contracts: Map<string, object>
+  readonly declaration: object
+  readonly locals: Map<string, Set<string>>
   readonly actions: Map<
     string,
     { readonly declaration: object; readonly bindings: readonly string[] }

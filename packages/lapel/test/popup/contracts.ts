@@ -1,7 +1,7 @@
 import { Schema } from "effect"
-import * as Chrome from "../../src/chrome/index.ts"
+import { legacyScript } from "../../src/chrome/script.ts"
 
-export const Page = Chrome.ContentScript("Article", {
+export const Page = legacyScript("Article", {
   entry: new URL("./page.ts", import.meta.url).href,
   injection: "on-demand",
   world: "isolated",
