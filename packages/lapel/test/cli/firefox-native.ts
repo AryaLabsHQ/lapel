@@ -18,10 +18,12 @@ writeFileSync(
     name: "Native controls",
     version: "1",
     browser_specific_settings: { gecko: { id, strict_min_version: "153.0" } },
-    permissions: ["storage"],
+    permissions: ["storage", "activeTab", "scripting"],
     commands: {
       capture: { description: "Capture", suggested_key: { default: "Alt+Shift+Y" } },
       functionKey: { description: "Function", suggested_key: { default: "F8" } },
+      commandAlias: { description: "Command", suggested_key: { default: "Command+Shift+U" } },
+      macAlias: { description: "MacCtrl", suggested_key: { default: "MacCtrl+Shift+L" } },
       combined: { description: "Combined", suggested_key: { default: "Ctrl+Alt+K" } },
     },
     background: { scripts: ["background.js"] },
@@ -38,11 +40,25 @@ writeFileSync(
 )
 writeFileSync(
   join(project.path, "popup.html"),
-  '<!doctype html><button id="capture">Capture</button><button>Another</button><script src="popup.js"></script>',
+  '<!doctype html><button id="capture">Capture</button><button id="pick">Pick</button><script src="popup.js"></script>',
 )
 writeFileSync(
   join(project.path, "popup.js"),
   `
+  document.querySelector("#pick").addEventListener("click",async()=>{
+    const [tab] = await browser.tabs.query({active:true,currentWindow:true})
+    await browser.scripting.executeScript({
+      target:{tabId:tab.id},
+      func:()=>{
+        const target=document.querySelector("p")
+        target.id="ready"
+        target.addEventListener("click",event=>{
+          if (event.isTrusted) target.dataset.clicks=String(Number(target.dataset.clicks || 0)+1)
+        })
+      },
+    })
+    setTimeout(()=>window.close(), 450)
+  })
   const {local,session,sync} = browser.storage
   document.querySelector("#capture").addEventListener("click", async event => {
     await session.set({saved:true})
@@ -110,6 +126,8 @@ const ui = await controls(firefox, id)
   for (const [command, keys] of [
     ["capture", "Shift+Alt+Y"],
     ["functionKey", "F8"],
+    ["commandAlias", "Command+Shift+U"],
+    ["macAlias", "MacCtrl+Shift+L"],
     ["combined", "Ctrl+Alt+K"],
   ] as const) {
     await step({ op: "keyboard.press", command, keys })
@@ -129,6 +147,15 @@ const ui = await controls(firefox, id)
   await step({ op: "storage.expect", key: "click", record: { version: 1, value: true } })
   await step({ op: "popup.close" })
   await ui.dismissPopup()
+  // The picker appears before its popup finishes closing. An immediate click
+  // must wait for focus and reach the selected page exactly once.
+  await step({ op: "popup.open", popup: "Panel" })
+  await step({ op: "popup.click", selector: "#pick" })
+  await step({ op: "page.expectAttached", selector: "#ready" })
+  assert.equal(await ui.hasPopup(), true)
+  await step({ op: "page.click", selector: "#ready" })
+  await step({ op: "page.expectAttached", selector: '#ready[data-clicks="1"]' })
+  assert.equal(await ui.hasPopup(), false)
   // Another foreground tab must not receive the fixture's input.
   await using _other = await openPage(firefox, "<button>Other tab</button>")
   await assert.rejects(step({ op: "page.click", selector: "p" }), /foreground/)

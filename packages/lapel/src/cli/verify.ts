@@ -340,12 +340,15 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
           })
         }
       }
-      const assessment = assess(required, receipts, plan.coverage)
-      status = assessment.status
-      checks.scenarios = status
-      evidence = assessment.evidence
-      diagnostics.push(...assessment.diagnostics)
-      if (!stale) {
+      // A source edit can stop the loop before registered triggers are reached.
+      // The incomplete run is stale and cannot establish missing registrations.
+      if (stale) checks.scenarios = "stale"
+      else {
+        const assessment = assess(required, receipts, plan.coverage)
+        status = assessment.status
+        checks.scenarios = status
+        evidence = assessment.evidence
+        diagnostics.push(...assessment.diagnostics)
         phase = "catalog"
         try {
           stale = !isDeepStrictEqual(catalog, await loadInspection(entry, target))

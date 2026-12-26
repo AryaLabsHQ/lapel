@@ -126,9 +126,7 @@ export async function openPage(firefox: Firefox, html: string) {
     return {
       context,
       navigate,
-      async requireFocus() {
-        if (!(await focused())) throw new Error("Firefox fixture is not in the foreground")
-      },
+      focused,
       async verify() {
         if ((await evaluate("location.href")) !== url)
           throw new Error("Firefox fixture navigated unexpectedly")

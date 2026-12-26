@@ -8,6 +8,10 @@ import type { TargetName } from "../target.ts"
 
 const keyNames = new Map([
   ["Ctrl", "ctrl"],
+  // Firefox preserves these names in commands.getAll() on Linux, but both
+  // use the physical Control key. Chrome rejects them during validation.
+  ["Command", "ctrl"],
+  ["MacCtrl", "ctrl"],
   ["Alt", "alt"],
   ["Shift", "shift"],
   ["Comma", "comma"],

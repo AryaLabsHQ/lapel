@@ -38,21 +38,30 @@ async function interact(
 
 async function stopWorker(context: BrowserContext, page: Page, id: string) {
   const session = await context.newCDPSession(page)
-  let version: string | undefined
-  let stopped = false
+  let current: { versionId: string; runningStatus: string } | undefined
   session.on("ServiceWorker.workerVersionUpdated", ({ versions }) => {
     for (const worker of versions) {
-      if (worker.scriptURL !== `chrome-extension://${id}/worker.js`) continue
-      if (worker.runningStatus === "running") version = worker.versionId
-      if (worker.versionId === version && worker.runningStatus === "stopped") stopped = true
+      if (
+        worker.scriptURL === `chrome-extension://${id}/worker.js` &&
+        worker.status === "activated"
+      )
+        current = worker
     }
   })
   try {
     await session.send("ServiceWorker.enable")
-    await observe(async () => !!version)
-    if (!version || stopped) throw new Error("Background worker inactive")
-    await session.send("ServiceWorker.stopWorker", { versionId: version })
-    await observe(async () => stopped)
+    // A previous scenario or the idle timer may already have stopped the
+    // worker. Require a positive observation of the activated version.
+    await observe(
+      async () => current?.runningStatus === "running" || current?.runningStatus === "stopped",
+    )
+    if (!current) throw new Error("Background worker unavailable")
+    if (current.runningStatus === "stopped") return
+    const { versionId } = current
+    await session.send("ServiceWorker.stopWorker", { versionId })
+    await observe(
+      async () => current?.versionId === versionId && current.runningStatus === "stopped",
+    )
   } finally {
     await session.detach()
   }

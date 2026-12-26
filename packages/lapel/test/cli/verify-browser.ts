@@ -217,16 +217,29 @@ writeFileSync(
   import { writeFileSync } from "node:fs"
   import { Effect } from "effect"
   import { story } from "lapel/testing"
+  import browser from "./test/Browser.cases.ts"
   export default [
     story("Panel/CopyPage", import.meta.url, Effect.void),
     story("Panel/CopyPage", import.meta.url, Effect.sync(() => {
       writeFileSync(new URL("./edited.ts", import.meta.url), "export {}", {flag:"wx"})
     })),
+    ...browser,
   ]
 `,
 )
 const edited = verify(example.path, 1)
 assert.equal(edited.stale, true)
+assert.equal(edited.checks.scenarios, "stale")
+assert.ok(edited.plan.affected.tests.some((item: { layer: string }) => item.layer === "browser"))
+assert.deepEqual(
+  edited.diagnostics.map((item: { code: string }) => item.code),
+  ["VerifyStale"],
+)
+assert.ok(
+  edited.evidence.every(
+    (item: { status: string; reason?: string }) => item.status === "stale" && !item.reason,
+  ),
+)
 assert.equal(edited.receipts.length, 1)
 assert.equal(edited.receipts[0].stale, true)
 assert.equal(edited.receipts[0].attempted, 2)

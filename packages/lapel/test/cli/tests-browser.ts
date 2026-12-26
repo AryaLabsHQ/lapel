@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { chromeScenario } from "../../src/cli/browser-chrome.ts"
 import { launchBrowser } from "../../src/cli/dev/index.ts"
 import { runChrome } from "../../src/cli/tests.ts"
 
@@ -17,9 +18,11 @@ write(
     name: "Test layers",
     version: "1",
     permissions: ["storage", "activeTab", "scripting", "clipboardWrite"],
+    background: { service_worker: "worker.js" },
     action: { default_popup: "popup.html" },
   }),
 )
+write("worker.js", "chrome.runtime.onInstalled.addListener(() => {})")
 write("popup.html", '<button>Copy</button><output></output><script src="popup.js"></script>')
 write(
   "popup.js",
@@ -57,6 +60,13 @@ const browser = context.browser()
 assert.ok(browser)
 const session = await browser.newBrowserCDPSession()
 const { id: extensionId } = await session.send("Extensions.loadUnpacked", { path: tmp.path })
+{
+  await using scenario = await chromeScenario(context, extensionId, undefined, [])
+  await scenario.step({ op: "page.open", html: "<p>Worker lifecycle</p>" })
+  await scenario.step({ op: "background.expectRunning" })
+  await scenario.step({ op: "background.terminate" })
+  await scenario.step({ op: "background.terminate" })
+}
 const id = "Panel/CopyPage"
 const run = (dev = false) =>
   runChrome({ entry, id, context, extensionId, revision: "current", dev })

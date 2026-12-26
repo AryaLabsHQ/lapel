@@ -52,21 +52,26 @@ export async function controls(firefox: Firefox, id: string) {
     try { return await (${expression}) } finally { store.close() }
   })()`)
   const hasPopup = async () => (await ui("!!popup")) === true
-  // X11 input follows the focused window. Never retarget
-  // an action after a popup, tab, or window has taken the foreground.
+  // A popup can render the page target before closing itself. Wait only
+  // for the same tab to regain focus. Neither focus nor input is replayed.
   async function foreground(page: Page, surface: "page" | "menu" | "popup") {
-    if (surface === "page") await page.requireFocus()
-    else await page.verify()
-    const ready = await ui(`(()=>{
-      const { NavigableManager } = ChromeUtils.importESModule("chrome://remote/content/shared/NavigableManager.sys.mjs")
-      if (Services.focus.activeWindow !== window ||
-        NavigableManager.getIdForBrowser(gBrowser.selectedBrowser) !== ${JSON.stringify(page.context)}) return false
-      const allowed = ${surface === "popup" ? "panel" : surface === "menu" ? "menu" : "null"}
-      if (${surface !== "page"} && (allowed?.state !== "open" || allowed.ownerDocument !== document)) return false
-      return ![...document.querySelectorAll("panel, menupopup")].some(el =>
-        (el.state === "open" || el.state === "showing") && !allowed?.contains(el))
-    })()`)
-    if (ready !== true) throw new Error("Unexpected Firefox foreground target")
+    const check = async () => {
+      const focused = surface !== "page" || (await page.focused())
+      if (surface !== "page") await page.verify()
+      const ready = await ui(`(()=>{
+        const { NavigableManager } = ChromeUtils.importESModule("chrome://remote/content/shared/NavigableManager.sys.mjs")
+        if (NavigableManager.getIdForBrowser(gBrowser.selectedBrowser) !== ${JSON.stringify(page.context)})
+          throw new Error("Firefox fixture is not in the foreground")
+        if (Services.focus.activeWindow !== window) return false
+        const allowed = ${surface === "popup" ? "panel" : surface === "menu" ? "menu" : "null"}
+        if (${surface !== "page"} && (allowed?.state !== "open" || allowed.ownerDocument !== document)) return false
+        return ![...document.querySelectorAll("panel, menupopup")].some(el =>
+          (el.state === "open" || el.state === "showing") && !allowed?.contains(el))
+      })()`)
+      return focused && ready === true
+    }
+    if (surface !== "popup") return observe(`${surface} foreground`, check)
+    if (!(await check())) throw new Error("Unexpected Firefox foreground target")
   }
   async function dismissPopup(required: boolean) {
     const closed = await ui(`(()=>{
@@ -84,6 +89,7 @@ export async function controls(firefox: Firefox, id: string) {
     await foreground(popupPage, "popup")
   }
   return {
+    waitForPage: (page: Page) => foreground(page, "page"),
     async click(page: Page, x: number, y: number) {
       await foreground(page, "page")
       await display.click(x, y, 1)
@@ -280,7 +286,7 @@ export async function scenario(
           await page.navigate(step.html)
           return
         case "page.selectText":
-          await page.requireFocus()
+          await ui.waitForPage(page)
           await page.locate(step)
           return
         case "page.expectAttached":
@@ -293,7 +299,7 @@ export async function scenario(
             !menus.some((menu) => menu.name === step.menu && menu.contexts.includes(step.kind))
           )
             throw new Error("Firefox menu unavailable for this context")
-          await page.requireFocus()
+          await ui.waitForPage(page)
           const { x, y } = Schema.decodeUnknownSync(Point)(await page.locate(step))
           if (step.op === "menu.choose") await ui.menu(page, step.menu, x, y)
           else await ui.click(page, x, y)
