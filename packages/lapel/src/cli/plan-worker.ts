@@ -54,13 +54,16 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
     }
     const symbol =
       symbols[code] ?? (binding === "Popup/close" ? "Browser.closePopup" : "Binding.make")
+    const declared = error.details.expected?.find(Schema.is(TargetSchema))
     const fields = Schema.decodeUnknownSync(DiagnosticFields)({
       message: messages[code] ?? "The resource declaration is invalid.",
       phase: code === "LAPEL_ENTRY_LOAD" ? "load" : "plan",
       next:
         code === "LAPEL_ENTRY_LOAD"
           ? "Check the entry path, syntax, imports and module initialization."
-          : `bun lapel api ${symbol} --json`,
+          : code === "LAPEL_TARGET_UNDECLARED" && declared
+            ? `Run bun lapel inspect --target ${declared} --json or declare the requested target with ${symbol}.`
+            : `bun lapel api ${symbol} --json`,
       ...error.details,
     })
     if (fields.source) {

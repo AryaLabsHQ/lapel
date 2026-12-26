@@ -359,6 +359,16 @@ describe(
 )
 describe(
   "lapel/testing",
+  "Test.forTargets",
+  ["test"],
+  [],
+  "Run a case only on the listed targets. Shared cases need no selection.",
+  'Test.forTargets(["firefox"], Test.play("Panel/Copy", import.meta.url, play))',
+  ["Test.story", "Test.scene", "Test.play", "Test.chrome"],
+  ["Select at least one distinct target. Test.chrome fixtures only support Chrome."],
+)
+describe(
+  "lapel/testing",
   "Test.story",
   ["test"],
   [],

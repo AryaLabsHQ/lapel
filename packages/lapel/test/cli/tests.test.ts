@@ -71,6 +71,10 @@ test("no matches, malformed fixtures, and non-Effect cases fail closed", async (
     '{layer:"chrome", run:Effect.void}',
     '{layer:"chrome", fixture:{html:"<p>",click:"button", expect:{selector:"pre",text:""}}}',
     '{layer:"story", run:()=>true}',
+    '{layer:"story", run:Effect.void, targets:[]}',
+    '{layer:"play", run:Effect.void, targets:["unknown"]}',
+    '{layer:"scene", run:Effect.void, targets:["chrome","chrome"]}',
+    '{layer:"chrome", targets:["firefox"], fixture:{html:"<p>",click:"button", expect:{selector:"pre",text:"ok"}}}',
     '{layer:"play", run:Effect.void, source:import.meta.resolve("../../package.json")}',
   ]) {
     p.register(`import {Effect} from "effect"

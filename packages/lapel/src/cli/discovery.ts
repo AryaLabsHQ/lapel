@@ -1,7 +1,7 @@
 import type { Edge, Plan } from "../plan.ts"
 import { testLayers } from "../testing.ts"
 import { localPath, sources } from "./discovery/sources.ts"
-import { Diagnostic, type TestRef } from "./protocol.ts"
+import { appliesTo, Diagnostic, type TestRef } from "./protocol.ts"
 
 export { api } from "./discovery/api.ts"
 
@@ -125,7 +125,7 @@ function index(plan: Plan, entry: string) {
 
 export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], id?: string) {
   const target = plan.target.name
-  const tests = target === "chrome" ? catalog : catalog.filter((test) => test.layer !== "chrome")
+  const tests = catalog.filter((test) => appliesTo(test, target))
   const { ids, node, dependencies, callers, root, nestedPath } = index(plan, entry)
   if (id === undefined) {
     const { popup } = plan

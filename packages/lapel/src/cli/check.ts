@@ -206,7 +206,7 @@ export function fastCheck(
 
 export function check({ entry, incremental, source, inspection, session, origin }: CheckOptions) {
   const { target, nodes: graph, tests } = inspection
-  validateResources(graph, tests)
+  validateResources(graph, tests, target)
   const stale =
     session !== null &&
     (session.stale ||

@@ -227,6 +227,7 @@ test("inspection distinguishes unsupported requirements from optional omissions"
     code: "LAPEL_TARGET_UNDECLARED",
     target: "chrome",
     expected: ["firefox"],
+    next: expect.stringContaining("inspect --target firefox --json"),
   })
   expect(JSON.parse(run(root, [...inspect, "--json"], 1))).toMatchObject({
     target: "firefox",

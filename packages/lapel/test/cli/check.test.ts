@@ -515,3 +515,61 @@ test("target checks use separate baselines, permissions, catalogs and dev sessio
     })
   }
 }, 15000)
+
+test("target selectors follow omitted resources and count only applicable cases in a group", () => {
+  using project = mkdtempDisposableSync(join(import.meta.dir, "targets-"))
+  cpSync(starter, project.path, { recursive: true })
+  writeFileSync(
+    join(project.path, "extension.ts"),
+    `
+    import { Effect } from "effect"
+    import { Extension } from "lapel"
+    import * as Browser from "lapel/browser"
+    import * as Chrome from "lapel/chrome"
+    import * as Firefox from "lapel/firefox"
+    import { Page } from "./resources.ts"
+    const command = (id) => Browser.Command(id, { description: id }, Page.Mark)
+    export default Extension.make("Sample", { name: "Sample", version: "1",
+      targets: [Chrome.Target(), Firefox.Target({id: "sample@example.org"})]
+    }, Effect.all([
+      Browser.whenSupported(Browser.Capability.serviceWorker, command("chrome-only")),
+      Browser.whenSupported(Browser.Capability.eventPage, command("firefox-only")),
+    ]))
+  `,
+  )
+  const file = join(project.path, "lapel.tests.ts")
+  const source = `
+    import { Effect } from "effect"
+    import * as Test from "lapel/testing"
+    const story = (id, run = Effect.void) => Test.story(id, import.meta.url, run)
+    export default [
+      Test.forTargets(["chrome"], story("chrome-only")),
+      Test.forTargets(["firefox"], story("firefox-only")),
+      story("Page/Mark"),
+      Test.forTargets(["firefox"], story("Page/Mark", Effect.die("wrong target"))),
+      Test.forTargets(["chrome"], story("Page/Mark")),
+    ]
+  `
+  writeFileSync(file, source)
+  for (const target of ["chrome", "firefox"]) {
+    const report = run(project.path, ["check", "--target", target])
+    expect(report.affected.tests).toEqual([
+      { id: `${target}-only`, file: "lapel.tests.ts", layer: "story", targets: [target] },
+      { id: "Page/Mark", file: "lapel.tests.ts", layer: "story" },
+      { id: "Page/Mark", file: "lapel.tests.ts", layer: "story", targets: [target] },
+    ])
+  }
+  expect(run(project.path, ["test", "--id", "Page/Mark", "--layer", "story"])).toMatchObject({
+    ok: true,
+    attempted: 2,
+    passed: 2,
+    failed: 0,
+  })
+  writeFileSync(file, source.replace('story("firefox-only")', 'story("missing")'))
+  expect(run(project.path, ["check", "--target", "firefox"], 1)).toMatchObject({
+    code: "LAPEL_TEST_RESOURCE",
+    resource: "missing",
+    target: "firefox",
+    next: expect.stringContaining("inspect --target firefox --json"),
+  })
+}, 20000)

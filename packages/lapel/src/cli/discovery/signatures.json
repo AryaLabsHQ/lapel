@@ -111,6 +111,10 @@
     "source": "src/testing.ts",
     "signature": "Test.chrome(id: string, source: string, fixture: { readonly html: string; readonly click: string; readonly expect: { readonly selector: string; readonly text: string; readonly clipboardAttempts?: number; }; })"
   },
+  "Test.forTargets": {
+    "source": "src/testing.ts",
+    "signature": "Test.forTargets<T extends { readonly layer: string; }>(targets: T[\"layer\"] extends \"chrome\" ? readonly [\"chrome\"] : readonly [Extension.TargetName, ...Extension.TargetName[]], test: T): T & { targets: T[\"layer\"] extends \"chrome\" ? readonly [\"chrome\"] : readonly [\"chrome\" | \"firefox\", ...(\"chrome\" | \"firefox\")[]]; }"
+  },
   "Test.play": {
     "source": "src/testing.ts",
     "signature": "Test.play(id: string, source: string, run: Effect.Effect<void, unknown, Scope>): { id: string; source: string; layer: \"play\"; run: Effect.Effect<void, unknown, Scope>; }"

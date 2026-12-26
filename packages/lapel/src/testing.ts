@@ -1,4 +1,5 @@
 import { type Effect, Schema, type Scope } from "effect"
+import type { TargetName } from "./target.ts"
 
 export const testLayers = ["story", "scene", "play", "chrome"] as const
 
@@ -10,6 +11,16 @@ function register<const L extends Exclude<(typeof testLayers)[number], "chrome">
     layer,
     run,
   })
+}
+
+/** Limit a registration to the targets that declare its resource. */
+export function forTargets<T extends { readonly layer: string }>(
+  targets: T["layer"] extends "chrome"
+    ? readonly ["chrome"]
+    : readonly [TargetName, ...TargetName[]],
+  test: T,
+) {
+  return { ...test, targets }
 }
 
 export const story = register("story")

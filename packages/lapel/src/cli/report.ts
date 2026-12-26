@@ -118,7 +118,7 @@ export async function validatedCatalog(entry: string, options?: { dev: boolean }
       : await projectReport("inspect", entry)
   if (!result.ok) throw new Diagnostic(Schema.decodeUnknownSync(DiagnosticFields)(result))
   const { nodes, tests, revision, scripts, popup } = Schema.decodeUnknownSync(Catalog)(result)
-  validateResources(nodes, tests)
+  validateResources(nodes, tests, "chrome")
   const browserEntries = scripts.map((script) => script.entry)
   if (popup) browserEntries.push(popup.entry)
   return { tests, revision, browserEntries }
