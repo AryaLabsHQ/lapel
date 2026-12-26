@@ -196,6 +196,24 @@ const trace = Command.make(
     }),
 ).pipe(Command.withDescription("Read the most recent trace from the isolated dev session"))
 
+// BunRuntime exits after interrupting the main fiber. Wait for the adapter's
+// shutdown handler before returning control to the caller.
+function runnerReport(json: boolean, run: (signal: AbortSignal) => Promise<object>) {
+  const controller = new AbortController()
+  let pending: Promise<object> | undefined
+  return report("verify", json, () => {
+    pending = run(controller.signal)
+    return pending
+  }).pipe(
+    Effect.onInterrupt(() =>
+      Effect.promise(async () => {
+        controller.abort()
+        await pending?.catch(() => {})
+      }),
+    ),
+  )
+}
+
 const verify = Command.make(
   "verify",
   {
@@ -215,8 +233,8 @@ const verify = Command.make(
       Flag.withDescription("Absolute path to a trusted local adapter for isolated verification"),
     ),
   },
-  ({ entry, target, all, json, clean, changed, base, plan, runner }) =>
-    report("verify", json, async () => {
+  ({ entry, target, all, json, clean, changed, base, plan, runner }) => {
+    const execute = async (signal?: AbortSignal) => {
       if (
         (clean && changed) ||
         (!all && !clean && !changed) ||
@@ -231,6 +249,7 @@ const verify = Command.make(
         base: Option.getOrUndefined(base),
         plan,
         ...(Option.isSome(runner) && { runner: runner.value }),
+        ...(signal && { signal }),
       }
       if (all) {
         if (Option.isSome(target)) throw required("either --all or --target, never both")
@@ -242,7 +261,9 @@ const verify = Command.make(
         ...options,
         target: Option.getOrElse(target, () => "chrome" as const),
       })
-    }),
+    }
+    return Option.isSome(runner) ? runnerReport(json, execute) : report("verify", json, execute)
+  },
 ).pipe(
   Command.withDescription(
     "Plan or verify a clean build against all scenarios or changes since a Git base",

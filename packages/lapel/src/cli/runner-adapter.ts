@@ -58,6 +58,7 @@ async function exchange(
   job: RunnerJob,
   catalog: Inspection,
   plan: VerificationPlan,
+  signal?: AbortSignal,
 ) {
   const request = `${JSON.stringify(job)}\n`
   const invalid = new Diagnostic({
@@ -68,26 +69,37 @@ async function exchange(
     next: "Check the adapter exit status, timeout and protocol. Inspect the runner before retrying.",
   })
   if (Buffer.byteLength(request) > jobLimit) throw invalid
+  signal?.throwIfAborted()
   const child = launch(adapter, job, request)
   const controller = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
+  const interrupted = Promise.withResolvers<never>()
+  const cancel = () => interrupted.reject(invalid)
+  const timer = setTimeout(cancel, deadline)
+  signal?.addEventListener("abort", cancel, { once: true })
   try {
     // Bound both process lifetime and pipe lifetime. A surviving descendant
     // holding the write end must not extend the protocol deadline.
     const [value, code] = await Promise.race([
       Promise.all([readMessage(child.stdout, replyLimit, controller.signal), child.exited]),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(invalid), deadline)
-      }),
+      interrupted.promise,
     ])
     if (code !== 0 || child.signalCode) throw invalid
     return decodeRunnerReply(value, job, plan.affected.tests, catalog.nodes)
   } catch {
     controller.abort()
-    if (child.exitCode === null && !child.signalCode) child.kill("SIGKILL")
-    await child.exited
+    // Let the adapter stop its isolated job before resorting to a hard stop.
+    const force = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+    }, 2000)
+    try {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM")
+      await child.exited
+    } finally {
+      clearTimeout(force)
+    }
     throw invalid
   } finally {
+    signal?.removeEventListener("abort", cancel)
     clearTimeout(timer)
   }
 }
@@ -98,6 +110,7 @@ export async function runAdapter(
   catalog: Inspection,
   plan: VerificationPlan,
   artifactSha256: string,
+  signal?: AbortSignal,
 ) {
   const selected = new Set(plan.affected.tests)
   const selection = catalog.tests.flatMap((ref, index) => (selected.has(ref) ? [index] : []))
@@ -114,16 +127,20 @@ export async function runAdapter(
     planSha256: digest(JSON.stringify(plan)),
     selection,
   }
-  const reply = await exchange(adapter, job, catalog, plan)
+  const reply = await exchange(adapter, job, catalog, plan, signal)
   if (reply.status === "executed") return reply
+  if (reply.status === "stale")
+    throw new Diagnostic({
+      code: "VerifyRunnerMismatch",
+      phase: "verify",
+      target: job.target,
+      field: reply.field,
+      message: `The ${job.target} runner's ${reply.field} did not match the coordinator.`,
+      next: "Refresh the runner's project, dependencies and toolchain, then repeat the same command with --runner.",
+    })
   const blocked = reply.status === "blocked"
   throw new Diagnostic({
-    code:
-      reply.status === "stale"
-        ? "VerifyStale"
-        : blocked
-          ? "VerifyRunnerBlocked"
-          : "VerifyRunnerFailed",
+    code: blocked ? "VerifyRunnerBlocked" : "VerifyRunnerFailed",
     phase: "verify",
     target: job.target,
     message: blocked

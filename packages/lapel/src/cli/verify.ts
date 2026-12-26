@@ -150,6 +150,7 @@ interface VerifyOptions {
   readonly base: string | undefined
   readonly plan: boolean
   readonly runner?: string
+  readonly signal?: AbortSignal
   readonly inputs?: RunnerInputs
 }
 
@@ -198,7 +199,7 @@ const chromeSetup =
 
 export async function verify(
   entry: string,
-  { base, target, plan: planOnly, runner, inputs: shared }: VerifyOptions,
+  { base, target, plan: planOnly, runner, signal, inputs: shared }: VerifyOptions,
 ) {
   const nativeSetup = {
     chrome: chromeSetup,
@@ -319,7 +320,7 @@ export async function verify(
           stale = true
           throw new Error("Runner inputs changed")
         }
-        execution = await runAdapter(runner, inputs, catalog, plan, artifact.sha256)
+        execution = await runAdapter(runner, inputs, catalog, plan, artifact.sha256, signal)
         browser = execution.browser
       }
       await using session = runner
@@ -420,6 +421,7 @@ export async function verify(
       code === "LAPEL_DRIVER_UNAVAILABLE" ||
       code === "VerifyRunnerUnavailable" ||
       code === "VerifyRunnerBlocked" ||
+      code === "VerifyRunnerMismatch" ||
       code === "VerifyBase" ||
       code === "VerifyBasePath"
         ? "blocked"
@@ -437,9 +439,14 @@ export async function verify(
             },
       )
   }
+  signal?.throwIfAborted()
   try {
     stale ||=
       sourceRevision(entry) !== revision ||
+      (!!inputs &&
+        !shared &&
+        !execution &&
+        !isDeepStrictEqual(inputs, await runnerInputs(entry))) ||
       (!!plan?.base && resolveBase(entry, plan.base.ref) !== plan.base.commit)
   } catch {
     stale = true
@@ -452,7 +459,9 @@ export async function verify(
       phase: "verify",
       message:
         "Sources, registrations, runner inputs or the Git base changed or became unreadable during verification.",
-      next: `Run lapel verify --target ${target} --clean --json on a stable revision.`,
+      next: runner
+        ? "Repeat the same command with --runner on a stable revision."
+        : `Run lapel verify --target ${target} --clean --json on a stable revision.`,
     })
   }
   return {

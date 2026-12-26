@@ -1,5 +1,12 @@
 import assert from "node:assert/strict"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempDisposableSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { assertNativeVerification } from "../../examples/markdown-it/test/native.ts"
 import { agentProject, commitFixture } from "../agent-project.ts"
@@ -48,11 +55,14 @@ export function verifyBoth(project: ReturnType<typeof agentProject>, cli: string
     .replace("Safari.Target(),", "")
   assert.notEqual(source, original)
   writeFileSync(entry, source)
+  const lockfile = join(import.meta.dir, "../../bun.lock")
+  copyFileSync(lockfile, join(cwd, "bun.lock"))
   const commit = commitFixture(
     project,
     "extension.ts",
     "lapel.tests.ts",
     "package.json",
+    "bun.lock",
     "src",
     "test",
     "public",
@@ -96,6 +106,67 @@ export function verifyBoth(project: ReturnType<typeof agentProject>, cli: string
   assertNativeVerification(clean.results[0], "chrome")
   assertNativeVerification(clean.results[1], "firefox")
   assert.notEqual(clean.results[0].artifact.sha256, clean.results[1].artifact.sha256)
+
+  // In the offline image, run the real adapter protocol on a second prepared
+  // copy with no Git history or cached graph. Never point at a host display.
+  using worker = agentProject()
+  copyFileSync(entry, join(worker.path, "extension.ts"))
+  copyFileSync(lockfile, join(worker.path, "bun.lock"))
+  using temp = mkdtempDisposableSync(join(tmpdir(), "lapel-adapter-"))
+  const adapter = join(temp.path, "adapter")
+  writeFileSync(
+    adapter,
+    `#!/bin/sh
+set -eu
+export PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/bun
+export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+export LAPEL_TEST_NO_SANDBOX=1 LAPEL_FIREFOX_NATIVE=1
+cd '${worker.path}'
+cat > '${temp.path}/job'
+exec '${process.execPath}' '${cli}' verify-runner < '${temp.path}/job'
+`,
+    { mode: 0o700 },
+  )
+  const routed = verify("--runner", adapter)
+  for (const [index, target] of (["chrome", "firefox"] as const).entries()) {
+    const item = routed.results[index]
+    const direct = clean.results[index]
+    assertNativeVerification(item, target)
+    assert.equal(item.runner.platform, "linux")
+    assert.equal(
+      item.runner.toolchain.lockfileSha256,
+      Bun.SHA256.hash(readFileSync(lockfile), "hex"),
+    )
+    assert.deepEqual(item.browser, direct.browser)
+    assert.deepEqual(item.artifact, direct.artifact)
+    assert.deepEqual(item.evidence, direct.evidence)
+    assert.deepEqual(item.receipts, direct.receipts)
+    console.log(`Verified ${target} runner against the direct ZIP and receipts on ${item.revision}`)
+  }
+
+  // The real worker must identify a mismatched input without performing the
+  // browser actions or returning source content, receipts or project logs.
+  const job = JSON.parse(readFileSync(join(temp.path, "job"), "utf8"))
+  const other = "0".repeat(64)
+  for (const [field, edit] of [
+    ["revision", { revision: other }],
+    ["declarations", { declarations: other }],
+    ["bun", { toolchain: { ...job.toolchain, bun: "0.0.0" } }],
+    ["lapel", { toolchain: { ...job.toolchain, lapelSha256: other } }],
+    ["lockfile", { toolchain: { ...job.toolchain, lockfileSha256: null } }],
+    ["inspection", { inspectionSha256: other }],
+    ["archive", { artifactSha256: other }],
+  ] as const) {
+    const request = { ...job, ...edit, id: crypto.randomUUID() }
+    const result = Bun.spawnSync([process.execPath, cli, "verify-runner"], {
+      cwd: worker.path,
+      stdin: Buffer.from(JSON.stringify(request)),
+    })
+    assert.equal(result.exitCode, 0)
+    assert.equal(result.stderr.length, 0)
+    assert.deepEqual(JSON.parse(result.stdout.toString()), { job: request, status: "stale", field })
+  }
+  console.log("Isolated worker identified all seven input mismatches")
   const edit = source.replace("Markdown It", "Markdown It (matrix)")
   assert.notEqual(edit, source)
   try {

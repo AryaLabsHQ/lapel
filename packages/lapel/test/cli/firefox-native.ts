@@ -83,17 +83,23 @@ const ui = await controls(firefox, id)
     op: "page.open",
     html: '<p>Parent</p><iframe id="frame" srcdoc="<p>Child</p>"></iframe>',
   })
-  const probe = { op: "page.expectAttached", selector: "p" } as const
-  const parent = await step(probe)
-  const child = await step({ ...probe, frame: "#frame" })
-  assert.ok(parent && child && parent !== child)
-  assert.equal(await step({ ...probe, frame: "iframe" }), child)
+  async function probe(frame?: string) {
+    const result = await step({ op: "page.expectAttached", selector: "p", ...(frame && { frame }) })
+    assert.equal(result.mode, "browser")
+    assert.equal(result.mechanism, "bidi")
+    assert.ok(result.probe && result.probe > 0)
+    return result.probe
+  }
+  const parent = await probe()
+  const child = await probe("#frame")
+  assert.notEqual(parent, child)
+  assert.equal(await probe("iframe"), child)
   await step({
     op: "page.navigate",
     html: '<p>Another</p><iframe id="frame" srcdoc="<p>Child</p>"></iframe>',
   })
-  assert.notEqual(await step(probe), parent)
-  assert.notEqual(await step({ ...probe, frame: "#frame" }), child)
+  assert.notEqual(await probe(), parent)
+  assert.notEqual(await probe("#frame"), child)
   await assert.rejects(
     step({ op: "keyboard.press", command: "capture", keys: "Alt+Shift+X" }),
     /shortcut unavailable/,

@@ -27,12 +27,14 @@ export async function verifyAll(
   }
   if (!diagnostics.length)
     for (const target of targets) {
+      options.signal?.throwIfAborted()
       const result = await verify(entry, {
         ...options,
         target,
         ...(tools && { inputs: { ...first, toolchain: tools } }),
       })
       results.push(result)
+      options.signal?.throwIfAborted()
       stale =
         result.stale ||
         result.target !== target ||
@@ -54,7 +56,9 @@ export async function verifyAll(
       phase: "verify",
       message:
         "Sources, declared targets, runner inputs or the Git base changed during verification.",
-      next: "Run lapel verify --all on a stable revision.",
+      next: options.runner
+        ? "Repeat the same command with --runner on a stable revision."
+        : "Run lapel verify --all on a stable revision.",
     })
   const status = stale
     ? "stale"

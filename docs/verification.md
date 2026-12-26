@@ -28,7 +28,9 @@ To exercise these commands on a disposable Markdown It copy, run `bun run test:f
 
 ## Verify on prepared runners
 
-Use `--runner` to give a trusted executable responsibility for reaching isolated browsers. Prepare matching copies of the project and its dependencies first. For example, provision the [offline Linux image](browser-tests.md#run-your-own-project-in-docker) with a disposable copy of your project and the same Lapel package. Run these commands from the original project.
+Use `--runner` to give a trusted executable responsibility for reaching isolated browsers. Prepare the project once, then copy the same inputs to the coordinator and each runner. Match every file in the source inventory, including untracked files, `package.json`, the lockfile and any local package tarballs. Install matching dependencies on each machine.
+
+If you follow the [standalone Docker setup](browser-tests.md#run-your-own-project-in-docker), use the prepared project **after** `bun add` as the coordinator. The command changes the dependency manifest and lockfile. Include the Lapel tarball in both copies. The standalone example's final command runs a local check inside the container. For a coordinated check, run these commands on the coordinator instead.
 
 ```sh
 bun lapel verify --all --runner /absolute/path/to/adapter --json
@@ -41,7 +43,11 @@ The coordinator typechecks, builds and selects tests, including any Git comparis
 
 The runner returns raw receipts. The coordinator checks their identity, order and operations and computes the grades and verdict locally. A job ID protects against accidental replay. The adapter and runner remain trusted and could fabricate observations. Use only a runner you control.
 
-The exchange accepts one JSON request up to 64 KiB and one JSON reply up to 1 MiB within three minutes. Exit zero means the runner returned a structured result, including a possible failure. A malformed reply, unexpected stdout, nonzero exit or timeout fails verification. Lapel discards stderr and never retries a job or falls back to a local browser. Inspect the isolated session before repeating an interrupted action.
+A `VerifyRunnerMismatch` diagnostic blocks only the named target when the coordinator's inputs are stable. Check `field` for the mismatched revision, target, declarations, Bun version, Lapel source, lockfile, inspection or archive. An inspection covers the graph, permissions and test catalog. Refresh the affected runner and repeat the command with `--runner`. A change on the coordinator invalidates the whole set.
+
+The exchange accepts one JSON request up to 64 KiB and one JSON reply up to 1 MiB within three minutes. Exit zero means the runner returned a structured result, including a possible failure. A malformed reply, unexpected stdout, nonzero exit or timeout fails verification. Lapel discards stderr and never retries a job or falls back to a local browser.
+
+Handle `SIGTERM` in the adapter and release its isolated job before exiting. On interruption or protocol failure Lapel gives the adapter two seconds to shut down before sending `SIGKILL`. Set an independent hard deadline on the worker in case the adapter or coordinator disappears. Inspect the isolated session before repeating an interrupted action.
 
 ## Read a result
 

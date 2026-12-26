@@ -77,11 +77,15 @@ test("a job carries only pinned metadata and ordered catalog indexes", () => {
 
 test("the host binds every reply to the request and rejects extra data at each nesting level", () => {
   expect(decode(reply)).toEqual(reply)
-  for (const status of ["blocked", "failed", "stale"] as const) {
+  for (const status of ["blocked", "failed"] as const) {
     expect(decode({ job, status })).toEqual({ job, status })
     expect(() => decode({ job, status, receipts: [] })).toThrow(invalid)
     expect(() => decode({ job: { ...job, id: crypto.randomUUID() }, status })).toThrow(invalid)
   }
+  const mismatch = { job, status: "stale", field: "archive" } as const
+  expect(decode(mismatch)).toEqual(mismatch)
+  expect(() => decode({ ...mismatch, field: "PRIVATE" })).toThrow(invalid)
+  expect(() => decode({ ...mismatch, job: { ...job, id: crypto.randomUUID() } })).toThrow(invalid)
   for (const change of [
     { selection: [1] },
     { id: crypto.randomUUID() },

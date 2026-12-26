@@ -39,7 +39,21 @@ const Browser = Schema.Struct({
 })
 type Browser = typeof Browser.Type
 const RunnerReply = Schema.Union([
-  Schema.Struct({ job: RunnerJob, status: Schema.Literals(["stale", "blocked", "failed"]) }),
+  Schema.Struct({ job: RunnerJob, status: Schema.Literals(["blocked", "failed"]) }),
+  Schema.Struct({
+    job: RunnerJob,
+    status: Schema.Literal("stale"),
+    field: Schema.Literals([
+      "target",
+      "revision",
+      "declarations",
+      "bun",
+      "lapel",
+      "lockfile",
+      "inspection",
+      "archive",
+    ]),
+  }),
   Schema.Struct({
     job: RunnerJob,
     status: Schema.Literal("executed"),

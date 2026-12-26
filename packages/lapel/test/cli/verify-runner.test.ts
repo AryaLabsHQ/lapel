@@ -290,7 +290,6 @@ test("a relative executable is rejected and an absent executable blocks verifica
 test.each([
   ["blocked", "VerifyRunnerBlocked"],
   ["failed", "VerifyRunnerFailed"],
-  ["stale", "VerifyStale"],
 ] as const)("the runner can report %s without conferring proof", (status, code) => {
   using p = fixture()
   const adapter = p.adapter(`console.log(JSON.stringify({job,status:"${status}"}))`)
@@ -305,12 +304,90 @@ test.each([
   expect(p.jobs()).toHaveLength(1)
 })
 
+test("a mismatched runner blocks just that target and names the stale input", () => {
+  using p = fixture()
+  const adapter = p.adapter(`
+    console.log(job.target === "chrome"
+      ? JSON.stringify({job,status:"stale",field:"lockfile"}) : reply)
+  `)
+  expect(p.verify(adapter, 1, "--all")).toMatchObject({
+    status: "blocked",
+    stale: false,
+    results: [
+      {
+        target: "chrome",
+        status: "blocked",
+        stale: false,
+        receipts: [],
+        diagnostics: [
+          {
+            code: "VerifyRunnerMismatch",
+            target: "chrome",
+            field: "lockfile",
+            next: expect.stringContaining("--runner"),
+          },
+        ],
+      },
+      { target: "firefox", status: "passed", stale: false, receipts: [{ status: "passed" }] },
+    ],
+  })
+  expect(p.jobs()).toHaveLength(2)
+})
+
+test("oversized output gives a live adapter time to release its runner", () => {
+  using p = fixture()
+  const adapter = p.adapter(`
+    process.once("SIGTERM", () => {
+      appendFileSync(${JSON.stringify(p.saved)}, "stopped")
+      process.exit(0)
+    })
+    process.stdout.on("error", () => {})
+    console.log(" ".repeat(1024 * 1024 + 1))
+    setTimeout(() => process.exit(2), 10000)
+  `)
+  expect(p.verify(adapter, 1).diagnostics[0].code).toBe("VerifyRunnerProtocol")
+  expect(readFileSync(p.saved, "utf8")).toBe("stopped")
+  expect(p.jobs()).toHaveLength(1)
+})
+
+test("interrupting the coordinator waits for adapter teardown and cancels remaining targets", async () => {
+  using p = fixture()
+  const adapter = p.adapter(`
+    process.once("SIGTERM", () => {
+      setTimeout(() => {
+        appendFileSync(${JSON.stringify(p.saved)}, " stopped")
+        process.exit(0)
+      }, 50)
+    })
+    appendFileSync(${JSON.stringify(p.saved)}, "started")
+    setTimeout(() => process.exit(2), 10000)
+  `)
+  const child = Bun.spawn(
+    [process.execPath, cli, "verify", "--all", "--runner", adapter, "--json"],
+    {
+      cwd: p.cwd,
+      stdout: "ignore",
+      stderr: "ignore",
+      timeout: 4000,
+    },
+  )
+  while (!existsSync(p.saved) && child.exitCode === null && !child.signalCode) await Bun.sleep(10)
+  if (child.exitCode === null && !child.signalCode) child.kill("SIGTERM")
+  expect(await child.exited).not.toBe(0)
+  expect(readFileSync(p.saved, "utf8")).toBe("started stopped")
+  expect(p.jobs()).toHaveLength(1)
+})
+
 test.each([
   ["extra output", 'console.log("PRIVATE_DEBUG"); console.log(reply)'],
   ["nonzero exit", "console.log(reply); process.exitCode = 3"],
   ["oversized output", 'console.log(reply + " ".repeat(1024*1024))'],
   ["mismatched OS", 'console.log(JSON.stringify({...JSON.parse(reply),platform:"darwin"}))'],
   ["another browser's driver", 'console.log(reply.replaceAll("playwright","bidi"))'],
+  [
+    "unrecognized stale field",
+    'console.log(JSON.stringify({job,status:"stale",field:"PRIVATE_INPUT"}))',
+  ],
 ] as const)("rejects %s without retrying or awarding partial credit", (_, script) => {
   using p = fixture()
   expect(p.verify(p.adapter(script), 1)).toMatchObject({
