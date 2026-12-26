@@ -1,8 +1,12 @@
-import { Effect } from "effect"
+import { Cause, Effect } from "effect"
 import { Bindings } from "../binding.ts"
 import type { PopupSetup } from "../chrome/popup.ts"
 
-export function installPopup(setup: PopupSetup, bindings: readonly string[]): void {
+export function installPopup(
+  setup: PopupSetup,
+  bindings: readonly string[],
+  captureTab = bindings.some((id) => id.startsWith("Client/")),
+): void {
   const root = document.getElementById("root")
   if (!root) throw new Error("Missing popup root")
   const run = Effect.gen(function* () {
@@ -13,7 +17,7 @@ export function installPopup(setup: PopupSetup, bindings: readonly string[]): vo
         return active?.id
       }),
     )
-    if (bindings.some((id) => id.startsWith("Client/"))) yield* Effect.ignore(tab)
+    if (captureTab) yield* Effect.ignore(tab)
     const mount = yield* Effect.provideService(setup, Bindings, {
       mode: "live",
       host: "popup",
@@ -26,10 +30,12 @@ export function installPopup(setup: PopupSetup, bindings: readonly string[]): vo
   const fiber = Effect.runFork(
     run.pipe(
       Effect.scoped,
-      Effect.catchCause(() =>
-        Effect.sync(() => {
-          root.textContent = "Could not open this popup."
-        }),
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.failCause(cause)
+          : Effect.sync(() => {
+              root.textContent = "Could not open this popup."
+            }),
       ),
     ),
   )

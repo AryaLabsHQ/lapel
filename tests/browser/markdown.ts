@@ -56,12 +56,48 @@ assert.equal(await initial.text("kbd"), "Ctrl+Shift+Y")
 assert.equal(await initial.text(".empty:not([hidden]) h2"), "Nothing clipped yet")
 await initial.activate("convert")
 await initial.status("success")
+await initial.expectFocus("#convert button")
+for (const selector of [
+  "#pick button",
+  'pre[role=region][aria-label="Markdown preview"]',
+  "#recopy button",
+  "#download button",
+]) {
+  await keys("Tab")
+  await initial.expectFocus(selector)
+}
 const preview = await initial.text("pre")
 await initial.close()
 assert.equal(await checkPage("Morning"), preview)
 console.log(
   "Real toolbar popup granted access, converted the active page and showed the copied Markdown",
 )
+
+// A toolbar bubble vanishes on tab change. Load its packaged entry in an inactive
+// extension tab so the opening tab and the tab active at click can differ.
+const [panelTab] = await Promise.all([
+  context.waitForEvent("page"),
+  worker.evaluate(() => chrome.tabs.create({ url: "popup.html", active: false })),
+])
+await panelTab.locator("pre").waitFor()
+assert.equal(await panelTab.locator("pre").textContent(), preview)
+const paper = () =>
+  panelTab.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)
+await panelTab.emulateMedia({ colorScheme: "light" })
+const light = await paper()
+await panelTab.emulateMedia({ colorScheme: "dark" })
+assert.notEqual(await paper(), light)
+await panelTab.bringToFront()
+await Promise.all([
+  panelTab.waitForEvent("close"),
+  panelTab.getByRole("button", { name: "Pick element" }).click(),
+])
+const picker = page.locator('[data-markdown-it="picker"]')
+await picker.waitFor({ state: "attached" })
+await page.bringToFront()
+await page.keyboard.press("Escape")
+await picker.waitFor({ state: "detached" })
+console.log("Themed popup retained keyboard focus and targeted the tab active at mount")
 
 const malformed = {
   version: 1,
@@ -147,14 +183,17 @@ await heading.selectText()
 await keys("ctrl+c")
 await expectClipboard(page, "Evening")
 const saved = await popup(cdp, worker)
+assert.equal(await saved.text(".clip h2"), "Selection from: Field notes")
+assert.equal(await saved.text(".source bdi"), "fixture.test")
+assert.equal(await saved.text(".counts"), "3 words · 22 chars · ≈6 tokens")
 assert.equal(await saved.text("pre"), selection)
 await saved.activate("recopy")
 await saved.status("success")
+await saved.expectPagehideCleanup()
 await saved.close()
 await expectClipboard(page, selection)
-console.log("Reopening and recopying restored the saved selection")
+console.log("Recopy restored the saved selection and pagehide disposed the mounted popup")
 
-const picker = page.locator('[data-markdown-it="picker"]')
 async function pick() {
   const panel = await popup(cdp, worker)
   await panel.activate("pick")
@@ -199,6 +238,11 @@ assert.equal(page.url(), url)
 await expectClipboard(page, fenced(`function count() {\n${lines}\n}`))
 console.log("Picking a linked syntax token copied the full fenced block without navigating")
 await pick()
+const original = await picker.evaluateHandle((el) => el)
+await pick()
+assert.equal(await original.evaluate((el) => el.isConnected), false)
+await original.dispose()
+assert.equal(await picker.count(), 1)
 await page.keyboard.press("ArrowDown")
 await page.keyboard.press("Enter")
 await picker.waitFor({ state: "detached" })
@@ -219,8 +263,10 @@ const writes = await full.countClipboardWrites()
 await full.activate("convert")
 assert.equal(await full.status("warning"), "Copied, but couldn’t save the preview.")
 assert.equal(await writes(), 1)
+const unsavedPreview = await full.text("pre")
 await full.close()
 const unsaved = await checkPage("Evening")
+assert.equal(unsavedPreview, unsaved)
 await worker.evaluate(() => chrome.storage.local.remove("fill"))
 console.log("Storage quota failed visibly after exactly one successful copy")
 
@@ -229,6 +275,9 @@ assert.equal(await notice.count(), 0)
 await keys("ctrl+shift+y")
 await expectNotice("alert", "No readable content here.")
 // Unlike the two-second success message, an urgent error waits for user input.
+await page.evaluate(() => {
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+})
 await Bun.sleep(2300)
 assert.equal(await notice.count(), 1)
 await page.keyboard.press("Escape")

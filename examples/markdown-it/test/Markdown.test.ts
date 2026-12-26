@@ -79,6 +79,15 @@ test("a picked pre preserves syntax tokens as code, including linked identifiers
   expect(picked(document, "pre").markdown).toBe("```python\ndef f():\n\n    return value  \n```")
 })
 
+test("picking code omits script and style text without modifying the live block", () => {
+  const document = fixture("<pre>first<script>hidden()</script>\n<style>body {}</style>last</pre>")
+  const before = document.body.innerHTML
+  const code = "```\nfirst\nlast\n```"
+  expect(picked(document, "pre").markdown).toBe(code)
+  expect(page(document).markdown).toBe(source + code)
+  expect(document.body.innerHTML).toBe(before)
+})
+
 test("bare pre blocks fence both page and element copies around indented backticks", () => {
   const code = "  first\n\n   ```\n\tlast"
   const document = fixture(`<pre>${code}</pre>`)
@@ -108,6 +117,17 @@ test("empty clips and lost selections fail before metadata can hide the problem"
     Effect.runSync(Effect.flip(convert(document, { kind: "selection", range: null }, capturedAt)))
       .reason,
   ).toBe("NoSelection")
+})
+
+test("a document without a body fails with a typed conversion error", () => {
+  const document = fixture("<p>Gone</p>")
+  document.body.remove()
+  expect(
+    Effect.runSync(Effect.flip(convert(document, { kind: "page" }, capturedAt))),
+  ).toMatchObject({
+    _tag: "ConversionError",
+    reason: "Unreadable",
+  })
 })
 
 test("download names are a single bounded filename with a safe fallback", () => {

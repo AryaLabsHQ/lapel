@@ -2,7 +2,7 @@ import { afterEach, expect, mock, test } from "bun:test"
 import { Effect, Schema } from "effect"
 import { Bindings, discover } from "../../src/binding.ts"
 import { Clipboard, ClipboardError } from "../../src/chrome/clipboard.ts"
-import { ContentScript } from "../../src/chrome/index.ts"
+import { legacyScript as ContentScript } from "../../src/chrome/script.ts"
 import { Extension } from "../../src/index.ts"
 import { plan } from "../../src/plan.ts"
 

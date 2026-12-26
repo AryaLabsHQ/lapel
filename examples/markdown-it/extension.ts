@@ -1,9 +1,7 @@
 import { Effect } from "effect"
 import { Extension } from "lapel"
 import * as Chrome from "lapel/chrome"
-import { command } from "./src/Contracts.ts"
-import { CopyPage, CopySelection } from "./src/Page.ts"
-import { Panel } from "./src/popup/Panel.ts"
+import { Page, Panel, Shortcut } from "./src/Resources.ts"
 
 export default Extension.make(
   "MarkdownIt",
@@ -14,30 +12,20 @@ export default Extension.make(
     description: "Copy a page, selection or element as Markdown and save the latest clip.",
   },
   Effect.gen(function* () {
-    yield* Chrome.Command(
-      command,
-      {
-        description: "Copy page as Markdown",
-        shortcut: { default: "Ctrl+Shift+Y", mac: "Command+Shift+M" },
-      },
-      CopyPage,
-    )
+    yield* Shortcut
+
     yield* Chrome.ContextMenu(
       "copy-page-as-markdown",
-      {
-        title: "Copy Page as Markdown",
-        contexts: ["page", "frame"],
-      },
-      CopyPage,
+      { title: "Copy Page as Markdown", contexts: ["page", "frame"] },
+      Page.CopyPage,
     )
+
     yield* Chrome.ContextMenu(
       "copy-selection-as-markdown",
-      {
-        title: "Copy Selection as Markdown",
-        contexts: ["selection"],
-      },
-      CopySelection,
+      { title: "Copy Selection as Markdown", contexts: ["selection"] },
+      Page.CopySelection,
     )
+
     yield* Panel
   }),
 )

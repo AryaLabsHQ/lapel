@@ -26,15 +26,17 @@ const boilerplate = [
   '[role="complementary"]',
 ].join(",")
 
+// Turndown's remove rules can't filter text read directly by the PRE rule.
+function stripNonContent<T extends ParentNode>(copy: T) {
+  for (const node of copy.querySelectorAll("script,style,noscript,iframe")) node.remove()
+  return copy
+}
+
 function mainContent(document: Document, scratch: Document) {
   // Prune the detached copy before scoring. Script text and hidden templates
   // can otherwise outrank the visible article, or leak into the body fallback.
-  const copy = scratch.importNode(document.body, true)
-  for (const node of copy.querySelectorAll(
-    'script,style,noscript,iframe,[hidden],[aria-hidden="true"]',
-  )) {
-    node.remove()
-  }
+  const copy = stripNonContent(scratch.importNode(document.body, true))
+  for (const node of copy.querySelectorAll('[hidden],[aria-hidden="true"]')) node.remove()
   for (const node of copy.querySelectorAll<HTMLElement>("[style]")) {
     const { display, visibility, contentVisibility } = node.style
     if (display === "none" || visibility === "hidden" || contentVisibility === "hidden")
@@ -106,12 +108,14 @@ function fragment(document: Document, source: Source) {
     case "page":
       return mainContent(document, scratch)
     case "selection":
-      return source.range && !source.range.collapsed ? selection(scratch, source.range) : null
+      return source.range && !source.range.collapsed
+        ? stripNonContent(selection(scratch, source.range))
+        : null
     case "element": {
       // Turndown converts children. Include the selected element's own heading, link, etc.
       const wrapper = scratch.createDocumentFragment()
       wrapper.appendChild(scratch.importNode(source.element, true))
-      return wrapper
+      return stripNonContent(wrapper)
     }
   }
 }
@@ -132,7 +136,6 @@ export const convert = (document: Document, source: Source, capturedAt: number) 
           hr: "---",
         })
         converter.addRule("preformatted", { filter: "pre", replacement: fencedCode })
-        converter.remove(["script", "style", "noscript", "iframe"])
         return converter.turndown(node).trim()
       },
       catch: () => new ConversionError({ reason: "Unreadable" }),

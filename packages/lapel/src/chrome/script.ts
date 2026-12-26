@@ -2,13 +2,14 @@ import { Effect } from "effect"
 import * as Action from "../action.ts"
 import { make, PlanError, Registry, type Resource, validId } from "../resource.ts"
 import type { ScriptRegistration } from "./manifest.ts"
-export interface ContentScriptProps {
+
+interface ScriptLocation {
   readonly entry: string
   readonly injection: "on-demand"
   readonly world: "isolated"
 }
 
-function scriptResource(id: string, props: ContentScriptProps) {
+function scriptResource(id: string, props: ScriptLocation) {
   const host: Resource<ScriptRegistration> = make(
     "Chrome.ContentScript",
     id,
@@ -33,32 +34,19 @@ function scriptResource(id: string, props: ContentScriptProps) {
   return host
 }
 
-export function legacyScript(id: string, props: ContentScriptProps) {
+export function legacyScript(id: string, props: ScriptLocation) {
   const host = scriptResource(id, props)
   return Object.assign(host, { action: Action.on(host), contract: Action.contract(host) })
 }
 
-export function tableScript<const D extends Action.Definitions>(
-  id: string,
-  props: ContentScriptProps & { readonly actions: D },
-) {
-  return Action.methods(scriptResource(id, props), props.actions)
+export interface ContentScriptProps<D extends Action.Definitions = Action.Definitions>
+  extends ScriptLocation {
+  readonly actions: D
 }
 
-// The original Markdown example still uses named action exports.
 export function ContentScript<const D extends Action.Definitions>(
   id: string,
-  props: ContentScriptProps & { readonly actions: D },
-): ReturnType<typeof Action.methods<D>>
-export function ContentScript(
-  id: string,
-  props: ContentScriptProps,
-): ReturnType<typeof legacyScript>
-export function ContentScript(
-  id: string,
-  props: ContentScriptProps & { readonly actions?: Action.Definitions },
+  props: ContentScriptProps<D>,
 ) {
-  return props.actions
-    ? tableScript(id, { ...props, actions: props.actions })
-    : legacyScript(id, props)
+  return Action.methods(scriptResource(id, props), props.actions)
 }

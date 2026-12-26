@@ -2,12 +2,12 @@ import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { Bindings, discover, resolve } from "../../src/binding.ts"
 import { Clipboard } from "../../src/chrome/clipboard.ts"
-import { ContentUI } from "../../src/chrome/ui.ts"
+import { ContentUI, mountBinding } from "../../src/chrome/ui.ts"
 import { createRegistry, Registry } from "../../src/resource.ts"
 
 test("ContentUI plans without a DOM or extra permissions and rejects popup use", () => {
   const graph = createRegistry("Demo")
-  const ui = ContentUI("Panel")
+  const ui = mountBinding("Panel")
   const plan = (host: "content" | "popup") =>
     Effect.runSync(discover("Show", host, ui).pipe(Effect.provideService(Registry, graph)))
   expect(plan("content")).toEqual(["ContentUI/Panel"])

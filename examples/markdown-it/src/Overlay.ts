@@ -1,10 +1,10 @@
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import * as Chrome from "lapel/chrome"
 
 function label(root: ShadowRoot, kind: "picker" | "notice", urgent = false) {
   root.host.setAttribute("data-markdown-it", kind)
-  const status = document.createElement("div")
-  const dark = window.matchMedia("(prefers-color-scheme: dark)").matches
+  const status = root.ownerDocument.createElement("div")
+  const dark = root.ownerDocument.defaultView?.matchMedia("(prefers-color-scheme: dark)").matches
   status.setAttribute("role", urgent ? "alert" : "status")
   status.style.cssText = `
     all: initial; color-scheme: light dark; pointer-events: none;
@@ -20,23 +20,25 @@ function label(root: ShadowRoot, kind: "picker" | "notice", urgent = false) {
   return status
 }
 
-export const notification = Effect.gen(function* () {
-  const mount = yield* Chrome.ContentUI("Notice")
-  return (message: string, urgent = false) =>
-    mount(({ root, signal, dismiss }) =>
-      Effect.gen(function* () {
-        const status = label(root, "notice", urgent)
-        status.textContent = message
-        if (urgent) {
-          document.addEventListener("keydown", dismiss, { signal, capture: true })
-          document.addEventListener("pointerdown", dismiss, { signal, capture: true })
-        } else {
-          yield* Effect.forkScoped(
-            Effect.sleep("2 seconds").pipe(Effect.andThen(Effect.sync(dismiss))),
-          )
+export const Notice = Chrome.ContentUI("Notice", {
+  payload: Schema.Struct({ text: Schema.String, urgent: Schema.Boolean }),
+  uses: { doc: Chrome.document },
+  run: ({ doc }, session, { text, urgent }) =>
+    Effect.gen(function* () {
+      const status = label(session.root, "notice", urgent)
+      status.textContent = text
+      if (urgent) {
+        const options = { signal: session.signal, capture: true }
+        const dismiss = (event: Event) => {
+          if (event.isTrusted) session.dismiss()
         }
-      }),
-    )
+        doc.addEventListener("keydown", dismiss, options)
+        doc.addEventListener("pointerdown", dismiss, options)
+      }
+      session.ready()
+      if (urgent) yield* Effect.never
+      else yield* Effect.sleep("2 seconds")
+    }),
 })
 
 function eligible(target: EventTarget | null): target is Element {
@@ -62,8 +64,13 @@ function pickTarget(target: EventTarget | null) {
 
 const instructions = "Click to copy, or use ↑ ↓ and Enter. Esc cancels."
 
-export function pick({ root }: Chrome.ContentUISession) {
+export function pick({ root, signal, ready }: Chrome.ContentUISession, document: Document) {
   return Effect.callback<Element | null>((resume) => {
+    const window = document.defaultView
+    if (!window) {
+      resume(Effect.die(new Error("No live document")))
+      return
+    }
     const status = label(root, "picker")
     status.textContent = instructions
     const highlight = document.createElement("div")
@@ -103,6 +110,7 @@ export function pick({ root }: Chrome.ContentUISession) {
 
     // Stop intercepting the page before starting the clipboard effect.
     const events = new AbortController()
+    signal.addEventListener("abort", () => events.abort(), { once: true })
     const options = { signal: events.signal, capture: true }
     function finish(element: Element | null) {
       events.abort()
@@ -154,6 +162,6 @@ export function pick({ root }: Chrome.ContentUISession) {
     )
     window.addEventListener("scroll", position, options)
     window.addEventListener("resize", position, options)
-    return Effect.sync(() => events.abort())
+    ready()
   })
 }

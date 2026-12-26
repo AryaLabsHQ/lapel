@@ -36,6 +36,14 @@ async function bundle(files: Map<string, string>, file: string, source: string, 
     entrypoints: [entry],
     files: { [entry]: source },
     target: "browser",
+    // Effect UI selects its development and hot-reload hooks by import condition.
+    conditions: ["production"],
+    define: {
+      "process.env.NODE_ENV": JSON.stringify("production"),
+      ...(scriptId === undefined
+        ? {}
+        : { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) }),
+    },
     minify: true,
     metafile: true,
     ...(scriptId === undefined
@@ -43,7 +51,6 @@ async function bundle(files: Map<string, string>, file: string, source: string, 
       : {
           format: "iife" as const,
           // Chrome injects a classic script. Guard even the imported modules' initializers.
-          define: { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) },
           banner: `{const key = Symbol.for(${JSON.stringify(`lapel:loaded:${scriptId}`)}); if (!globalThis[key]) {`,
           footer: "globalThis[key] = true; }}",
         }),
@@ -77,14 +84,20 @@ async function compile(graph: Plan) {
     await bundle(files, script.file, contentEntry(script), script.id)
   }
   if (graph.popup) {
-    const { entry, exportName, title, bindings } = graph.popup
+    const { entry, exportName, title, bindings, styles } = graph.popup
+    const native = exportName === "default"
+    const captureTab = graph.bindings.some((edge) => edge.operation === "document-rpc")
+    const css = styles?.map((style) => `import ${JSON.stringify(fileURLToPath(style))}`).join("\n")
+    const setup = native ? "setupPanel(panel)" : "panel.setup"
     await bundle(
       files,
       "popup.js",
       `
+      ${css ?? ""}
+      ${native ? 'import { setupPanel } from "../browser/panel.ts"' : ""}
       import { installPopup } from "../browser/popup.ts"
       import { ${exportName} as panel } from ${JSON.stringify(fileURLToPath(entry))}
-      installPopup(panel.setup, ${JSON.stringify(bindings)})
+      installPopup(${setup}, ${JSON.stringify(bindings)}${native ? `, ${captureTab}` : ""})
     `,
     )
     files.set(

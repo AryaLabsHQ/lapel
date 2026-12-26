@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect"
+import { resolve } from "../../src/binding.ts"
 import * as Chrome from "../../src/chrome/index.ts"
 import { Popup } from "../../src/chrome/popup.ts"
-import { Binding } from "../../src/index.ts"
 import { Page } from "./contract.ts"
 
 const Counter = Chrome.Storage("count", {
@@ -14,7 +14,7 @@ export const Panel = Popup(
   "Panel",
   { entry: import.meta.url, title: "Runtime" },
   Effect.gen(function* () {
-    const { read, copy, get, set } = yield* Binding.resolve(
+    const { read, copy, get, set } = yield* resolve(
       { read: Page.Read, copy: Chrome.Clipboard.write, get: Counter.read, set: Counter.write },
       "popup",
     )
