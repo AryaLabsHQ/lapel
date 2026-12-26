@@ -6,6 +6,7 @@ import { validId } from "../resource.ts"
 import { ChromeFixture } from "../testing.ts"
 import { TestRef } from "./protocol.ts"
 import { sourceRevision } from "./revision.ts"
+import { watchParent } from "./worker.ts"
 
 const Task = Schema.Struct({
   entry: Schema.String,
@@ -16,12 +17,7 @@ const Task = Schema.Struct({
   layer: Schema.Literals(["story", "scene", "play"]),
 })
 
-const disconnected = () => process.exit(1)
-
 async function waitForTask() {
-  // A waiting worker has no project imports. Never leave it running after dev exits.
-  process.once("disconnect", disconnected)
-  if (!process.connected) disconnected()
   const request = new Promise<unknown>((resolve) => process.once("message", resolve))
   await Promise.all([
     import("effect/ui/html/testing"),
@@ -47,6 +43,7 @@ const Catalog = Schema.Array(
   ]),
 )
 
+using _parent = watchParent()
 const task = process.argv[2] === "--standby" ? await waitForTask() : null
 const path = task ? join(dirname(task.entry), "lapel.tests.ts") : process.argv[2]
 const id = task?.id ?? process.argv[3]
@@ -90,4 +87,3 @@ else {
   }
   process.send(results)
 }
-if (task) process.off("disconnect", disconnected)

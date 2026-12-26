@@ -9,6 +9,7 @@ import { load } from "./load.ts"
 import { Diagnostic, DiagnosticFields } from "./protocol.ts"
 import { assertInputs, snapshot, sourceRevision } from "./revision.ts"
 import { testRefs } from "./tests.ts"
+import { watchParent } from "./worker.ts"
 
 function planDiagnostic(entry: string, error: unknown) {
   const source = basename(entry)
@@ -109,6 +110,7 @@ async function report(command: string, entry: string, arg?: string) {
 
 const [command, entry, arg] = process.argv.slice(2)
 if (process.send && command && entry) {
+  using _parent = watchParent()
   try {
     process.send(await report(command, entry, arg))
   } catch (cause) {

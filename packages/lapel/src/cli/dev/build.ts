@@ -7,7 +7,9 @@ import { inspect } from "../discovery.ts"
 import { load } from "../load.ts"
 import { assertInputs, digest, snapshot } from "../revision.ts"
 import { testRefs } from "../tests.ts"
+import { watchParent } from "../worker.ts"
 
+using _parent = watchParent()
 const [entry, outdir, devRevision] = process.argv.slice(2)
 if (!entry || !outdir || !devRevision) throw new Error("Missing development build arguments")
 await Effect.runPromise(
