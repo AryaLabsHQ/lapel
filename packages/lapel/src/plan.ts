@@ -11,6 +11,13 @@ export interface CommandPlan {
   readonly file: string
 }
 
+export type MenuContext = "page" | "frame" | "selection"
+
+export interface MenuPlan extends CommandPlan {
+  readonly title: string
+  readonly contexts: readonly [MenuContext, ...MenuContext[]]
+}
+
 export interface ActionPlan {
   readonly id: string
   readonly exportName: string
@@ -32,6 +39,7 @@ export interface Edge {
 
 export interface Plan {
   readonly manifest: chrome.runtime.ManifestV3
+  readonly menus: readonly MenuPlan[]
   readonly commands: readonly CommandPlan[]
   readonly scripts: readonly ScriptPlan[]
   readonly permissions: Readonly<Record<string, readonly string[]>>
@@ -98,6 +106,7 @@ export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = 
       message: "Content script filenames must be unique ignoring case",
     })
   }
+  const menus = [...graph.menus.values()].sort((a, b) => compare(a.name, b.name))
   const commands = [...graph.commands.values()]
     .map((c) => c.route)
     .sort((a, b) => compare(a.name, b.name))
@@ -110,5 +119,5 @@ export const plan: (definition: Definition) => Effect.Effect<Plan, PlanError> = 
     (a, b) => compare(a.from, b.from) || compare(a.operation, b.operation) || compare(a.to, b.to),
   )
   const resources = [...graph.nodes].map(([id, { type }]) => ({ id, type })).sort(byId)
-  return { manifest, scripts, commands, resources, permissions, bindings } satisfies Plan
+  return { manifest, scripts, commands, menus, resources, permissions, bindings } satisfies Plan
 })

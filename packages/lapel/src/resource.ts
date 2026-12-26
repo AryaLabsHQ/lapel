@@ -1,6 +1,6 @@
 import { Context, Data, Effect, Effectable } from "effect"
 import type { CommandRegistration, ScriptRegistration } from "./chrome/manifest.ts"
-import type { Edge } from "./plan.ts"
+import type { Edge, MenuPlan } from "./plan.ts"
 
 export class PlanError extends Data.TaggedError("PlanError")<{
   readonly message: string
@@ -19,6 +19,7 @@ export const createRegistry = (namespace: string) => ({
   namespace,
   nodes: new Map<string, Node>(),
   resolving: new Set<string>(),
+  menus: new Map<string, MenuPlan>(),
   commands: new Map<string, CommandRegistration>(),
   scripts: new Map<string, ScriptRegistration>(),
   permissions: new Map<chrome.runtime.ManifestPermission, Set<string>>(),

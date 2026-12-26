@@ -104,3 +104,23 @@ test("host restrictions and duplicate capability owners fail before entry loadin
   )
   expect((await failing(duplicate)).message).toContain("Duplicate resource Graph/Store")
 })
+
+test("menu-only extensions charge permissions to each route without requiring commands", async () => {
+  const menu = Chrome.ContextMenu("copy", { title: "Copy", contexts: ["selection", "frame"] }, Save)
+  const graph = await Effect.runPromise(plan(extension(menu)))
+  expect(graph.manifest.commands).toBeUndefined()
+  expect(graph.manifest.background?.service_worker).toBe("worker.js")
+  expect(graph.manifest.permissions).toEqual(["activeTab", "contextMenus", "scripting", "storage"])
+  expect(graph.permissions.contextMenus).toEqual(["copy → invoke → Page/Save"])
+  expect(graph.menus).toEqual([
+    {
+      name: "copy",
+      title: "Copy",
+      contexts: ["selection", "frame"],
+      action: "Page/Save",
+      file: "content/Page.js",
+    },
+  ])
+  const invalid = Chrome.ContextMenu("bad", { title: "", contexts: ["frame"] }, Save)
+  expect((await failing(invalid)).message).toContain("Invalid context menu")
+})

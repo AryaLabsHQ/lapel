@@ -47,6 +47,7 @@ function browser({
         ...sender,
         onMessage: { addListener: (handle: Receiver) => receivers.push(handle) },
       },
+      action: { setBadgeText: async () => {} },
       commands: { onCommand: { addListener: (handle: Shortcut) => commands.push(handle) } },
       scripting,
       tabs,
@@ -71,7 +72,7 @@ test("commands inject into the supplied tab and address only the injected docume
   await sent.promise
   expect(executeScript).toHaveBeenCalledTimes(1)
   expect(executeScript).toHaveBeenCalledWith({
-    target: { tabId: 42 },
+    target: { tabId: 42, frameIds: [0] },
     files: [route.file],
     world: "ISOLATED",
   })
@@ -209,4 +210,64 @@ test("a thrown or dying endpoint returns a sanitized defect", async () => {
       message: "Content action failed unexpectedly",
     })
   }
+})
+
+test("menus are installed only on install/update and honor the clicked frame", async () => {
+  const finished = Promise.withResolvers<void>()
+  const { executeScript, sendMessage } = browser({
+    executeScript: async () => [{ frameId: 17, documentId: "child" }],
+    sendMessage: async () => ({ _tag: "Success", value: null }),
+  })
+  const events: string[] = []
+  const create = mock((_props: unknown, complete: () => void) => {
+    events.push("create")
+    complete()
+  })
+  type Click = (info: Partial<chrome.contextMenus.OnClickData>, tab: { id: number }) => void
+  let click: Click | undefined
+  let install: (() => void) | undefined
+  const badge = mock(async () => {
+    finished.resolve()
+  })
+  Object.assign(chrome, {
+    runtime: {
+      onInstalled: {
+        addListener: (listener: () => void) => {
+          install = listener
+        },
+      },
+    },
+    contextMenus: {
+      onClicked: {
+        addListener: (listener: Click) => {
+          click = listener
+        },
+      },
+      removeAll: (complete: () => void) => {
+        events.push("remove")
+        complete()
+      },
+      create,
+    },
+    action: { setBadgeText: badge },
+  })
+  installWorker([], [{ ...route, title: "Copy", contexts: ["frame", "selection"] }])
+  if (!click || !install) throw new Error("Missing menu listeners")
+  expect(events).toEqual([])
+  install()
+  expect(events).toEqual(["remove", "create"])
+  expect(create.mock.calls[0]?.[0]).toEqual({
+    id: route.name,
+    title: "Copy",
+    contexts: ["frame", "selection"],
+  })
+  click({ menuItemId: route.name, frameId: 17 }, { id: 42 })
+  await finished.promise
+  expect(executeScript).toHaveBeenCalledWith({
+    target: { tabId: 42, frameIds: [17] },
+    files: [route.file],
+    world: "ISOLATED",
+  })
+  expect(sendMessage).toHaveBeenCalledWith(42, request, { documentId: "child" })
+  expect(badge).toHaveBeenCalledWith({ tabId: 42, text: "" })
 })

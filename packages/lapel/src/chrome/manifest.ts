@@ -74,8 +74,9 @@ export const manifestFor = Effect.fn("Lapel.manifest")(function* (
     name: metadata.name,
     version: metadata.version,
     ...(metadata.description !== undefined && { description: metadata.description }),
-    ...(graph.commands.size > 0 && {
-      commands,
+    ...(graph.commands.size > 0 && { commands }),
+    ...((graph.commands.size > 0 || graph.menus.size > 0) && {
+      action: {},
       background: { service_worker: "worker.js", type: "module" },
     }),
     permissions: [...graph.permissions.keys()].sort(),

@@ -59,7 +59,7 @@ async function compile(graph: Plan) {
   if (workerFile) {
     const worker = `
       import { installWorker } from "../browser/worker.ts"
-      installWorker(${JSON.stringify(graph.commands)})
+      installWorker(${JSON.stringify(graph.commands)}, ${JSON.stringify(graph.menus)})
     `
     files.set(workerFile, await bundle(workerFile, worker))
   }

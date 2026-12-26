@@ -25,21 +25,34 @@ export const dispatchContent = Effect.fn("Lapel.dispatchContent")(function* (
   tabId: number | undefined,
   { action, file }: Pick<CommandPlan, "action" | "file">,
   payload: Schema.Json,
+  frameId = 0,
 ) {
   if (tabId === undefined || tabId < 0 || !Number.isInteger(tabId)) {
     return yield* new TransportError({ action, stage: "tab" })
   }
 
+  if (!Number.isInteger(frameId) || frameId < 0) {
+    return yield* new TransportError({ action, stage: "document" })
+  }
   const request = yield* Request.makeEffect({ action, payload }).pipe(
     Effect.mapError((cause) => new TransportError({ action, stage: "request", cause })),
   )
   const [injected] = yield* Effect.tryPromise({
     try: () =>
-      chrome.scripting.executeScript({ target: { tabId }, files: [file], world: "ISOLATED" }),
+      chrome.scripting.executeScript({
+        target: { tabId, frameIds: [frameId] },
+        files: [file],
+        world: "ISOLATED",
+      }),
     catch: (cause) => new TransportError({ action, stage: "inject", cause }),
   })
   // A tab or frame ID can survive navigation. Never fall back to either address.
-  if (injected?.frameId !== 0 || typeof injected.documentId !== "string" || !injected.documentId) {
+  if (
+    !injected ||
+    injected.frameId !== frameId ||
+    typeof injected.documentId !== "string" ||
+    !injected.documentId
+  ) {
     return yield* new TransportError({ action, stage: "document" })
   }
 

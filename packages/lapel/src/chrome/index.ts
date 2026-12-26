@@ -1,6 +1,7 @@
 import { Effect, type Schema } from "effect"
 import * as Action from "../action.ts"
 import * as Binding from "../binding.ts"
+import type { MenuPlan } from "../plan.ts"
 import { make, PlanError, Registry, type Resource, validId } from "../resource.ts"
 import type { CommandProps, ScriptRegistration } from "./manifest.ts"
 
@@ -51,6 +52,34 @@ export const Command = (name: string, props: CommandProps, action: CommandAction
       const route = { name, action: target.id, file: target.file }
       yield* Binding.link(name, "invoke", target.id, ["activeTab", "scripting"])
       graph.commands.set(name, { route, props })
+      return { name }
+    }),
+  )
+
+export type ContextMenuProps = Pick<MenuPlan, "title" | "contexts">
+
+export const ContextMenu = (
+  name: string,
+  { title, contexts }: ContextMenuProps,
+  action: CommandAction,
+) =>
+  make(
+    "Chrome.ContextMenu",
+    name,
+    Effect.gen(function* () {
+      if (
+        !validId(name) ||
+        !title.trim() ||
+        !contexts.length ||
+        new Set(contexts).size !== contexts.length ||
+        contexts.some((context) => !["page", "frame", "selection"].includes(context))
+      ) {
+        return yield* new PlanError({ message: `Invalid context menu: ${name}` })
+      }
+      const graph = yield* Registry
+      const target = yield* action
+      yield* Binding.link(name, "invoke", target.id, ["activeTab", "scripting", "contextMenus"])
+      graph.menus.set(name, { name, title, contexts, action: target.id, file: target.file })
       return { name }
     }),
   )
