@@ -1,13 +1,16 @@
 import { dirname, join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Console, Effect, Schema } from "effect"
-import { Argument, CliError, Command, Flag } from "effect/cli"
+import { Cause, Console, Effect, Option } from "effect"
+import { Argument, CliConfig, CliError, CliOutput, Command, Flag } from "effect/cli"
 import { version } from "../../package.json" with { type: "json" }
 import { BuildError, build, type Plan, plan } from "../build/index.ts"
-import * as Extension from "../extension.ts"
 import { archive } from "./archive.ts"
+import { workdir } from "./cache.ts"
 import { create } from "./create.ts"
+import { load } from "./load.ts"
+import { Diagnostic } from "./protocol.ts"
+import { emit, failure, projectReport, report, required, validatedCatalog } from "./report.ts"
+import { sourceRevision } from "./revision.ts"
 
 const entry = Argument.String("entry").pipe(
   Argument.withDefault("extension.ts"),
@@ -21,36 +24,12 @@ const output = {
   ),
 }
 
-const isDefinition = Schema.is(
-  Schema.Struct({
-    id: Schema.String,
-    source: Schema.optionalKey(Schema.String),
-    metadata: Schema.Struct({ name: Schema.String, version: Schema.String }),
-    roots: Schema.declare((value): value is Extension.Definition["roots"] =>
-      Effect.isEffect(value),
-    ),
-  }),
-)
-
 function diagnostic(cause: unknown) {
   if (cause instanceof CliError.UserError) return cause
   if (cause instanceof BuildError && cause.cause instanceof AggregateError) {
     return new CliError.UserError({ cause, userMessage: cause.cause.errors.join("\n") })
   }
   return new CliError.UserError({ cause })
-}
-
-function load(path: string) {
-  return Effect.tryPromise({
-    try: async () => {
-      const url = pathToFileURL(resolve(path)).href
-      const { default: extension } = await import(url)
-      if (!isDefinition(extension)) throw new Error("Expected a default export from Extension.make")
-      return extension.source === undefined ? Extension.at(extension, url) : extension
-    },
-    catch: (cause) =>
-      new CliError.UserError({ cause, userMessage: `Cannot load ${path}. ${cause}` }),
-  })
 }
 
 function describe(graph: Plan) {
@@ -64,21 +43,118 @@ function describe(graph: Plan) {
   ].join("\n")
 }
 
+const json = Flag.Boolean("json").pipe(
+  Flag.withDefault(false),
+  Flag.withDescription("Emit machine-readable JSON"),
+)
+const id = Flag.String("id").pipe(
+  Flag.withDescription("Reachable resource ID, such as Panel/CopyPage"),
+)
+const api = Command.make(
+  "api",
+  {
+    symbol: Argument.String("symbol").pipe(Argument.optional),
+    json,
+  },
+  ({ symbol, json }) =>
+    report("api", json, async () => {
+      const { api } = await import("./discovery.ts")
+      return api(Option.getOrUndefined(symbol))
+    }),
+).pipe(Command.withDescription("List public APIs or describe a single symbol"))
+
 const inspect = Command.make(
   "inspect",
+  { entry, id: id.pipe(Flag.optional), json },
+  ({ entry, id, json }) =>
+    json || Option.isSome(id)
+      ? report("inspect", json, () =>
+          projectReport("inspect", resolve(entry), Option.getOrUndefined(id)),
+        )
+      : Effect.gen(function* () {
+          const graph = yield* plan(yield* load(entry))
+          yield* Console.log(describe(graph))
+        }).pipe(Effect.mapError(diagnostic)),
+).pipe(Command.withDescription("Explain resources and permissions without writing files"))
+
+const check = Command.make(
+  "check",
   {
     entry,
-    json: Flag.Boolean("json").pipe(
-      Flag.withDefault(false),
-      Flag.withDescription("Print the full plan as JSON"),
-    ),
+    json,
+    changed: Flag.Boolean("changed").pipe(Flag.withDefault(false)),
   },
-  ({ entry, json }) =>
-    Effect.gen(function* () {
-      const graph = yield* plan(yield* load(entry))
-      yield* Console.log(json ? JSON.stringify(graph, null, 2) : describe(graph))
-    }).pipe(Effect.mapError(diagnostic)),
-).pipe(Command.withDescription("Explain resources and permissions without writing files"))
+  ({ entry, json, changed }) =>
+    report("check", json, () =>
+      projectReport("check", resolve(entry), changed ? "changed" : undefined),
+    ),
+).pipe(
+  Command.withDescription(
+    "Validate the plan and compute affected resources since the last successful check",
+  ),
+)
+
+const test = Command.make(
+  "test",
+  {
+    entry,
+    json,
+    id,
+    layer: Flag.Literals("layer", ["story", "scene", "play", "chrome"]),
+  },
+  ({ entry, json, id, layer }) =>
+    report("test", json, async () => {
+      const { runTests } = await import("./tests.ts")
+      const path = resolve(entry)
+      const { revision, tests } = await validatedCatalog(path, { dev: true })
+      const expected = tests.filter((test) => test.id === id && test.layer === layer).length
+      const receipt = await runTests({ entry: path, id, layer, revision })
+      const stale =
+        receipt.stale || receipt.revision !== revision || sourceRevision(path) !== revision
+      return {
+        ...receipt,
+        stale,
+        ok:
+          !stale &&
+          receipt.id === id &&
+          receipt.layer === layer &&
+          receipt.attempted > 0 &&
+          receipt.attempted === expected &&
+          receipt.failed === 0 &&
+          receipt.attempted === receipt.passed,
+      }
+    }),
+).pipe(Command.withDescription("Run tests registered for one resource and one layer"))
+
+const trace = Command.make(
+  "trace",
+  {
+    entry,
+    json,
+    last: Flag.Boolean("last").pipe(Flag.withDefault(false)),
+  },
+  ({ entry, json, last }) =>
+    report("trace", json, async () => {
+      if (!last) throw required("--last")
+      const { lastTrace } = await import("./trace.ts")
+      return lastTrace(resolve(entry))
+    }),
+).pipe(Command.withDescription("Read the most recent trace from the isolated dev session"))
+
+const verify = Command.make(
+  "verify",
+  {
+    entry,
+    json,
+    clean: Flag.Boolean("clean").pipe(Flag.withDefault(false)),
+  },
+  ({ entry, json, clean }) =>
+    report("verify", json, async () => {
+      if (!clean) throw required("--clean")
+      const { verify } = await import("./verify.ts")
+      return verify(resolve(entry))
+    }),
+).pipe(Command.withDescription("Independently verify the extension from a clean build"))
 
 function compile(name: "build" | "zip") {
   return Command.make(name, output, ({ entry, outdir }) =>
@@ -103,44 +179,51 @@ function compile(name: "build" | "zip") {
 const develop = Command.make(
   "dev",
   {
-    ...output,
+    entry,
+    json,
+    outdir: Flag.String("outdir").pipe(Flag.optional),
     headless: Flag.Boolean("headless").pipe(
       Flag.withDefault(false),
       Flag.withDescription("Run Chrome without a window"),
     ),
   },
-  ({ entry, outdir, headless }) =>
+  ({ entry, outdir, headless, json }) =>
     Effect.gen(function* () {
       const { dev } = yield* Effect.promise(() => import("./dev/index.ts"))
       const path = resolve(entry)
-      const dir = resolve(dirname(path), outdir)
-      yield* dev({
-        entry: path,
-        outdir: dir,
-        headless,
-        async rebuild(signal: AbortSignal) {
-          const child = Bun.spawn(
-            [process.execPath, join(import.meta.dir, "lapel.ts"), "build", path, "--outdir", dir],
-            {
-              stdout: "ignore",
-              stderr: "pipe",
-              signal,
-            },
-          )
-          const [status, errors] = await Promise.all([
-            child.exited,
-            new Response(child.stderr).text(),
-          ])
-          if (status !== 0) throw new Error(errors.trim() || `Build exited with status ${status}`)
-        },
+      const dir = yield* Effect.try({
+        try: () =>
+          Option.isSome(outdir)
+            ? resolve(dirname(path), outdir.value)
+            : json
+              ? join(workdir(path), "dev")
+              : join(dirname(path), "dist"),
+        catch: diagnostic,
       })
+      yield* dev({ entry: path, outdir: dir, headless, json }).pipe(
+        Effect.mapError((error) =>
+          json
+            ? new Diagnostic({
+                code: "LAPEL_DEV",
+                phase: "dev",
+                message: error.message,
+                next: "Check for an existing session and the isolated Chrome installation.",
+              })
+            : error,
+        ),
+      )
     }).pipe(Effect.mapError(diagnostic)),
 ).pipe(Command.withDescription("Watch sources and reload a disposable Chrome profile"))
 
 const cli = Command.make("lapel").pipe(
   Command.withSubcommands([
     create,
+    api,
     inspect,
+    check,
+    test,
+    trace,
+    verify,
     compile("build").pipe(Command.withDescription("Build an unpacked Chrome extension")),
     develop,
     compile("zip").pipe(Command.withDescription("Build and package a reproducible ZIP")),
@@ -148,6 +231,21 @@ const cli = Command.make("lapel").pipe(
 )
 
 export function run(args: readonly string[]) {
-  const program = Command.runWith(cli, { version })(args)
-  BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)))
+  const json = args.includes("--json")
+  const [name] = args
+  const command =
+    name && ["api", "inspect", "check", "test", "dev", "trace", "verify"].includes(name)
+      ? name
+      : "lapel"
+  const program = Command.runWith(cli, { version, renderErrors: !json })(args)
+  const handled = json
+    ? program.pipe(
+        Effect.provideService(CliOutput.Presenter, { present: () => Effect.void }),
+        Effect.provideService(CliConfig.CliConfig, { builtIns: [] }),
+        Effect.catchCause((cause) =>
+          emit(command, true, { ok: false, ...failure(Cause.squash(cause)) }),
+        ),
+      )
+    : program
+  BunRuntime.runMain(handled.pipe(Effect.provide(BunServices.layer)))
 }

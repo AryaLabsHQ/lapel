@@ -43,7 +43,7 @@ function scaffold(directory: string) {
     },
   }
   writeFileSync(join(project, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`)
-  writeFileSync(join(project, ".gitignore"), "dist/\n*.zip\nnode_modules/\n")
+  writeFileSync(join(project, ".gitignore"), "dist/\n.lapel/\n*.zip\nnode_modules/\n")
   for (const file of ["css.d.ts", "extension.ts", "page.ts", "resources.ts", "tsconfig.json"]) {
     copyFileSync(join(import.meta.dir, "starter", file), join(project, file))
   }

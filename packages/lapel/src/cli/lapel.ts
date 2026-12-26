@@ -1,4 +1,12 @@
 #!/usr/bin/env bun
-import { run } from "./main.ts"
+import { warmReport } from "./warm.ts"
 
-run(process.argv.slice(2))
+const args = process.argv.slice(2)
+const cached = await warmReport(args)
+if (cached) {
+  if (!cached.ok) process.exitCode = 1
+  console.log(JSON.stringify(cached))
+} else {
+  const { run } = await import("./main.ts")
+  run(args)
+}

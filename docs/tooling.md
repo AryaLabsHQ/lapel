@@ -20,6 +20,8 @@ When adding Lapel to an existing TypeScript project, enable both `strict` and `e
 
 The local binaries are `lapel` and `create-lapel`. Running `bun create-lapel ../page-outline` is equivalent to the create command above. Choose a new or empty destination. Lapel refuses to replace existing work.
 
+When running the repository tests with a populated Bun cache, set `LAPEL_TEST_OFFLINE=1` to keep the standalone starter installation offline.
+
 ## Inspect the plan
 
 `extension.ts` exports the result of `Extension.make` as its default export. Lapel imports this module and evaluates its reachable declarations with your process privileges. Only run these commands on trusted source. Keep module initialization and setup free of side effects. The planner follows `uses` without calling the action handlers.
@@ -29,9 +31,9 @@ bun lapel inspect
 bun lapel inspect --json
 ```
 
-The text report explains which resources request permissions. For the starter, `activeTab` and `scripting` both come from `mark-page → invoke → Page/Mark`. The JSON report includes the manifest, script entry URLs, bindings and permission reasons. Inspect writes no build files.
+The text report explains which resources request permissions. For the starter, `activeTab` and `scripting` both come from `mark-page → invoke → Page/Mark`. The JSON report includes the manifest, project-relative script paths, bindings and permission reasons. Inspect writes no build files. See [Diagnose an extension edit](agent.md) for API lookup, focused inspection, change reports, test layers and traces.
 
-Pass an entry module after any of `inspect`, `build`, `dev` or `zip` to work from another directory. For example, from this repository run `bun lapel inspect examples/shortcut/extension.ts`. The defaults for source watching, `public/` and `dist/` follow the directory containing the entry. For commands that write files, `--outdir` selects an absolute path or a path relative to that directory.
+Pass an entry module after any of `inspect`, `build`, `dev` or `zip` to work from another directory. For example, from this repository run `bun lapel inspect examples/shortcut/extension.ts`. The defaults for source watching, `public/` and `dist/` follow the directory containing the entry. For build, zip and development, `--outdir` selects an absolute path or a path relative to that directory. Machine development (`dev --json`) defaults to `.lapel/dev` to keep generated instrumentation separate from production output.
 
 ## Develop in an isolated browser
 
@@ -46,7 +48,7 @@ Open a regular web page in the new browser window and try the shortcut. Edit the
 
 Each rebuild uses a fresh Bun process. If a build fails or Chrome rejects the extension, Lapel reports the error and watches for the next edit, even on the first load. Successful reloads preserve the extension ID and storage.
 
-Lapel watches the entry directory and its descendants. It skips dependencies, Git and Lapel work files, and the output directory even when its parent is a symbolic link. Restart development after editing an imported file outside that tree.
+Lapel checks source content, including public files and literal relative imports outside the entry directory. See [development sessions](dev.md) for the browser lifecycle and [source tracking](agent.md#read-the-change-report) for exclusions.
 
 Use `--headless` for an unattended browser. Development enables the Chromium sandbox in both modes. Closing the browser or pressing Ctrl+C ends the session and discards its temporary profile. Your normal Chrome profile stays separate.
 

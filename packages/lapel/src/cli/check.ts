@@ -1,0 +1,182 @@
+import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
+import { Schema } from "effect"
+import { workdir } from "./cache.ts"
+import type { Status } from "./dev/ipc.ts"
+import { schemaVersion, TestRef, validateResources } from "./protocol.ts"
+import { digest, snapshot } from "./revision.ts"
+
+const Node = Schema.Struct({
+  id: Schema.String,
+  definition: Schema.optionalKey(Schema.String),
+  implementation: Schema.optionalKey(Schema.String),
+  uses: Schema.Array(Schema.String),
+  permissions: Schema.Array(Schema.String),
+})
+
+export const Inspection = Schema.Struct({
+  ok: Schema.Literal(true),
+  revision: Schema.String,
+  nodes: Schema.Array(
+    Schema.Struct({ ...Node.fields, uses: Schema.Array(Schema.Struct({ id: Schema.String })) }),
+  ),
+  permissions: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  tests: Schema.Array(TestRef),
+})
+export type Inspection = typeof Inspection.Type
+
+const Baseline = Schema.Struct({
+  version: Schema.Literal(schemaVersion),
+  revision: Schema.String,
+  files: Schema.Record(Schema.String, Schema.String),
+  nodes: Schema.Array(Node),
+  permissions: Schema.Array(Schema.String),
+  tests: Schema.Array(TestRef),
+})
+
+type Baseline = typeof Baseline.Type
+const decode = Schema.decodeUnknownSync(Baseline)
+
+function previous(path: string) {
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return null
+  try {
+    return decode(JSON.parse(readFileSync(path, "utf8")))
+  } catch {
+    // Discard an unreadable baseline. Report the entire plan, never "no changes".
+    return null
+  }
+}
+
+function unique(items: readonly string[]) {
+  return [...new Set(items)].sort()
+}
+
+function impact(before: Baseline | null, after: Baseline) {
+  const files = before?.files ?? {}
+  const changed = unique([...Object.keys(files), ...Object.keys(after.files)]).filter(
+    (path) => files[path] !== after.files[path],
+  )
+  // Use both graphs. A removed action still affects its former callers and tests.
+  const nodes = [...(before?.nodes ?? []), ...after.nodes]
+  const tests = [...(before?.tests ?? []), ...after.tests]
+  const ids = new Set<string>()
+  const unknown =
+    !before ||
+    changed.some((path) => {
+      const owners = nodes.filter(
+        (node) => node.definition === path || node.implementation === path,
+      )
+      const suites = tests.filter((test) => test.file === path)
+      for (const owner of [...owners, ...suites]) ids.add(owner.id)
+      return owners.length + suites.length === 0
+    })
+  const old = new Map(before?.nodes.map((node) => [node.id, node]))
+  const current = new Map(after.nodes.map((node) => [node.id, node]))
+  for (const node of nodes) {
+    if (unknown || JSON.stringify(old.get(node.id)) !== JSON.stringify(current.get(node.id)))
+      ids.add(node.id)
+  }
+  // Reverse edges transitively, including cycles from a previous tool version.
+  const callers = new Map<string, Set<string>>()
+  for (const node of nodes) {
+    for (const id of node.uses) {
+      const parents = callers.get(id) ?? new Set()
+      parents.add(node.id)
+      callers.set(id, parents)
+    }
+  }
+  for (const id of ids) for (const caller of callers.get(id) ?? []) ids.add(caller)
+  const added = after.permissions.filter((name) => !before?.permissions.includes(name))
+  const removed = before?.permissions.filter((name) => !after.permissions.includes(name)) ?? []
+  return {
+    baseline: before?.revision ?? null,
+    changed,
+    affected: {
+      ids: [...ids].sort(),
+      tests: after.tests.filter((test) => unknown || ids.has(test.id)),
+      permissions: unique([
+        ...added,
+        ...removed,
+        ...nodes.filter((node) => ids.has(node.id)).flatMap((node) => node.permissions),
+      ]),
+    },
+    permissions: { added, removed },
+  }
+}
+
+interface CheckOptions {
+  readonly entry: string
+  readonly incremental: boolean
+  readonly source: ReturnType<typeof snapshot>
+  readonly inspection: Inspection
+  readonly session: typeof Status.Type | null
+  readonly origin: "dev" | "fresh"
+}
+
+export function fastCheck(
+  entry: string,
+  outdir: string,
+  inspection: Inspection | null,
+  session: typeof Status.Type,
+) {
+  if (
+    !inspection ||
+    session.stale ||
+    session.loaded !== inspection.revision ||
+    session.built !== inspection.revision ||
+    session.source !== inspection.revision
+  )
+    return null
+  if (inspection.tests.some((test) => !inspection.nodes.some((node) => node.id === test.id)))
+    return null
+  const source = snapshot(entry, outdir)
+  if (source.revision !== inspection.revision) return null
+  return check({ entry, incremental: true, source, inspection, session, origin: "dev" })
+}
+
+export function check({ entry, incremental, source, inspection, session, origin }: CheckOptions) {
+  const { nodes: graph, tests } = inspection
+  validateResources(graph, tests)
+  const stale =
+    session !== null &&
+    (session.stale ||
+      session.source !== source.revision ||
+      session.loaded !== source.revision ||
+      session.built !== source.revision)
+  const path = join(workdir(entry), `check-${digest(basename(entry))}.json`)
+  const before = incremental ? previous(path) : null
+  const after: Baseline = {
+    version: schemaVersion,
+    ...source,
+    nodes: graph.map(({ id, definition, implementation, uses, permissions }) => ({
+      id,
+      ...(definition && { definition }),
+      ...(implementation && { implementation }),
+      uses: unique(uses.map(({ id }) => id)),
+      permissions: unique(permissions),
+    })),
+    permissions: Object.keys(inspection.permissions).sort(),
+    tests,
+  }
+  const changes = impact(before, after)
+  if (!stale && (!before || JSON.stringify(before) !== JSON.stringify(after))) {
+    const stage = `${path}.${crypto.randomUUID()}`
+    writeFileSync(stage, JSON.stringify(after), { flag: "wx", mode: 0o600 })
+    renameSync(stage, path)
+  }
+  return {
+    ok: !stale,
+    revision: source.revision,
+    session,
+    stale,
+    planOrigin: origin,
+    checks: { plan: "passed", typecheck: "not-run", tests: "not-run" },
+    ...changes,
+    ...(stale && {
+      code: "LAPEL_STALE",
+      phase: "dev",
+      message: "Chrome has not accepted this source revision.",
+      next: "Check the development stream and retry after a successful reload.",
+    }),
+  }
+}

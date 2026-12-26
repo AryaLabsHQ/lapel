@@ -21,58 +21,64 @@ export class ActionDefect extends Data.TaggedError("ActionDefect")<{
 const decodeReply = Schema.decodeUnknownEffect(Reply, { onExcessProperty: "error" })
 
 /** Accepts encoded action input. Callers decode the success or failure with the action schema. */
-export const dispatchContent = Effect.fn("Lapel.dispatchContent")(function* (
-  tabId: number | undefined,
-  { action, file }: Pick<CommandPlan, "action" | "file">,
-  payload: Schema.Json,
-  frameId = 0,
-) {
-  if (tabId === undefined || tabId < 0 || !Number.isInteger(tabId)) {
-    return yield* new TransportError({ action, stage: "tab" })
-  }
-
-  if (!Number.isInteger(frameId) || frameId < 0) {
-    return yield* new TransportError({ action, stage: "document" })
-  }
-  const request = yield* Request.makeEffect({ action, payload }).pipe(
-    Effect.mapError((cause) => new TransportError({ action, stage: "request", cause })),
-  )
-  const results = yield* Effect.tryPromise({
-    try: () =>
-      chrome.scripting.executeScript({
-        target: { tabId, frameIds: [frameId] },
-        files: [file],
-        world: "ISOLATED",
-      }),
-    catch: (cause) => new TransportError({ action, stage: "inject", cause }),
-  })
-  // A tab or frame ID can survive navigation. Never fall back to either address.
-  const injected = results?.length === 1 ? results[0] : undefined
-  if (
-    !injected ||
-    injected.frameId !== frameId ||
-    typeof injected.documentId !== "string" ||
-    !injected.documentId
+export const dispatchContent = Effect.fn("Lapel.dispatchContent")(
+  function* (
+    tabId: number | undefined,
+    { action, file }: Pick<CommandPlan, "action" | "file">,
+    payload: Schema.Json,
+    frameId = 0,
   ) {
-    return yield* new TransportError({ action, stage: "document" })
-  }
+    if (tabId === undefined || tabId < 0 || !Number.isInteger(tabId)) {
+      return yield* new TransportError({ action, stage: "tab" })
+    }
 
-  const response = yield* Effect.tryPromise({
-    try: () =>
-      chrome.tabs.sendMessage<Request, unknown>(tabId, request, {
-        documentId: injected.documentId,
-      }),
-    catch: (cause) => new TransportError({ action, stage: "send", cause }),
-  })
-  const reply = yield* decodeReply(response).pipe(
-    Effect.mapError((cause) => new TransportError({ action, stage: "reply", cause })),
-  )
-  switch (reply._tag) {
-    case "Success":
-      return reply.value
-    case "Failure":
-      return yield* new ActionFailure({ action, error: reply.error })
-    case "Defect":
-      return yield* new ActionDefect({ action, message: reply.message })
-  }
-})
+    if (!Number.isInteger(frameId) || frameId < 0) {
+      return yield* new TransportError({ action, stage: "document" })
+    }
+    const request = yield* Request.makeEffect({ action, payload }).pipe(
+      Effect.mapError((cause) => new TransportError({ action, stage: "request", cause })),
+    )
+    const results = yield* Effect.tryPromise({
+      try: () =>
+        chrome.scripting.executeScript({
+          target: { tabId, frameIds: [frameId] },
+          files: [file],
+          world: "ISOLATED",
+        }),
+      catch: (cause) => new TransportError({ action, stage: "inject", cause }),
+    })
+    // A tab or frame ID can survive navigation. Never fall back to either address.
+    const injected = results?.length === 1 ? results[0] : undefined
+    if (
+      !injected ||
+      injected.frameId !== frameId ||
+      typeof injected.documentId !== "string" ||
+      !injected.documentId
+    ) {
+      return yield* new TransportError({ action, stage: "document" })
+    }
+
+    const wire = globalThis.__LAPEL_TRACE__
+      ? yield* globalThis.__LAPEL_TRACE__.request(request)
+      : request
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        chrome.tabs.sendMessage<typeof wire, unknown>(tabId, wire, {
+          documentId: injected.documentId,
+        }),
+      catch: (cause) => new TransportError({ action, stage: "send", cause }),
+    })
+    const reply = yield* decodeReply(response).pipe(
+      Effect.mapError((cause) => new TransportError({ action, stage: "reply", cause })),
+    )
+    switch (reply._tag) {
+      case "Success":
+        return reply.value
+      case "Failure":
+        return yield* new ActionFailure({ action, error: reply.error })
+      case "Defect":
+        return yield* new ActionDefect({ action, message: reply.message })
+    }
+  },
+  (run, _tabId, route) => globalThis.__LAPEL_TRACE__?.observe("rpc", route.action, run) ?? run,
+)

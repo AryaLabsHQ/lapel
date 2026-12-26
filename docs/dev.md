@@ -1,0 +1,48 @@
+# One browser across CLI calls
+
+Run the following command in a trusted extension project with Chrome for Testing installed. Leave the process running.
+
+```sh
+bun lapel dev --json --headless
+```
+
+Wait for a `loaded` event with `stale: false`. Omit `--headless` to use the disposable browser yourself. From the same project, use a second terminal for commands such as
+
+```sh
+bun lapel check --changed --json
+bun lapel inspect --json
+bun lapel test --id Panel/CopyPage --layer chrome --json
+bun lapel trace --last --json
+```
+
+Use an ID with a registered Chrome case in your own project. The test runner clears extension storage and uses a fresh fixture document. Keep manual work you want to preserve outside this profile. Only one Chrome test request runs at a time. If the connection drops during a test, its effects may already have run. Lapel does not retry.
+
+## Read the event stream
+
+Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. The event names are `building`, `loaded`, `reloaded`, `failed` for a build failure, and `rejected` for an installation failure. Recoverable failures include a diagnostic and leave the watcher running.
+
+| Field            | Meaning                                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------- |
+| `source`         | Current digest of tracked files                                                                    |
+| `built`          | Source digest of the last successful build, even if Chrome rejected it                             |
+| `loaded`         | Source digest of the last build accepted by Chrome                                                 |
+| `artifactSha256` | SHA-256 of the accepted installation's file inventory, including its session-specific manifest key |
+| `extensionId`    | The ID in this isolated browser                                                                    |
+| `contexts`       | Last revision observed for each host that has run, which can include an earlier revision           |
+| `stale`          | The running extension cannot currently prove the requested revision                                |
+
+Before the first success, fields that require a build or installation are null. A successful build alone does not make a session current. Check that `stale` is false and `source`, `built`, and `loaded` agree. Chrome tests refuse stale sessions. An edit observed during a test marks the receipt stale and delays the reload until that run finishes. Rerun the affected case after the next successful reload. Reload existing manual tabs to discard DOM changes made by old content scripts.
+
+## Reuse the accepted plan
+
+The browser session keeps the inspection report for the build Chrome accepted. When the source still matches, `inspect --json` can reuse that report and `check --changed --json` computes changes against your last successful check. The check reads a fresh source snapshot before updating the baseline. Its `planOrigin` field indicates whether the plan came from the accepted development build (`dev`) or an independent planner process (`fresh`). A broken test catalog still lets Chrome load an otherwise valid build. Fix the catalog before relying on inspection or tests.
+
+Use `check --json` for a fresh full plan. Clean verification always runs independently of this session. If the connection drops before an incremental check returns, Lapel cannot tell whether the baseline advanced. It reports an error so you can request a full check explicitly.
+
+## Isolation and recovery
+
+Each build runs in a fresh Bun process. The watcher polls the same content digest as the CLI, including tracked relative imports outside the project. Restart after dependency installation, changes to your local Lapel checkout or configuration changes outside the tracked inputs. The project revision identifies the tracked project sources. Use the artifact digest to compare built bytes.
+
+Machine mode writes to `.lapel/dev` by default. Interactive text mode uses `dist`. A custom `--outdir` applies to both. Chrome reads a separate private copy for each candidate. A temporary public key keeps its ID and storage stable across successful reloads. On rejection, the previous copy remains available and Lapel restores the previous accepted output if it can safely replace the generated directory. Use `build` or `zip` for a production artifact.
+
+The CLI uses an owner-only Unix socket for the entry path. It supports status, inspection, registered Chrome tests and the latest trace. Chrome debugging stays on Playwright's private pipe. No TCP listener is required. Closing Chrome, Ctrl+C or SIGTERM ends the session and removes its socket, private installation and temporary profile. A forced kill can leave a stale directory in `/tmp`. Lapel refuses to take it over. Check that the previous process is gone and the directory belongs to your account before moving it aside.

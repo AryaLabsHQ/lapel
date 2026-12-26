@@ -11,14 +11,20 @@ export function installContent(id: string, endpoints: readonly Endpoint[]): void
   const actions = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint]))
   chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
     if (!sender.id || sender.id !== chrome.runtime.id) return
-    const request = decodeRequest(message)
+    const envelope = globalThis.__LAPEL_TRACE__
+      ? Option.getOrUndefined(globalThis.__LAPEL_TRACE__.receive(message))
+      : undefined
+    const request = envelope ? Option.some(envelope.request) : decodeRequest(message)
     if (Option.isNone(request)) return
     const { action, payload } = request.value
     const endpoint = actions.get(action)
     if (!endpoint) return
 
+    const run = Effect.suspend(() => endpoint.handle(payload))
     Effect.runCallback(
-      Effect.suspend(() => endpoint.handle(payload)),
+      globalThis.__LAPEL_TRACE__ && envelope
+        ? globalThis.__LAPEL_TRACE__.action(envelope.trace, action, run)
+        : run,
       {
         onExit: (exit) => {
           respond(

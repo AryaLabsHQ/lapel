@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempDisposableSync, readFileSync, symlinkSync, writeFileS
 import { join } from "node:path"
 import { Console, Effect, Fiber } from "effect"
 import { writeOutput } from "../../../src/build/output.ts"
+import { requestChrome, sessionStatus } from "../../../src/cli/dev/client.ts"
 import { dev, launchBrowser } from "../../../src/cli/dev/index.ts"
+import { Diagnostic } from "../../../src/cli/protocol.ts"
 
 using tmp = mkdtempDisposableSync(join(import.meta.dir, "browser-"))
 const root = join(tmp.path, "nested/project")
@@ -14,7 +16,21 @@ const alias = join(tmp.path, "alias")
 symlinkSync(root, alias, "dir")
 const outdir = join(alias, "generated/unpacked")
 const source = join(root, "src/name.txt")
-writeFileSync(entry, "")
+const dependency = join(tmp.path, "dependency.ts")
+writeFileSync(dependency, "export const code = 1")
+writeFileSync(entry, 'import "../../dependency.ts"')
+writeFileSync(
+  join(root, "lapel.tests.ts"),
+  `
+  import {writeFileSync} from "node:fs"
+  import {join} from "node:path"
+  writeFileSync(join(import.meta.dir,".started"),"")
+  while (!(await Bun.file(join(import.meta.dir,".continue")).exists())) await Bun.sleep(10)
+  export default [{id:"Check",layer:"chrome",source:import.meta.url,fixture:{
+    html:"<p>Fixture</p>",click:"#check",expect:{selector:"#check",text:"Updated"}
+  }}]
+`,
+)
 writeFileSync(source, "Rejected")
 
 // A workerless extension with an unchanged version must still pick up a new manifest.
@@ -33,9 +49,17 @@ async function rebuild() {
           name,
           version: name === "Rejected" ? "invalid" : "1",
           permissions: ["storage"],
+          action: { default_popup: "popup.html" },
+          content_scripts: [{ matches: ["https://page.fixture.test/*"], js: ["page.js"] }],
         }),
       ],
       ["page.html", "<title>Fixture</title>"],
+      ["popup.html", '<button id="check" disabled>Check</button><script src="popup.js"></script>'],
+      [
+        "popup.js",
+        `document.querySelector("#check").onclick = event => {event.target.textContent = ${JSON.stringify(name)}};document.querySelector("#check").disabled=false`,
+      ],
+      ["page.js", `document.documentElement.dataset.extensionName = ${JSON.stringify(name)}`],
     ]),
   )
 }
@@ -81,6 +105,10 @@ try {
   const original = await installed()
   assert.ok(original?.enabled)
   const url = `chrome-extension://${original.id}/page.html`
+  const initial = await sessionStatus(entry)
+  assert.ok(initial?.loaded)
+  assert.equal(initial.loaded, initial.source)
+  assert.match(initial.artifactSha256 ?? "", /^[a-f0-9]{64}$/)
   const page = await context.newPage()
   await page.goto(url)
   await page.evaluate(() => chrome.storage.local.set({ state: "retained" }))
@@ -92,6 +120,11 @@ try {
   )
   assert.deepEqual(await installed(), original)
   assert.equal(await page.evaluate(() => chrome.runtime.getManifest().name), "Original")
+  const failed = await sessionStatus(entry)
+  assert.ok(failed?.stale)
+  assert.equal(failed.loaded, initial.loaded)
+  assert.equal(failed.built, initial.loaded)
+  assert.notEqual(failed.source, initial.loaded)
   await page.close()
 
   // A successful build can still produce a manifest that Chrome rejects.
@@ -102,6 +135,37 @@ try {
   )
   assert.deepEqual(await installed(), original)
 
+  const rejected = await sessionStatus(entry)
+  assert.ok(rejected?.stale)
+  assert.equal(rejected.built, rejected.source)
+  assert.equal(rejected.loaded, initial.loaded)
+  assert.equal(rejected.artifactSha256, initial.artifactSha256)
+  assert.notEqual(rejected.loaded, rejected.built)
+  await assert.rejects(
+    requestChrome(entry, initial.loaded, "Check"),
+    (cause: unknown) => cause instanceof Diagnostic && cause.fields.code === "LAPEL_SESSION_STALE",
+  )
+  assert.equal((await Bun.file(join(outdir, "manifest.json")).json()).name, "Original")
+  // Force Chrome to read fresh popup and content files after the rejection.
+  const probe = await context.newPage()
+  await probe.goto(`chrome-extension://${original.id}/popup.html`)
+  await probe.locator("#check").click()
+  assert.equal(await probe.locator("#check").textContent(), "Original")
+  await probe.route("**/*", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Page</title>" }),
+  )
+  await probe.goto("https://page.fixture.test/")
+  await probe.waitForSelector('html[data-extension-name="Original"]', {
+    state: "attached",
+    timeout: 2000,
+  })
+  await probe.close()
+
+  writeFileSync(source, "Original")
+  await waitUntil(async () => {
+    const state = await sessionStatus(entry)
+    return !!state && !state.stale && state.loaded === initial.loaded
+  }, "recovery after reverting to the last good source")
   writeFileSync(source, "Updated")
   await waitUntil(async () => (await installed())?.name === "Updated", "reloaded extension")
   assert.equal((await installed())?.id, original.id)
@@ -111,11 +175,33 @@ try {
     state: "retained",
   })
 
-  // Wait beyond the debounce interval to detect changes fed back by the output swap.
+  await fresh.close()
+  // Wait beyond the polling interval to detect changes fed back by the output swap.
   await Bun.sleep(400)
-  assert.deepEqual(attempts, ["Rejected", "Original", "", "Rejected", "Updated"])
+  assert.deepEqual(attempts, ["Rejected", "Original", "", "Rejected", "Original", "Updated"])
+  const updated = await sessionStatus(entry)
+  assert.ok(updated?.loaded)
+  assert.equal(updated.stale, false)
+  assert.notEqual(updated.artifactSha256, initial.artifactSha256)
+  const run = requestChrome(entry, updated.loaded, "Check")
+  await waitUntil(() => Bun.file(join(root, ".started")).exists(), "registered test beginning")
+  await assert.rejects(
+    requestChrome(entry, updated.loaded, "Check"),
+    (cause: unknown) => cause instanceof Diagnostic && cause.fields.code === "LAPEL_SESSION_BUSY",
+  )
+  writeFileSync(dependency, "export const code = 2")
+  writeFileSync(join(root, ".continue"), "")
+  const receipt = await run
+  assert.equal(receipt.passed, 1, JSON.stringify(receipt))
+  assert.equal(receipt.stale, true)
+  await waitUntil(async () => {
+    const next = await sessionStatus(entry)
+    return !!next && !next.stale && next.loaded !== updated.loaded
+  }, "reload after an edit to an imported file outside the root")
+  assert.equal((await installed())?.id, original.id)
   await context.close()
   await Effect.runPromise(Fiber.join(fiber).pipe(Effect.timeout("3 seconds")))
+  assert.equal(await sessionStatus(entry), null)
   console.log(
     `Chrome ${browser.version()} recovered from build and manifest errors and retained local storage`,
   )

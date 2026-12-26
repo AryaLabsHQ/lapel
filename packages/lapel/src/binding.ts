@@ -133,6 +133,8 @@ export const define = <Args extends readonly unknown[], A, E, const H extends Ho
       if (!access.overrides.has(setup)) return Effect.die(new Error(`Missing test binding: ${id}`))
       return Effect.succeed(access.overrides.get(setup) as Run)
     }
+    if (globalThis.__LAPEL_TRACE__)
+      return Effect.succeed(globalThis.__LAPEL_TRACE__.binding(id, spec.run))
     return Effect.succeed(spec.run)
   })
   const reference: Handle<H, Run> = { [acquire]: () => setup }

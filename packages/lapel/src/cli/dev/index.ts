@@ -1,14 +1,21 @@
-import { realpathSync, watch } from "node:fs"
-import { dirname, resolve, sep } from "node:path"
-import { Cause, Console, Data, Effect, Queue } from "effect"
-import { chromium } from "playwright"
-import { resolveThroughParent } from "../../build/paths.ts"
+import { join } from "node:path"
+import { Console, Data, Effect, Queue, Schema } from "effect"
+import { fastCheck, Inspection } from "../check.ts"
+import { schemaVersion } from "../protocol.ts"
+import { sourceRevision } from "../revision.ts"
+import { runChrome } from "../tests.ts"
+import { collectTraces } from "../trace.ts"
+import { inspectionCache } from "../warm.ts"
+import { launchBrowser } from "./browser.ts"
+import { candidateFiles, Installation } from "./install.ts"
+import { listen, sessionError } from "./ipc.ts"
 
 interface DevOptions {
   readonly entry: string
   readonly outdir: string
   readonly headless?: boolean
-  readonly rebuild: (signal: AbortSignal) => Promise<void>
+  readonly json?: boolean
+  readonly rebuild?: (signal: AbortSignal) => Promise<void>
 }
 
 export class DevError extends Data.TaggedError("DevError")<{
@@ -16,123 +23,233 @@ export class DevError extends Data.TaggedError("DevError")<{
   readonly cause: unknown
 }> {}
 
-const failure = (message: string) => (cause: unknown) =>
-  new DevError({ message: `${message}: ${String(cause)}`, cause })
+const failure = (message: string) => (cause: unknown) => new DevError({ message, cause })
 
-function ignored(name: string) {
-  return (
-    name === "node_modules" ||
-    name === ".git" ||
-    name === ".lapel" ||
-    name.startsWith(".lapel-stage-") ||
-    name.startsWith(".lapel-previous-")
+async function compile(entry: string, outdir: string, revision: string, signal: AbortSignal) {
+  const outputs: unknown[] = []
+  const child = Bun.spawn(
+    [process.execPath, join(import.meta.dir, "build.ts"), entry, outdir, revision],
+    { stdout: "ignore", stderr: "pipe", signal, ipc: (message) => outputs.push(message) },
   )
+  const [status, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
+  if (status !== 0) throw new Error(errors.trim() || `Build exited with status ${status}`)
+  const [result] = outputs
+  if (
+    outputs.length !== 1 ||
+    !Schema.is(Schema.Struct({ hash: Schema.String, inspection: Schema.NullOr(Inspection) }))(
+      result,
+    )
+  )
+    throw new Error("Missing build inventory")
+  return result
 }
 
-function watchSources(entryDir: string, outdir: string, changes: Queue.Queue<void, DevError>) {
-  const root = realpathSync(entryDir)
-  const output = resolveThroughParent(outdir)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const watcher = watch(root, { recursive: true }, (_, file) => {
-    if (file) {
-      const path = resolve(root, file)
-      // Ignore the output tree and creation of missing parent directories.
-      if (path === output || path.startsWith(output + sep) || output.startsWith(path + sep)) return
-      // A build swaps directories alongside the destination, even for a custom outdir.
-      if (file.split(sep).some(ignored)) return
-    }
-    clearTimeout(timer)
-    timer = setTimeout(() => Queue.offerUnsafe(changes, undefined), 100)
-  })
-  watcher.on("error", (cause) => {
-    Queue.failCauseUnsafe(changes, Cause.fail(failure(`Cannot watch ${root}`)(cause)))
-  })
-  return () => {
-    watcher.close()
-    clearTimeout(timer)
-  }
-}
-
-// An empty directory argument tells Playwright to create and remove its own profile.
-// Extension debugging is available only over its private pipe. Effect owns SIGINT and SIGTERM.
-export function launchBrowser(headless: boolean) {
-  // Isolated Linux CI containers may lack the user namespaces Chrome requires.
-  const unsandboxedTest =
-    headless && process.platform === "linux" && process.env.LAPEL_TEST_NO_SANDBOX === "1"
-  return chromium.launchPersistentContext("", {
-    channel: "chromium",
-    chromiumSandbox: !unsandboxedTest,
-    headless,
-    args: ["--enable-unsafe-extension-debugging"],
-    ignoreDefaultArgs: ["--disable-extensions"],
-    handleSIGINT: false,
-    handleSIGTERM: false,
-  })
-}
+export { launchBrowser }
 
 export function dev(
-  { entry, outdir, rebuild, headless = false }: DevOptions,
+  { entry, outdir, rebuild, headless = false, json = false }: DevOptions,
   launch = launchBrowser,
 ): Effect.Effect<void, DevError> {
   return Effect.scoped(
     Effect.gen(function* () {
-      // Keep at most one follow-up build, including edits during startup or a slow build.
-      const changes = yield* Queue.sliding<void, DevError>(1)
-      const root = dirname(entry)
+      const revision = () => sourceRevision(entry, outdir)
+      let observed = yield* Effect.try({
+        try: revision,
+        catch: failure("Cannot read project sources"),
+      })
+      let built: string | null = null
+      let loaded: string | null = null
+      let extensionId: string | null = null
+      let artifactSha256: string | null = null
+      let changing = true
+      let testing: ReturnType<typeof runChrome> | undefined
+      let edits = 0
+      let context: Awaited<ReturnType<typeof launch>> | undefined
+      let traces: Awaited<ReturnType<typeof collectTraces>> | undefined
+      const status = () => {
+        const current = revision()
+        return {
+          source: current,
+          built,
+          loaded,
+          extensionId,
+          artifactSha256,
+          stale: changing || current !== loaded || built !== loaded,
+          contexts: traces?.contexts() ?? [],
+        }
+      }
+      let graph: Inspection | null = null
+      const inspect = inspectionCache(entry, status, () => graph)
+      const emit = (event: string, error?: DevError) => {
+        const diagnostic = error
+          ? {
+              code: event === "rejected" ? "LAPEL_DEV_REJECTED" : "LAPEL_DEV_BUILD",
+              phase: "dev",
+              message: error.message,
+              next: "bun lapel check --changed --json",
+            }
+          : undefined
+        return Console.log(
+          JSON.stringify({
+            schemaVersion,
+            command: "dev",
+            event,
+            ok: !error,
+            ...status(),
+            diagnostic,
+          }),
+        )
+      }
+      const report = (event: string) => (error: DevError) =>
+        json ? emit(event, error) : Console.error(`${error.message}: ${String(error.cause)}`)
+
       yield* Effect.acquireRelease(
-        Effect.try({
-          try: () => watchSources(root, outdir, changes),
-          catch: failure(`Cannot watch ${root}`),
+        Effect.tryPromise({
+          try: () =>
+            listen(entry, async (command) => {
+              if (command.type === "status") return status()
+              if (command.type === "check") return fastCheck(entry, outdir, graph, status())
+              if (command.type === "inspect") return inspect(command.id)
+              if (command.type === "trace") return traces?.last() ?? null
+              if (!context || !extensionId || status().stale || command.revision !== loaded) {
+                throw sessionError("STALE", "Chrome has not loaded the requested source revision.")
+              }
+              if (testing) throw sessionError("BUSY", "Another Chrome test is running.")
+              const start = edits
+              testing = runChrome({
+                entry,
+                context,
+                extensionId,
+                revision: loaded,
+                id: command.id,
+                dev: !rebuild,
+              })
+              try {
+                const receipt = await testing
+                return {
+                  ...receipt,
+                  stale: receipt.stale || edits !== start || revision() !== loaded,
+                }
+              } finally {
+                testing = undefined
+              }
+            }),
+          catch: failure(
+            "Cannot start a private session. Close any other dev session for this entry.",
+          ),
         }),
-        (stop) => Effect.sync(stop),
+        (close) => Effect.sync(close),
+      )
+      // Poll the same content snapshot that check/test use. This includes imported files
+      // outside the entry directory and coalesces edits during a build or Chrome test.
+      const changes = yield* Queue.sliding<void>(1)
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          setInterval(() => {
+            try {
+              const current = revision()
+              if (current === observed) return
+              observed = current
+              edits++
+              Queue.offerUnsafe(changes, undefined)
+            } catch {
+              // A file can disappear between directory enumeration and reading it.
+            }
+          }, 250),
+        ),
+        (timer) => Effect.sync(() => clearInterval(timer)),
       )
 
-      const build = Effect.tryPromise({ try: rebuild, catch: failure("Build failed") }).pipe(
-        Effect.tapError((error) => Console.error(error.message)),
-        Effect.isSuccess,
-      )
-      while (!(yield* build)) yield* Queue.take(changes)
+      const build = Effect.gen(function* () {
+        changing = true
+        if (testing) yield* Effect.promise(() => Promise.resolve(testing).catch(() => undefined))
+        const source = yield* Effect.try({
+          try: revision,
+          catch: failure("Cannot read project sources"),
+        })
+        observed = source
+        const start = edits
+        if (json) yield* emit("building")
+        const result = yield* Effect.tryPromise({
+          try: async (signal) => {
+            if (rebuild) {
+              await rebuild(signal)
+              return { files: candidateFiles(outdir), inspection: null }
+            }
+            const { hash, inspection } = await compile(entry, outdir, source, signal)
+            if (edits !== start) throw new Error("Sources changed during build")
+            return { files: candidateFiles(outdir, hash), inspection }
+          },
+          catch: failure("Build failed"),
+        }).pipe(Effect.catch((error) => report("failed")(error).pipe(Effect.as(null))))
+        if (result) built = source
+        return result
+      })
+      const nextBuild = Effect.gen(function* () {
+        while (true) {
+          yield* Queue.take(changes)
+          const files = yield* build
+          if (files) return files
+        }
+      })
+      const first = (yield* build) ?? (yield* nextBuild)
 
-      const context = yield* Effect.acquireRelease(
+      const installation = yield* Effect.acquireRelease(
+        Effect.sync(() => new Installation()),
+        (installation) => Effect.sync(() => installation.close()),
+      )
+      context = yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => launch(headless),
           catch: failure("Cannot start Chrome for Testing"),
         }),
         (context) => Effect.promise(() => context.close()),
       )
+      const browserContext = context
       const session = yield* Effect.tryPromise({
         try: async () => {
-          const browser = context.browser()
+          const browser = browserContext.browser()
           if (!browser) throw new Error("Chrome closed during launch")
+          traces = await collectTraces(browserContext)
           return browser.newBrowserCDPSession()
         },
         catch: failure("Cannot connect to Chrome for Testing"),
       })
 
-      // Loading the same path replaces the extension without uninstalling it or clearing storage.
-      const load = Effect.tryPromise({
-        try: () => session.send("Extensions.loadUnpacked", { path: outdir }),
-        catch: failure(`Cannot load extension from ${outdir}`),
-      })
       const serve = Effect.gen(function* () {
-        let installed = false
+        let candidate = first
         while (true) {
-          yield* Effect.matchEffect(load, {
-            onFailure: (error) => Console.error(error.message),
-            onSuccess: ({ id }) => {
-              const action = installed ? "Reloaded" : "Loaded"
-              installed = true
-              return Console.log(`${action} extension ${id} from ${outdir}`)
-            },
-          })
-          do {
-            yield* Queue.take(changes)
-          } while (!(yield* build))
+          const accepted = yield* Effect.tryPromise({
+            try: () => installation.load(session, outdir, candidate.files),
+            catch: failure("Cannot load extension in Chrome"),
+          }).pipe(
+            Effect.uninterruptible,
+            Effect.catch((error) => report("rejected")(error).pipe(Effect.as(null))),
+          )
+          if (accepted) {
+            const { id } = accepted
+            artifactSha256 = accepted.artifactSha256
+            const reload = extensionId !== null
+            extensionId = id
+            loaded = built
+            graph = candidate.inspection
+            yield* Effect.tryPromise({
+              try: async () => {
+                await traces?.loaded(id)
+              },
+              catch: failure("Cannot observe extension contexts"),
+            })
+            changing = false
+            if (json) yield* emit(reload ? "reloaded" : "loaded")
+            else
+              yield* Console.log(`${reload ? "Reloaded" : "Loaded"} extension ${id} from ${outdir}`)
+          }
+          candidate = yield* nextBuild
         }
       })
       yield* Effect.raceFirst(
         serve,
-        Effect.promise(() => context.waitForEvent("close", { timeout: 0 })),
+        Effect.promise(() => browserContext.waitForEvent("close", { timeout: 0 })),
       )
     }),
   )

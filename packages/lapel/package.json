@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./chrome": "./src/chrome/index.ts",
     "./chrome/testing": "./src/chrome/testing.ts",
-    "./build": "./src/build/index.ts"
+    "./build": "./src/build/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "peerDependencies": {
     "effect": "^4.2.2"

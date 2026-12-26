@@ -1,0 +1,256 @@
+import { expect, test } from "bun:test"
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempDisposableSync,
+  readdirSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { listen } from "../../src/cli/dev/ipc.ts"
+import { projectReport } from "../../src/cli/report.ts"
+import { snapshot, sourceRevision } from "../../src/cli/revision.ts"
+
+const cli = join(import.meta.dir, "../../src/cli/lapel.ts")
+const starter = join(import.meta.dir, "../../src/cli/starter")
+function run(cwd: string, args: string[], status = 0) {
+  const child = Bun.spawnSync([process.execPath, cli, ...args, "--json"], { cwd })
+  const output = child.stdout.toString()
+  expect(child.exitCode, output).toBe(status)
+  expect(child.stderr.toString()).toBe("")
+  expect(output).not.toContain("PRIVATE")
+  expect(output).not.toContain(cwd)
+  const result = JSON.parse(output)
+  expect(result).toMatchObject({ schemaVersion: 1, command: args[0], ok: status === 0 })
+  return result
+}
+
+test("machine argument and load errors produce one redacted JSON diagnostic", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  expect(run(temp.path, ["test", "--layer", "PRIVATE"], 1)).toMatchObject({ phase: "parse" })
+  expect(run(temp.path, ["verify"], 1)).toMatchObject({ phase: "parse" })
+  writeFileSync(
+    join(temp.path, "extension.ts"),
+    'console.log("PRIVATE"); console.error("PRIVATE"); throw Error("PRIVATE")',
+  )
+  expect(run(temp.path, ["inspect"], 1)).toMatchObject({ phase: "load", source: "extension.ts" })
+  expect(readdirSync(temp.path)).toEqual(["extension.ts"])
+})
+
+test("reports edits, affected callers and registered tests from the last good check", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  cpSync(starter, temp.path, { recursive: true })
+  writeFileSync(
+    join(temp.path, "lapel.tests.ts"),
+    `
+    import { Effect } from "effect"
+    import { story } from "lapel/testing"
+    export default [story("mark-page",import.meta.url, Effect.die("PRIVATE"))]
+  `,
+  )
+  const check = (status = 0) => run(temp.path, ["check", "--changed"], status)
+  const first = check()
+  expect(first).toMatchObject({
+    baseline: null,
+    session: null,
+    stale: false,
+    checks: { plan: "passed", tests: "not-run", typecheck: "not-run" },
+    permissions: { added: ["activeTab", "scripting"], removed: [] },
+  })
+  expect(existsSync(join(temp.path, "dist"))).toBe(false)
+  expect(check()).toMatchObject({
+    baseline: first.revision,
+    changed: [],
+    affected: { ids: [], tests: [], permissions: [] },
+  })
+  appendFileSync(join(temp.path, "page.ts"), '\nconsole.log("PRIVATE")\n')
+  const edited = check()
+  expect(edited.changed).toEqual(["page.ts"])
+  expect(edited.affected.ids).toContain("Page/Mark")
+  expect(edited.affected.ids).toContain("mark-page")
+  expect(edited.affected.permissions).toEqual(["activeTab", "scripting"])
+  expect(edited.affected.tests).toEqual([
+    { id: "mark-page", layer: "story", file: "lapel.tests.ts" },
+  ])
+})
+
+test("a rejected plan cannot hide later resource or permission removals", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  cpSync(starter, temp.path, { recursive: true })
+  const entry = join(temp.path, "extension.ts")
+  const check = (status = 0) => run(temp.path, ["check", "--changed"], status)
+  const edited = check()
+  const empty = `
+    import {Extension} from "lapel"
+    import {Effect} from "effect"
+    export default Extension.make("App",{name:"App",version:"1"},Effect.void)
+  `
+  writeFileSync(entry, empty.replace('version:"1"', 'version:"PRIVATE"'))
+  expect(check(1)).toMatchObject({
+    phase: "plan",
+    code: "LAPEL_VERSION",
+    field: "version",
+    stale: true,
+  })
+  writeFileSync(entry, empty)
+  const removed = check()
+  expect(removed.baseline).toBe(edited.revision)
+  expect(removed.permissions.removed).toEqual(["activeTab", "scripting"])
+  expect(removed.affected.ids).toContain("Page/Mark")
+})
+
+test("an edit during planning does not advance the baseline, including on a cold start", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  cpSync(starter, temp.path, { recursive: true })
+  appendFileSync(
+    join(temp.path, "extension.ts"),
+    `
+    import {writeFileSync} from "node:fs"
+    writeFileSync(import.meta.dir+"/other.ts","")
+  `,
+  )
+  expect(run(temp.path, ["check", "--changed"], 1)).toMatchObject({
+    stale: true,
+    code: "LAPEL_SOURCE_CHANGED",
+  })
+  expect(run(temp.path, ["check", "--changed"]).baseline).toBeNull()
+})
+
+test("check does not follow a redirected .lapel directory", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  using other = mkdtempDisposableSync(join(import.meta.dir, "other-"))
+  cpSync(starter, temp.path, { recursive: true })
+  symlinkSync(other.path, join(temp.path, ".lapel"))
+  expect(run(temp.path, ["check"], 1)).toMatchObject({ code: "LAPEL_WORKDIR" })
+  expect(readdirSync(other.path)).toEqual([])
+})
+
+test("snapshot covers all public files, outside entry/style paths and their static imports", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  const root = join(temp.path, "app")
+  mkdirSync(root)
+  const entry = join(root, "extension.ts")
+  writeFileSync(
+    entry,
+    `
+    const unrelated = "../private.ts"
+    const page = {entry: "../page.ts"}
+    const panel = {entry: new URL("../panel.ts",import.meta.url).href, styles:["../popup.css"]}
+  `,
+  )
+  writeFileSync(join(temp.path, "private.ts"), "")
+  writeFileSync(join(temp.path, "page.ts"), 'import "./child.ts"')
+  writeFileSync(join(temp.path, "panel.ts"), "")
+  writeFileSync(join(temp.path, "child.ts"), "")
+  writeFileSync(join(temp.path, "popup.css"), "")
+  const files = [
+    "public/dist/item",
+    "public/coverage/foo",
+    "public/node_modules/logo",
+    "public/assets.zip",
+    "public/dist-123456789012.zip",
+  ]
+  for (const file of files) {
+    mkdirSync(join(root, file, ".."), { recursive: true })
+    writeFileSync(join(root, file), "")
+  }
+  const expected = [
+    "../child.ts",
+    "../page.ts",
+    "../panel.ts",
+    "../popup.css",
+    "extension.ts",
+    ...files,
+  ]
+  expect(Object.keys(snapshot(entry).files)).toEqual(expected.sort())
+  for (const file of expected) {
+    const before = sourceRevision(entry)
+    appendFileSync(join(root, file), " ")
+    expect(sourceRevision(entry), file).not.toBe(before)
+  }
+  const before = sourceRevision(entry)
+  for (const name of ["dist", "node_modules", ".lapel"]) {
+    mkdirSync(join(root, name))
+    writeFileSync(join(root, name, "generated.ts"), "")
+  }
+  writeFileSync(join(root, "dist-123456789012.zip"), "")
+  expect(sourceRevision(entry)).toBe(before)
+})
+
+test("a stale attached browser cannot advance the successful check baseline", async () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  cpSync(starter, temp.path, { recursive: true })
+  const entry = join(temp.path, "extension.ts")
+  const revision = sourceRevision(entry)
+  let loaded = "a".repeat(64)
+  const close = await listen(entry, async () => ({
+    source: revision,
+    built: revision,
+    loaded,
+    extensionId: "a".repeat(32),
+    contexts: [],
+    artifactSha256: "b".repeat(64),
+    stale: loaded !== revision,
+  }))
+  try {
+    expect(await projectReport("check", entry, "changed")).toMatchObject({
+      ok: false,
+      code: "LAPEL_STALE",
+      stale: true,
+      session: { loaded },
+      baseline: null,
+    })
+    loaded = revision
+    expect(await projectReport("check", entry, "changed")).toMatchObject({
+      ok: true,
+      stale: false,
+      session: { loaded },
+      baseline: null,
+    })
+  } finally {
+    close()
+  }
+})
+
+test("external extension reports are independent of the CLI working directory", () => {
+  using project = mkdtempDisposableSync(join(tmpdir(), "lapel-external-"))
+  cpSync(starter, project.path, { recursive: true })
+  symlinkSync(
+    join(import.meta.dir, "../../../../node_modules"),
+    join(project.path, "node_modules"),
+    "dir",
+  )
+  const local = run(project.path, ["inspect"])
+  const other = run(import.meta.dir, ["inspect", join(project.path, "extension.ts")])
+  expect(other).toEqual(local)
+  expect(JSON.stringify(other)).not.toContain("file:///")
+  expect(local.nodes).toContainEqual(
+    expect.objectContaining({ id: "Page/Mark", implementation: "page.ts" }),
+  )
+})
+
+test("an unreachable test registration cannot satisfy check or run a side effect", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
+  cpSync(starter, temp.path, { recursive: true })
+  writeFileSync(
+    join(temp.path, "lapel.tests.ts"),
+    `
+    import {Effect} from "effect"
+    import {story} from "lapel/testing"
+    import {writeFileSync} from "node:fs"
+    export default [story("Bogus",import.meta.url,Effect.sync(()=>writeFileSync(import.meta.dir+"/ran","")))]
+  `,
+  )
+  for (const args of [["check"], ["test", "--id", "Bogus", "--layer", "story"]]) {
+    expect(run(temp.path, args, 1)).toMatchObject({
+      code: "LAPEL_TEST_RESOURCE",
+      phase: "test",
+      resource: "Bogus",
+    })
+    expect(existsSync(join(temp.path, "ran"))).toBe(false)
+  }
+})
