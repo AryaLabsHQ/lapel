@@ -161,15 +161,12 @@ export async function chromeScenario(
             if (!display) throw new Error("No private display")
             const commands = await storage.evaluate(() => chrome.commands.getAll())
             const keys = commands.find(({ name }) => name === step.command)?.shortcut
-            if (!keys || (step.keys !== undefined && keys !== step.keys))
-              throw new Error("Shortcut unavailable")
-            await display.shortcut(page, step.command, keys)
+            if (!keys) throw new Error("Shortcut unavailable")
+            await display.shortcut(page, step.command, keys, step.keys)
             return
           }
           case "menu.choose": {
-            const applicable = menus.filter((menu) => menu.contexts.includes(step.kind))
-            if (!display || !applicable.some((menu) => menu.name === step.menu))
-              throw new Error("Menu unavailable or ambiguous")
+            if (!display) throw new Error("No private display")
             await display.menu(
               page,
               step.menu,

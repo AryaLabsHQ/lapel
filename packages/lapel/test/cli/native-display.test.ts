@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { openDisplay, shortcutKeys } from "../../src/cli/native-display.ts"
+import { chromeShortcut, menuKeys } from "../../src/cli/chrome-native.ts"
+import { openDisplay, readDisplay, shortcutKeys } from "../../src/cli/native-display.ts"
 
 test("Linux shortcuts translate registered accelerators and reject arbitrary input", () => {
   expect(shortcutKeys("copy", "Ctrl+Shift+Y")).toBe("ctrl+shift+y")
@@ -9,6 +10,80 @@ test("Linux shortcuts translate registered accelerators and reject arbitrary inp
   for (const value of ["", "Return", "--window", "Ctrl+Alt+X", "Ctrl+Y Return", "MediaPlayPause"]) {
     expect(() => shortcutKeys("copy", value)).toThrow("Unsupported Linux shortcut")
   }
+})
+
+test("Chrome display labels match manifest keys and modifier order", () => {
+  for (const [label, key, symbol] of [
+    ["Page Up", "PageUp", "Page_Up"],
+    ["Page Down", "PageDown", "Page_Down"],
+    ["Ins", "Insert", "Insert"],
+    ["Del", "Delete", "Delete"],
+    ["Left Arrow", "Left", "Left"],
+    ["Right Arrow", "Right", "Right"],
+    ["Up Arrow", "Up", "Up"],
+    ["Down Arrow", "Down", "Down"],
+  ] as const) {
+    expect(chromeShortcut("move", `Alt+Shift+${label}`, `Shift+Alt+${key}`)).toBe(
+      `alt+shift+${symbol}`,
+    )
+  }
+  expect(chromeShortcut("next", "Alt+Page Down")).toBe("alt+Page_Down")
+  expect(() => chromeShortcut("next", "Alt+Page Down", "Alt+PageUp")).toThrow(
+    "Shortcut unavailable",
+  )
+  expect(() => chromeShortcut("next", "Alt+Page Down", "Ctrl+PageDown")).toThrow(
+    "Shortcut unavailable",
+  )
+})
+
+test("Chrome counts page-only items ahead of frame items in the native submenu", () => {
+  const page = { name: "a", contexts: ["page"] }
+  const frame = { name: "b", contexts: ["frame"] }
+  const mixed = { name: "c", contexts: ["page", "frame"] }
+  const selection = { name: "d", contexts: ["selection"] }
+  const menus = [page, frame, mixed, selection]
+  const start = ["End", "Up", "Up", "Up", "Up"]
+  expect(menuKeys([page, frame], "b", "frame", true)).toEqual([
+    ...start,
+    "Right",
+    "Home",
+    "Down",
+    "Return",
+  ])
+  expect(menuKeys(menus, "c", "frame", true)).toEqual([
+    ...start,
+    "Right",
+    "Home",
+    "Down",
+    "Down",
+    "Return",
+  ])
+  expect(menuKeys([frame], "b", "frame", true)).toEqual([...start, "Return"])
+  expect(menuKeys([page, frame], "a", "page", false)).toEqual(["End", "Up", "Up", "Return"])
+  expect(menuKeys([page, frame, selection], "d", "selection", true)).toEqual([
+    "End",
+    "Up",
+    "Right",
+    "Home",
+    "Down",
+    "Return",
+  ])
+  expect(menuKeys(menus, "d", "selection", false)).toEqual(["End", "Up", "Return"])
+  expect(() => menuKeys(menus, "a", "frame", true)).toThrow("Menu unavailable")
+  expect(() => menuKeys(menus, "b", "frame", false)).toThrow("Wrong frame")
+})
+
+test("Xvfb display readiness waits for a split newline and rejects incomplete output", async () => {
+  const output = (...chunks: string[]) =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk))
+        controller.close()
+      },
+    })
+  expect(await readDisplay(output("1", "23", "\n"))).toBe(":123")
+  await expect(readDisplay(output("123"))).rejects.toThrow("private Xvfb")
+  await expect(readDisplay(output("abc\n"))).rejects.toThrow("private Xvfb")
 })
 
 const installed =

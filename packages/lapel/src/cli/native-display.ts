@@ -51,13 +51,22 @@ async function authority(path: string) {
   )
 }
 
+// Xvfb can write the display number and its newline separately.
+export async function readDisplay(stdout: ReadableStream<Uint8Array>) {
+  const decoder = new TextDecoder()
+  let display = ""
+  for await (const chunk of stdout) {
+    display += decoder.decode(chunk)
+    if (display.includes("\n")) break
+  }
+  if (!/^\d+\n$/.test(display)) throw new Error("Failed to start the private Xvfb display")
+  return `:${display.trim()}`
+}
+
 async function ready(server: Bun.ReadableSubprocess) {
   const timer = setTimeout(() => server.kill(), 5000)
   try {
-    const { value } = await server.stdout.getReader().read()
-    const display = new TextDecoder().decode(value)
-    if (!/^\d+\n$/.test(display)) throw new Error("Failed to start the private Xvfb display")
-    return `:${display.trim()}`
+    return await readDisplay(server.stdout)
   } finally {
     clearTimeout(timer)
   }
