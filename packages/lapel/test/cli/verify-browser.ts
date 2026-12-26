@@ -14,9 +14,9 @@ const root = resolve(import.meta.dir, "../../../..")
 const cli = join(root, "node_modules/.bin/lapel")
 
 function run(cwd: string, status: number, ...args: string[]) {
-  const result = Bun.spawnSync([process.execPath, cli, ...args], { cwd })
+  const result = Bun.spawnSync([process.execPath, cli, ...args], { cwd, timeout: 60_000 })
   const output = result.stdout.toString()
-  assert.equal(result.exitCode, status, output + result.stderr.toString())
+  assert.equal(result.exitCode, status, `${args.join(" ")}\n${output}${result.stderr}`)
   return output.trim()
 }
 function verify(cwd: string, status = 0) {

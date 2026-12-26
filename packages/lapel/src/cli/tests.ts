@@ -304,7 +304,8 @@ async function browserTests(selection: Selection): Promise<TestReceipt> {
     })
   const { openBrowser, needsNative } = await import("./browser-driver.ts")
   await using browser = await openBrowser(target, bundle, refs.some(needsNative), menus)
-  return browserTests({ ...selection, session: browser })
+  // Finish the scenario before disposing its browser and unpacked bundle.
+  return await browserTests({ ...selection, session: browser })
 }
 
 export async function runTests(selection: Selection): Promise<TestReceipt> {
