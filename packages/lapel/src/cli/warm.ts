@@ -1,6 +1,7 @@
 import { lstatSync } from "node:fs"
 import { resolve } from "node:path"
 import { endpoint, exchange } from "./dev/channel.ts"
+import type { Command } from "./dev/ipc.ts"
 import { schemaVersion } from "./version.ts"
 
 type Status = { readonly source: string; readonly loaded: string | null; readonly stale: boolean }
@@ -77,14 +78,56 @@ export async function warmGraph(entry: string, id?: string) {
   }
 }
 
-async function warmCheck(entry: string) {
+type SessionTask = Extract<Command, { type: "check" | "test" }>
+
+function count(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+}
+
+// Cold and warm runs issue the same receipts. On the fast path the dev process
+// validates the catalog and expected case count. Bind the reply to this request
+// before forwarding any evidence to the caller.
+function testResult(command: Extract<SessionTask, { type: "test" }>, value: unknown) {
+  if (!record(value)) return
+  const { id, layer, revision, attempted, passed, failed, failedCases, stale } = value
+  if (
+    id !== command.id ||
+    layer !== command.layer ||
+    typeof revision !== "string" ||
+    !/^[a-f0-9]{64}$/.test(revision) ||
+    typeof stale !== "boolean" ||
+    !count(attempted) ||
+    !attempted ||
+    !count(passed) ||
+    !count(failed) ||
+    attempted !== passed + failed ||
+    !Array.isArray(failedCases) ||
+    failedCases.length !== failed ||
+    new Set(failedCases).size !== failed ||
+    !failedCases.every((n) => count(n) && n >= 1 && n <= attempted)
+  )
+    return
+  return {
+    id,
+    layer,
+    revision,
+    attempted,
+    passed,
+    failed,
+    failedCases,
+    stale,
+    ok: !stale && failed === 0,
+  }
+}
+
+async function runTask(entry: string, task: SessionTask) {
   try {
     if (!lstatSync(endpoint(entry).root, { throwIfNoEntry: false })) return
   } catch {
     return
   }
   try {
-    const reply = await exchange(entry, { type: "check" })
+    const reply = await exchange(entry, task)
     if ("error" in reply) {
       const { DiagnosticFields } = await import("./protocol.ts")
       const Schema = await import("effect/Schema")
@@ -95,7 +138,10 @@ async function warmCheck(entry: string) {
     }
     const value = reply.result
     if (value === null) return
-    if (
+    if (task.type === "test") {
+      const receipt = testResult(task, value)
+      if (receipt) return receipt
+    } else if (
       success(value) &&
       value.stale === false &&
       value.planOrigin === "dev" &&
@@ -112,14 +158,20 @@ async function warmCheck(entry: string) {
     )
       return value
   } catch {
-    // An acknowledged check may advance the baseline. Never silently run it twice.
+    // A lost reply may hide an executed test or an advanced baseline. Never retry.
   }
   return {
     ok: false,
     code: "LAPEL_SESSION_UNAVAILABLE",
     phase: "dev",
-    message: "The development session did not confirm the incremental check.",
-    next: "Check the dev session and run bun lapel check --json for a full report.",
+    message:
+      task.type === "test"
+        ? "The session could not confirm the test result."
+        : "The development session did not confirm the incremental check.",
+    next:
+      task.type === "test"
+        ? "Check the development session before running this test again."
+        : "Check the dev session and run bun lapel check --json for a full report.",
   }
 }
 
@@ -127,14 +179,32 @@ async function warmCheck(entry: string) {
 // with the normal Effect CLI. These paths never start Chrome or load project modules.
 export async function warmReport(args: readonly string[]) {
   const command = args[0]
-  if ((command !== "inspect" && command !== "check") || args.at(-1) !== "--json") return
+  if (
+    (command !== "inspect" && command !== "check" && command !== "test") ||
+    args.at(-1) !== "--json"
+  )
+    return
   const query = args.slice(1, -1)
   const file = query[0] && !query[0].startsWith("-") ? query.shift() : "extension.ts"
   if (!file) return
   const entry = resolve(file)
+  if (command === "test") {
+    const [flag, id, layerFlag, layer] = query
+    if (
+      query.length !== 4 ||
+      flag !== "--id" ||
+      !id ||
+      id.startsWith("-") ||
+      layerFlag !== "--layer" ||
+      (layer !== "story" && layer !== "scene" && layer !== "play")
+    )
+      return
+    const receipt = await runTask(entry, { type: "test", id, layer })
+    return receipt && { ...receipt, schemaVersion, command }
+  }
   if (command === "check") {
     if (query.length !== 1 || query[0] !== "--changed") return
-    const report = await warmCheck(entry)
+    const report = await runTask(entry, { type: "check" })
     return report && { ...report, schemaVersion, command }
   }
   if (

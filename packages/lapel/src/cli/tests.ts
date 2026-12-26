@@ -29,6 +29,16 @@ interface Selection {
   readonly id: string
 }
 
+export function invalidCatalog() {
+  return new Diagnostic({
+    code: "InvalidTestCatalog",
+    phase: "test",
+    source: "lapel.tests.ts",
+    message: "Could not load or finish the registered tests.",
+    next: "Check the default array export, resource IDs, local source URLs and scoped Effects.",
+  })
+}
+
 // Fresh imports on every invocation, including when the long-lived dev process
 // runs a new fixture. Only the typed IPC result can enter the response.
 async function catalog(entry: string, ...args: string[]) {
@@ -36,7 +46,7 @@ async function catalog(entry: string, ...args: string[]) {
   if (!existsSync(path)) return []
   const messages: unknown[] = []
   const child = Bun.spawn(
-    [process.execPath, join(import.meta.dir, "test-worker.ts"), path, ...args],
+    [process.execPath, "--no-env-file", join(import.meta.dir, "test-worker.ts"), path, ...args],
     {
       stdin: "ignore",
       stdout: "ignore",
@@ -46,13 +56,7 @@ async function catalog(entry: string, ...args: string[]) {
     },
   )
   if ((await child.exited) !== 0 || messages.length !== 1) {
-    throw new Diagnostic({
-      code: "InvalidTestCatalog",
-      phase: "test",
-      source: "lapel.tests.ts",
-      message: "Could not load or finish the registered tests.",
-      next: "Check the default array export, resource IDs, local source URLs and scoped Effects.",
-    })
+    throw invalidCatalog()
   }
   return messages[0]
 }
@@ -61,7 +65,7 @@ export async function testRefs(entry: string): Promise<readonly TestRef[]> {
   return Schema.decodeUnknownSync(Schema.Array(TestRef))(await catalog(entry))
 }
 
-function receipt(selection: Selection, results: readonly boolean[]): TestReceipt {
+export function receipt(selection: Selection, results: readonly boolean[]): TestReceipt {
   if (!results.length) {
     throw new Diagnostic({
       code: "NoMatchingTests",

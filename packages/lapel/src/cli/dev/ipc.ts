@@ -15,6 +15,11 @@ const Request = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("trace") }),
     Schema.Struct({ type: Schema.Literal("check") }),
     Schema.Struct({ type: Schema.Literal("inspect"), id: Schema.optionalKey(Schema.String) }),
+    Schema.Struct({
+      type: Schema.Literal("test"),
+      id: Schema.String,
+      layer: Schema.Literals(["story", "scene", "play"]),
+    }),
     Schema.Struct({ type: Schema.Literal("chrome"), revision: Revision, id: Schema.String }),
   ]),
 })

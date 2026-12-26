@@ -3,12 +3,13 @@ import { Console, Data, Effect, Queue, Schema } from "effect"
 import { fastCheck, Inspection } from "../check.ts"
 import { schemaVersion } from "../protocol.ts"
 import { sourceRevision } from "../revision.ts"
-import { runChrome } from "../tests.ts"
+import { runChrome, type TestReceipt } from "../tests.ts"
 import { collectTraces } from "../trace.ts"
 import { inspectionCache } from "../warm.ts"
 import { launchBrowser } from "./browser.ts"
 import { candidateFiles, Installation } from "./install.ts"
 import { listen, sessionError } from "./ipc.ts"
+import { TestWorkers } from "./test-worker.ts"
 
 interface DevOptions {
   readonly entry: string
@@ -62,7 +63,11 @@ export function dev(
       let extensionId: string | null = null
       let artifactSha256: string | null = null
       let changing = true
-      let testing: ReturnType<typeof runChrome> | undefined
+      let testing: Promise<TestReceipt | null> | undefined
+      const workers = yield* Effect.acquireRelease(
+        Effect.sync(() => new TestWorkers(entry, outdir)),
+        (workers) => Effect.promise(() => workers.close()),
+      )
       let edits = 0
       let context: Awaited<ReturnType<typeof launch>> | undefined
       let traces: Awaited<ReturnType<typeof collectTraces>> | undefined
@@ -111,25 +116,38 @@ export function dev(
               if (command.type === "check") return fastCheck(entry, outdir, graph, status())
               if (command.type === "inspect") return inspect(command.id)
               if (command.type === "trace") return traces?.last() ?? null
-              if (!context || !extensionId || status().stale || command.revision !== loaded) {
-                throw sessionError("STALE", "Chrome has not loaded the requested source revision.")
-              }
-              if (testing) throw sessionError("BUSY", "Another Chrome test is running.")
+              if (testing) throw sessionError("BUSY", "Another test is running.")
               const start = edits
-              testing = runChrome({
-                entry,
-                context,
-                extensionId,
-                revision: loaded,
-                id: command.id,
-                dev: !rebuild,
-              })
+              if (
+                !context ||
+                !extensionId ||
+                status().stale ||
+                !loaded ||
+                (command.type === "chrome" && command.revision !== loaded)
+              ) {
+                throw sessionError("STALE", "The project is still building or has changed.")
+              }
+              const current = () => start === edits && !status().stale
+              if (command.type === "test") {
+                if (!graph) return null
+                const accepted = graph
+                testing = workers.run(
+                  command,
+                  accepted,
+                  () => graph === accepted && loaded === accepted.revision && current(),
+                )
+              } else {
+                testing = runChrome({
+                  entry,
+                  context,
+                  extensionId,
+                  revision: loaded,
+                  id: command.id,
+                  dev: !rebuild,
+                }).then((receipt) => ({ ...receipt, stale: receipt.stale || !current() }))
+              }
               try {
-                const receipt = await testing
-                return {
-                  ...receipt,
-                  stale: receipt.stale || edits !== start || revision() !== loaded,
-                }
+                return await testing
               } finally {
                 testing = undefined
               }
@@ -163,6 +181,7 @@ export function dev(
       const build = Effect.gen(function* () {
         changing = true
         if (testing) yield* Effect.promise(() => Promise.resolve(testing).catch(() => undefined))
+        yield* Effect.promise(() => workers.close())
         const source = yield* Effect.try({
           try: revision,
           catch: failure("Cannot read project sources"),
@@ -233,6 +252,7 @@ export function dev(
             extensionId = id
             loaded = built
             graph = candidate.inspection
+            workers.prime(graph)
             yield* Effect.tryPromise({
               try: async () => {
                 await traces?.loaded(id)

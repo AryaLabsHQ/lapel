@@ -1,9 +1,37 @@
 import { realpathSync } from "node:fs"
-import { dirname, relative, sep } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Effect, Exit, Schema, type Scope } from "effect"
 import { validId } from "../resource.ts"
 import { ChromeFixture } from "../testing.ts"
+import { TestRef } from "./protocol.ts"
+import { sourceRevision } from "./revision.ts"
+
+const Task = Schema.Struct({
+  entry: Schema.String,
+  outdir: Schema.String,
+  revision: Schema.String,
+  tests: Schema.Array(TestRef),
+  id: Schema.String,
+  layer: Schema.Literals(["story", "scene", "play"]),
+})
+
+const disconnected = () => process.exit(1)
+
+async function waitForTask() {
+  // A waiting worker has no project imports. Never leave it running after dev exits.
+  process.once("disconnect", disconnected)
+  if (!process.connected) disconnected()
+  const request = new Promise<unknown>((resolve) => process.once("message", resolve))
+  await Promise.all([
+    import("effect/ui/html/testing"),
+    import("effect/ui/testing"),
+    import("../chrome/index.ts"),
+    import("../index.ts"),
+  ])
+  process.send?.("ready")
+  return Schema.decodeUnknownSync(Task)(await request)
+}
 
 const fields = { id: Schema.String, source: Schema.String }
 const Catalog = Schema.Array(
@@ -19,8 +47,13 @@ const Catalog = Schema.Array(
   ]),
 )
 
-const [, , path, id, layer] = process.argv
+const task = process.argv[2] === "--standby" ? await waitForTask() : null
+const path = task ? join(dirname(task.entry), "lapel.tests.ts") : process.argv[2]
+const id = task?.id ?? process.argv[3]
+const layer = task?.layer ?? process.argv[4]
 if (!path || !process.send) throw new Error("Missing catalog or IPC channel")
+// Resolve fixture reads from the extension, even when the CLI ran in a parent directory.
+process.chdir(dirname(path))
 const root = dirname(realpathSync(path))
 const module = await import(pathToFileURL(path).href)
 const cases = Schema.decodeUnknownSync(Catalog)(module.default)
@@ -34,7 +67,17 @@ const refs = cases.map((item) => {
   return { file, id: item.id, layer: item.layer }
 })
 
-if (!layer) process.send(refs)
+if (
+  task &&
+  (sourceRevision(task.entry, task.outdir) !== task.revision ||
+    refs.length !== task.tests.length ||
+    refs.some(({ file, id, layer }, i) => {
+      const expected = task.tests[i]
+      return file !== expected?.file || id !== expected.id || layer !== expected.layer
+    }))
+) {
+  process.send("stale")
+} else if (!layer) process.send(refs)
 else {
   const results = []
   for (const item of cases) {
@@ -47,3 +90,4 @@ else {
   }
   process.send(results)
 }
+if (task) process.off("disconnect", disconnected)

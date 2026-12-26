@@ -39,6 +39,16 @@ The browser session keeps the inspection report for the build Chrome accepted. W
 
 Use `check --json` for a fresh full plan. Clean verification always runs independently of this session. If the connection drops before an incremental check returns, Lapel cannot tell whether the baseline advanced. It reports an error so you can request a full check explicitly.
 
+## Run a focused UI test
+
+```sh
+bun lapel test --id Panel/CopyPage --layer play --json
+```
+
+Use `story`, `scene` or `play` to run the corresponding registered cases without opening a popup. With a current development session, the command can use a fresh Bun process that already loaded framework code. The worker loads your project for that request and exits after one run. Test state never carries into the next invocation. Without a session, these layers still work independently.
+
+Check the reported revision, case count and `stale` flag. A failed or stale receipt exits nonzero. Wait for a successful reload before using a stale result to decide what to test again. If the connection drops after dispatch, Lapel reports an unconfirmed outcome and leaves the decision to rerun with you.
+
 ## Isolation and recovery
 
 Each build runs in a fresh Bun process. The watcher polls the same content digest as the CLI, including tracked relative imports outside the project. Restart after dependency installation, changes to your local Lapel checkout or configuration changes outside the tracked inputs. The project revision identifies the tracked project sources. Use the artifact digest to compare built bytes.

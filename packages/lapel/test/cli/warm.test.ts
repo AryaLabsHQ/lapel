@@ -135,3 +135,61 @@ test("only canonical requests attach and an ambiguous check is never repeated", 
   }
   expect(await warmReport(["check", entry, "--changed", "--json"])).toBeUndefined()
 })
+
+test("warm tests accept only the requested layer, fresh counts and sanitized results", async () => {
+  using tmp = fixture()
+  const entry = join(tmp.path, "extension.ts")
+  const id = "Panel/CopyPage"
+  const layer = "story"
+  const revision = "a".repeat(64)
+  const receipt = {
+    id,
+    layer,
+    revision,
+    attempted: 2,
+    passed: 2,
+    failed: 0,
+    failedCases: [],
+    stale: false,
+  }
+  let result: unknown = { ...receipt, privateLog: "canary" }
+  let requests = 0
+  const close = await listen(entry, async (command) => {
+    requests++
+    expect(command).toEqual({ type: "test", id, layer })
+    return result
+  })
+  const args = ["test", entry, "--id", id, "--layer", layer, "--json"]
+  try {
+    for (const other of ["unknown", "chrome", "--help"]) {
+      expect(await warmReport([...args.slice(0, 5), other, "--json"])).toBeUndefined()
+    }
+    expect(requests).toBe(0)
+    const pass = await query(tmp.path, "test", "--id", id, "--layer", layer, "--json")
+    expect(pass.code).toBe(0)
+    expect(pass.report).toEqual({ ...receipt, command: "test", schemaVersion: 1, ok: true })
+    result = { ...receipt, passed: 1, failed: 1, failedCases: [2] }
+    const failed = await query(tmp.path, ...args)
+    expect(failed.code).toBe(1)
+    expect(failed.report).toMatchObject({ ok: false, failedCases: [2] })
+    result = { ...receipt, stale: true }
+    expect(await warmReport(args)).toMatchObject({ ok: false, stale: true })
+    const bad = [
+      { id: "Other" },
+      { layer: "play" },
+      { revision: "stale" },
+      { attempted: 0, passed: 0 },
+      { attempted: 1 },
+      { passed: 1, failed: 1, failedCases: [3] },
+    ]
+    for (const mismatch of bad) {
+      result = { ...receipt, ...mismatch }
+      expect(await warmReport(args)).toMatchObject({ ok: false, code: "LAPEL_SESSION_UNAVAILABLE" })
+    }
+    expect(requests).toBe(3 + bad.length)
+    result = null
+    expect(await warmReport(args)).toBeUndefined()
+  } finally {
+    close()
+  }
+})
