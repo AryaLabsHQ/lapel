@@ -199,6 +199,10 @@ function inspect(this: Element, control: Control, point: Point | null, other?: E
           for (const node of slot.assignedNodes({ flatten: true })) {
             if (node.contains(hit)) return true
             if (node instanceof Text && hit === node.parentElement) {
+              // A non-interactive slot lets the pointer fall through to the
+              // same host without activating the control.
+              const style = getComputedStyle(slot)
+              if (style.pointerEvents === "none" || style.visibility !== "visible") continue
               const range = document.createRange()
               range.selectNodeContents(node)
               for (const { left, right, top, bottom } of range.getClientRects())

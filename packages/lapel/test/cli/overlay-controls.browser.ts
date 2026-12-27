@@ -30,6 +30,7 @@ await Bun.write(
   <rich-label><span><b>Save rich</b></span></rich-label>
   <forward-label>Save forward</forward-label>
   <blocked-label>Save blocked</blocked-label>
+  <loading-label>Save loading</loading-label>
   <script src="popup.js"></script>`,
 )
 await Bun.write(
@@ -39,7 +40,7 @@ const first = document.querySelector("first-control").attachShadow({mode:"open"}
 first.innerHTML = "<button>Open component</button><nested-control></nested-control>"
 const nested = first.querySelector("nested-control").attachShadow({mode:"closed"})
 nested.innerHTML = "<button>Closed component</button><button>Duplicate</button>"
-for (const label of ["text","rich","forward","blocked"]) {
+for (const label of ["text","rich","forward","blocked","loading"]) {
   const host = document.querySelector(label+"-label")
   let inner = host.attachShadow({ mode: label==="text" ? "open" : "closed" })
   if (label==="forward") {
@@ -47,6 +48,10 @@ for (const label of ["text","rich","forward","blocked"]) {
     inner = inner.querySelector("base-control").attachShadow({ mode:"closed" })
   }
   inner.innerHTML = "<button><slot></slot></button>"
+  if (label==="loading") {
+    host.style.display="inline-block"
+    inner.querySelector("button").style.pointerEvents="none"
+  }
   if (label==="blocked") {
     inner.innerHTML += "<style>:host{position:relative}:host::after{content:'';position:absolute;inset:0}</style>"
   }
@@ -296,6 +301,7 @@ await toolbar.button("Closed component").expectVisible()
 await toolbar.button("Closed component").click()
 await toolbar.button("Closed component").expectFocused()
 await assert.rejects(toolbar.button("Save blocked").click(), failure("covered"))
+await assert.rejects(toolbar.button("Save loading").click(), failure("covered"))
 for (const label of ["text", "rich", "forward"]) {
   await toolbar.button(`Save ${label}`).click()
   await toolbar.locator(`${label}-label`).expectAttribute("data-clicked", "true")
