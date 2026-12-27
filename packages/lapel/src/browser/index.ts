@@ -84,8 +84,16 @@ export const ContextMenu = (
 export { ActionDefect, TransportError } from "../browser/dispatch.ts"
 export { Capability } from "../capability.ts"
 export { Clipboard, ClipboardError } from "../chrome/clipboard.ts"
+export { navigation, type PageNavigation } from "../chrome/navigation.ts"
 export { type PanelImplementation, Popup, type PopupProps } from "../chrome/panel.ts"
 export { closePopup, openShortcuts, PopupError } from "../chrome/popup.ts"
+export type {
+  StorageField,
+  StorageFields,
+  StoragePatch,
+  StorageRecordOptions,
+  StorageSnapshot,
+} from "../chrome/storage.ts"
 export { Storage, StorageError, type StorageOptions } from "../chrome/storage.ts"
 export { ContentUI, type ContentUISession } from "../chrome/ui.ts"
 

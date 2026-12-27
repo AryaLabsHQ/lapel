@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { Schema } from "effect"
 import type { TargetName } from "../target.ts"
-import { gitBaseline, validatePath } from "./baseline.ts"
+import { gitBaseline, workspacePaths } from "./baseline.ts"
 import { workdir } from "./cache.ts"
 import { Baseline, Inspection as Graph, impact, projectBaseline } from "./check.ts"
 import { Diagnostic } from "./protocol.ts"
@@ -139,10 +139,11 @@ export function selectChanges(
   entry: string,
   target: TargetName,
   inspection: Inspection,
-  base: GitBase | null,
+  baseline: GitBase | string | null,
 ) {
   const after = currentGraph(entry, target, inspection)
-  if (base) for (const path of Object.keys(after.files)) validatePath(path)
+  if (baseline && typeof baseline !== "string") workspacePaths(entry, after.files)
+  const base = typeof baseline === "string" ? gitBaseline(entry, baseline, after) : baseline
   const before = !base
     ? null
     : base.revision === after.revision
@@ -198,7 +199,7 @@ export function changePlan(
   target: TargetName,
   inspection: Inspection,
 ) {
-  return selectChanges(entry, target, inspection, gitBaseline(entry, base))
+  return selectChanges(entry, target, inspection, base)
 }
 
 export function cleanPlan(entry: string, target: TargetName, inspection: Inspection) {

@@ -2,6 +2,7 @@ import { chmodSync, lstatSync, mkdirSync, rmdirSync, unlinkSync } from "node:fs"
 import { createServer, type Socket } from "node:net"
 import * as Schema from "effect/Schema"
 import type { TargetName } from "../../target.ts"
+import { localLayers } from "../../testing.ts"
 import { Diagnostic, DiagnosticFields, schemaVersion } from "../protocol.ts"
 import { Revision, TraceContext } from "../trace-protocol.ts"
 import { endpoint, exchange, InactiveSession, readLine, recovery } from "./channel.ts"
@@ -19,7 +20,7 @@ const Request = Schema.Struct({
     Schema.Struct({
       type: Schema.Literal("test"),
       id: Schema.String,
-      layer: Schema.Literals(["story", "scene", "play"]),
+      layer: Schema.Literals(localLayers),
     }),
     Schema.Struct({
       type: Schema.Literals(["chrome", "toolbar"]),

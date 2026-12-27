@@ -13,6 +13,11 @@ const Node = Schema.Struct({
   type: Schema.String,
   definition: Schema.optionalKey(Schema.String),
   implementation: Schema.optionalKey(Schema.String),
+  handler: Schema.optionalKey(
+    Schema.Struct({ file: Schema.String, name: Schema.String, isolated: Schema.Boolean }),
+  ),
+  from: Schema.optionalKey(Schema.Array(Schema.String)),
+  source: Schema.optionalKey(Schema.String),
   automatic: Schema.optionalKey(
     Schema.Struct({
       matches: Schema.Array(Schema.String),
@@ -81,15 +86,33 @@ export function impact(
   // Use both graphs. A removed action still affects its former callers and tests.
   const nodes = [...(before?.nodes ?? []), ...after.nodes]
   const tests = [...(before?.tests ?? []), ...after.tests]
+  // Stop only the direct import of a single-export handler into its own
+  // host. The operation graph tracks its callers. A module with additional
+  // exports could also feed unrelated handlers in the same host.
+  const graphs = (before ? [before, after] : [after]).map(({ importers, nodes }) => {
+    const hosts = new Map<string, Set<string>>()
+    for (const { handler, implementation } of nodes) {
+      if (!handler?.isolated || !implementation) continue
+      const parents = hosts.get(handler.file) ?? new Set<string>()
+      parents.add(implementation)
+      hosts.set(handler.file, parents)
+    }
+    return { importers, hosts }
+  })
   // A file can declare a binding and also export a helper for unrelated callers.
   // Walk both import graphs before following resource edges, including removed links.
-  const paths = new Set(changed)
-  for (const file of paths) {
-    for (const graph of [before, after]) {
-      if (!graph || !Object.hasOwn(graph.importers, file)) continue
-      for (const parent of graph.importers[file] ?? []) paths.add(parent)
+  function importers(files: string[], scope: "resources" | "tests" = "resources") {
+    const paths = new Set(files)
+    for (const file of paths) {
+      for (const graph of graphs) {
+        if (!Object.hasOwn(graph.importers, file)) continue
+        const hosts = scope === "resources" ? graph.hosts.get(file) : undefined
+        for (const parent of graph.importers[file] ?? []) if (!hosts?.has(parent)) paths.add(parent)
+      }
     }
+    return paths
   }
+  const paths = importers(changed)
   const ids = new Set<string>()
   // A private or re-exported declaration has no unique source file. If the edit
   // reaches the extension definition, include those IDs even when the entry
@@ -104,22 +127,24 @@ export function impact(
   if (changed.includes("lapel.tests.ts") || !isDeepStrictEqual(before?.tests, after.tests)) {
     for (const test of tests) ids.add(test.id)
   }
+  const owned = new Set<string>()
+  for (const path of paths) {
+    const owners = nodes.filter(
+      (node) =>
+        node.definition === path || node.implementation === path || node.handler?.file === path,
+    )
+    const suites = tests.filter((test) => test.file === path)
+    if (owners.length + suites.length) owned.add(path)
+    for (const owner of [...owners, ...suites]) ids.add(owner.id)
+  }
+  // A sibling helper need not have a declaration of its own. Only narrow
+  // selection if this particular edit reaches a known resource or registration.
   const unknown =
     !before ||
-    [...paths].some((path) => {
-      const owners = nodes.filter(
-        (node) => node.definition === path || node.implementation === path,
-      )
-      const suites = tests.filter((test) => test.file === path)
-      for (const owner of [...owners, ...suites]) ids.add(owner.id)
-      // A standalone test may import the popup without being part of the plan
-      // or catalog. Keep walking past ownerless importers to find actual consumers.
-      // Fall back only when the edit itself or the root entry has no owner.
-      return (
-        path !== "lapel.tests.ts" &&
-        owners.length + suites.length === 0 &&
-        (path === entry || changed.includes(path))
-      )
+    (paths.has(entry) && !owned.has(entry)) ||
+    changed.some((path) => {
+      if (path === "lapel.tests.ts" || owned.has(path)) return false
+      return !path.startsWith("../") || ![...importers([path])].some((user) => owned.has(user))
     })
   const old = new Map(before?.nodes.map((node) => [node.id, node]))
   const current = new Map(after.nodes.map((node) => [node.id, node]))
@@ -136,9 +161,23 @@ export function impact(
     }
   }
   for (const id of ids) for (const caller of callers.get(id) ?? []) ids.add(caller)
+  // A test registered against one operation can exercise its siblings through
+  // a host fixture. Follow imports through the host for tests only, without
+  // treating the host, extension entry or other callers as edited.
+  if (tests.length && graphs.some(({ hosts }) => hosts.size)) {
+    const testPaths = importers(changed, "tests")
+    for (const test of tests) if (testPaths.has(test.file)) ids.add(test.id)
+  }
   // Rerun an existing action when a shortcut or menu starts targeting it.
   // Do this after traversing callers so unrelated triggers stay out of the result.
-  const actions = new Set(nodes.filter((node) => node.type === "Action").map((node) => node.id))
+  const actions = new Set(
+    nodes
+      .filter(
+        ({ type }) =>
+          type === "Action" || type === "Chrome.WorkerAction" || type === "Chrome.ContentAction",
+      )
+      .map((node) => node.id),
+  )
   const native = (node: typeof Node.Type) =>
     node.type === "Browser.Command" || node.type === "Browser.ContextMenu"
   for (const node of nodes) {
@@ -257,6 +296,9 @@ export function projectBaseline(
       type: node.type,
       ...(node.definition && { definition: node.definition }),
       ...(node.implementation && { implementation: node.implementation }),
+      ...(node.handler && { handler: node.handler }),
+      ...(node.from && { from: node.from }),
+      ...(node.source && { source: node.source }),
       ...(node.automatic && { automatic: node.automatic }),
       ...(node.mount && { mount: node.mount }),
       ...(node.hostPermissions && { hostPermissions: node.hostPermissions }),

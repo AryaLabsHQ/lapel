@@ -6,6 +6,7 @@ import type { Plan } from "../plan.ts"
 import { targetNames } from "../target.ts"
 import { defaultOutdir } from "./cache.ts"
 import { Diagnostic } from "./protocol.ts"
+import { moduleResolver } from "./workspace.ts"
 
 export function digest(data: Uint8Array | string) {
   return new Bun.CryptoHasher("sha256").update(data).digest("hex")
@@ -26,35 +27,40 @@ export const generatedFile = (name: string) =>
   /-[a-f0-9]{12}\.zip$/.test(name) || name.endsWith(".tsbuildinfo")
 const local = (root: string, path: string) => relative(root, path).split(sep).join("/")
 
-function styleImports(file: string, bytes: Buffer) {
+function styleImports(
+  file: string,
+  bytes: Buffer,
+  resolveInput: ReturnType<typeof moduleResolver>,
+) {
   // Track literal local @imports, including url(...) and nested stylesheets.
   const code = bytes.toString().replace(/\/\*[\s\S]*?\*\//g, "")
   const pattern = /@import\s+(?:url\(\s*)?(?:"([^"\n]+)"|'([^'\n]+)'|([^"'\s;)]+))/gi
   const files: string[] = []
   for (const [, double, single, plain] of code.matchAll(pattern)) {
-    const path = (double ?? single ?? plain)?.split(/[?#]/, 1)[0]
-    if (path && !/^([a-z]+:|\/)/i.test(path) && path.endsWith(".css"))
-      files.push(resolve(dirname(file), path))
+    const path = (double ?? single ?? plain)?.replace(/(?!^)[?#].*$/, "")
+    if (!path || /^([a-z]+:|\/)/i.test(path)) continue
+    const local = resolve(dirname(file), path)
+    if (path.endsWith(".css") && lstatSync(local, { throwIfNoEntry: false })?.isFile())
+      files.push(local)
+    else files.push(...resolveInput(path, dirname(file)))
   }
   return files
 }
 
-function imports(file: string, bytes: Buffer, root: string) {
-  if (file.endsWith(".css")) return styleImports(file, bytes)
+function imports(
+  file: string,
+  bytes: Buffer,
+  root: string,
+  resolveInput: ReturnType<typeof moduleResolver>,
+) {
+  if (file.endsWith(".css")) return styleImports(file, bytes, resolveInput)
   const suffix = /\.[cm]?([tj]sx?)$/.exec(file)?.[1]
   const transpiler = suffix && transpilers.get(suffix)
   if (!transpiler) return []
   const targets: string[] = []
   try {
     for (const { path } of transpiler.scanImports(bytes)) {
-      try {
-        const target = Bun.resolveSync(path, dirname(file))
-        // Keep aliases that Bun resolves into this project. Bare package imports
-        // can point to sibling workspaces, which are dependencies of the toolchain.
-        if (path.startsWith(".") || target.startsWith(root + sep)) targets.push(target)
-      } catch {
-        // Deleted imports drop out of the digest. Plan loading diagnoses missing modules.
-      }
+      targets.push(...resolveInput(path, dirname(file)))
     }
     // Relative browser entry declarations aren't imports. Limit probing to source literals
     // in entry/styles fields, then check the actual planner paths before claiming success.
@@ -91,6 +97,7 @@ export function snapshot(entry: string, outdir?: string) {
   const output = resolveThroughParent(outdir ?? join(root, "dist"))
   const files = new Map<string, string>()
   const importers = new Map<string, Set<string>>()
+  const resolveInput = moduleResolver(root)
 
   function add(file: string, asset: boolean) {
     const key = local(root, file)
@@ -98,7 +105,7 @@ export function snapshot(entry: string, outdir?: string) {
     const bytes = readFileSync(file)
     files.set(key, digest(bytes))
     if (asset) return
-    for (const target of imports(file, bytes, root)) {
+    for (const target of imports(file, bytes, root, resolveInput)) {
       if (
         !target.includes(`${sep}node_modules${sep}`) &&
         lstatSync(target, { throwIfNoEntry: false })?.isFile()

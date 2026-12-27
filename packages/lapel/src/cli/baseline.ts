@@ -1,6 +1,9 @@
-import { dirname } from "node:path"
+import { lstatSync, readlinkSync, realpathSync } from "node:fs"
+import { dirname, join, relative, resolve, sep } from "node:path"
+import type { Baseline } from "./check.ts"
 import { Diagnostic } from "./protocol.ts"
-import { digest, generatedDirectory, generatedFile, inventory } from "./revision.ts"
+import { digest, generatedDirectory, generatedFile, inventory, snapshot } from "./revision.ts"
+import { workspace } from "./workspace.ts"
 
 function invalidBase() {
   return new Diagnostic({
@@ -49,29 +52,118 @@ export function validatePath(path: string) {
     throw new Diagnostic({
       code: "VerifyBasePath",
       phase: "plan",
-      message: "Changed verification requires project-relative paths inside the entry directory.",
-      next: "Move external inputs under the project directory or run verify --clean.",
+      message:
+        "Changed verification requires project-relative paths inside the project or its workspace packages.",
+      next: "Move external inputs under the project or a workspace package, or run verify --clean.",
     })
 }
 
-export function gitBaseline(entry: string, ref: string) {
+export function workspacePaths(entry: string, files: Readonly<Record<string, string>>) {
+  const root = realpathSync(dirname(entry))
+  const members = workspace(root)
+  const siblings = new Set<string>()
+  const paths = new Set<string>()
+  for (const file of Object.keys(files)) {
+    if (members && file.startsWith("../")) {
+      const path = resolve(root, file)
+      const pkg = members.member(path)
+      if (
+        relative(root, path).split(sep).join("/") === file &&
+        (members.config === path || pkg) &&
+        realpathSync(path) === path
+      ) {
+        validatePath(file.replace(/^(?:\.\.\/)+/, ""))
+        siblings.add(file)
+        paths.add(pkg ? relative(root, pkg.dir).split(sep).join("/") : file)
+        continue
+      }
+    }
+    validatePath(file)
+  }
+  return { siblings, paths }
+}
+
+type Inputs = Pick<Baseline, "files" | "importers">
+
+// The scanner ignores links. A root documentation alias adds no input when
+// both trees point directly to the same tracked, non-executable guide.
+function guideAlias(
+  entry: string,
+  source: Inputs,
+  path: string,
+  id: string,
+  guides: ReadonlySet<string>,
+) {
+  if (!/^[\w-]+\.md$/i.test(path) || Object.hasOwn(source.importers, path)) return false
+  const alias = join(dirname(entry), path)
+  if (!lstatSync(alias, { throwIfNoEntry: false })?.isSymbolicLink()) return false
+  const target = readlinkSync(alias)
+  if (!guides.has(target) || Object.hasOwn(source.importers, target)) return false
+  const guide = lstatSync(join(dirname(entry), target), { throwIfNoEntry: false })
+  return (
+    guide?.isFile() &&
+    (guide.mode & 0o111) === 0 &&
+    git(entry, ["cat-file", "blob", id]).equals(Buffer.from(target))
+  )
+}
+
+export function gitBaseline(entry: string, ref: string, inputs?: Inputs) {
   const commit = resolveBase(entry, ref)
-  const tree = git(entry, ["ls-tree", "-r", "-z", commit, "--", "."])
+  const source = inputs ?? snapshot(entry)
+  const { siblings, paths } = workspacePaths(entry, source.files)
+  const tree = git(entry, [
+    "--literal-pathspecs",
+    "ls-tree",
+    "-r",
+    "-z",
+    commit,
+    "--",
+    ".",
+    ...paths,
+  ])
   const blobs = new Map<string, string>()
-  for (const item of new TextDecoder("utf-8", { fatal: true }).decode(tree).split("\0")) {
+  const items = new TextDecoder("utf-8", { fatal: true }).decode(tree).split("\0")
+  const guides = new Set(
+    items.flatMap((item) => {
+      const match = /^100644 blob [a-f0-9]+\t([\w-]+\.md)$/i.exec(item)
+      return match?.[1] ? [match[1]] : []
+    }),
+  )
+  for (const item of items) {
     if (!item) continue
     const tab = item.indexOf("\t")
     if (tab === -1) throw invalidBase()
     const path = item.slice(tab + 1)
-    validatePath(path)
-    const parts = path.split("/")
-    if (parts.some((name) => name.startsWith("."))) continue
+    if (!siblings.has(path)) {
+      const local = path.replace(/^(?:\.\.\/)+/, "")
+      validatePath(local)
+      const parts = local.split("/")
+      if (parts.some((name) => name.startsWith("."))) continue
+      if (
+        parts[0] !== "public" &&
+        (parts.slice(0, -1).some(generatedDirectory) || generatedFile(path))
+      )
+        continue
+      if (local !== path) {
+        // A deleted workspace module can redirect an unchanged import to
+        // a fallback already present at the base. Keep removals from reached
+        // packages conservatively, without reading unrelated live files.
+        if (
+          !/\.(?:[cm]?[jt]sx?|css|json)$/.test(path) ||
+          lstatSync(resolve(dirname(entry), path), { throwIfNoEntry: false })
+        )
+          continue
+      }
+    }
+    const [mode, type, id] = item.slice(0, tab).split(" ")
     if (
-      parts[0] !== "public" &&
-      (parts.slice(0, -1).some(generatedDirectory) || generatedFile(path))
+      mode === "120000" &&
+      type === "blob" &&
+      id &&
+      oid.test(id) &&
+      guideAlias(entry, source, path, id, guides)
     )
       continue
-    const [mode, type, id] = item.slice(0, tab).split(" ")
     if (mode === "120000" || mode === "160000")
       throw new Diagnostic({
         code: "VerifyBasePath",

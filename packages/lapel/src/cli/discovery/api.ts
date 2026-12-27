@@ -1,6 +1,6 @@
 import { version as effectVersion } from "effect/package.json" with { type: "json" }
 import { name, version } from "../../../package.json" with { type: "json" }
-import type { Permission } from "../../capability.ts"
+import type { Permission, WorkerPermission } from "../../capability.ts"
 import { Diagnostic } from "../protocol.ts"
 import signatures from "./signatures.json" with { type: "json" }
 
@@ -14,7 +14,7 @@ interface Entry {
   readonly commonErrors: readonly string[]
   readonly module: string
   readonly hosts: readonly ("content" | "popup" | "worker" | "test" | "plan")[]
-  readonly permissions: readonly Permission[]
+  readonly permissions: readonly (Permission | WorkerPermission)[]
   readonly description: string
   readonly example: string
   readonly testTools: readonly SymbolName[]
@@ -23,6 +23,7 @@ interface Entry {
 const content = ["content"] as const
 const popup = ["popup"] as const
 const both = ["content", "popup"] as const
+const allHosts = ["content", "popup", "worker"] as const
 const remote = ["activeTab", "scripting"] as const
 const browser = "@lapeljs/core/browser"
 const harness = "@lapeljs/core/browser/testing"
@@ -106,6 +107,7 @@ describe(
     "Chrome.compile",
     "Chrome.Worker",
     "Chrome.ContentScript",
+    "Chrome.Overlay",
   ],
   ["An explicit targets list replaces the default."],
 )
@@ -114,26 +116,170 @@ describe(
   "Chrome.Worker",
   ["worker"],
   [],
-  "Declare one Chrome service worker. Default-export Capture.implement(setup) from its entry. Register listeners synchronously in the scoped Effect and fork continuing work with Effect.forkScoped.",
-  'Chrome.Worker("Capture", { entry: "./worker.ts", permissions: { storage: "Save captures" }, hosts: { "https://example.test/*": "Read captures from this site" } })',
-  ["Chrome.Target", "Chrome.ContentScript", "Browser.Popup"],
+  "Declare one Chrome worker. Default-export Capture.implement({ actions, events, layer }) from its entry. List each handler’s bindings in uses. Share services with a Layer or supply top-level uses and a layer factory. A worker without actions can still implement a scoped setup Effect.",
+  'Chrome.Worker("Capture", { entry: "./worker.ts", actions: { GetSource: Action.make({ from: [Panel, Reader], success: Schema.String, error: Schema.String }) } })',
   [
+    "Action.make",
+    "Chrome.sender",
+    "Chrome.Navigation.beforeNavigate",
+    "Chrome.Navigation.committed",
+    "Chrome.Navigation.historyChanged",
+    "Chrome.Tabs.removed",
+    "Chrome.Debugger.detached",
+    "Chrome.Debugger.event",
+    "Chrome.ContentScript",
+    "Chrome.Overlay",
+    "Browser.Popup",
+    "Browser.Storage.record",
+    "Chrome.Target",
+  ],
+  [
+    "List the registered popup or automatic script declarations in each action’s from array. Implement every action exactly once.",
+    "Register listeners and acquire the worker layer synchronously. Fork continuing work in its scope.",
     "Use a nonempty reason for every API permission and host. Host patterns must end in /*.",
-    "The worker is Chrome-only. Use the same declaration for registration and implementation.",
+  ],
+  [
+    "Test.worker",
+    "BrowserTest.worker",
+    "BrowserTest.workerHost",
+    "BrowserTest.action",
+    "BrowserTest.Background",
   ],
 )
+describe(
+  "@lapeljs/core/chrome",
+  "Chrome.sender",
+  ["worker"],
+  [],
+  "Bind the Chrome.Sender metadata supplied by Chrome for one worker action. After checking the caller and decoding the payload, Lapel runs the optional synchronous authorize predicate before run.",
+  'Capture.implement({ actions: { GetSource: { uses: { sender: Chrome.sender }, authorize: sender => !sender.tab || sender.tab.incognito === false, run: ({ sender }) => sender.origin ? Effect.succeed(sender.origin) : Effect.fail("Missing origin") } } })',
+  ["Chrome.Worker", "Action.make", "Chrome.context"],
+  [
+    "Sender is unavailable in events and layer setup. Treat tab and document fields as optional.",
+    "Use sender metadata for policy. A caller’s payload cannot prove its identity.",
+  ],
+  ["BrowserTest.workerHost", "BrowserTest.worker"],
+)
+
+const events = [
+  [
+    "Chrome.Navigation.beforeNavigate",
+    ["webNavigation"],
+    "Observe a pending navigation before Chrome commits the document.",
+    "The destination has no committed documentId yet.",
+    "uses: {}, run: (_, event) => Effect.logDebug(event.tabId)",
+  ],
+  [
+    "Chrome.Navigation.committed",
+    ["webNavigation"],
+    "Identify the committed document by tabId and documentId.",
+    "Filter frameId when only the top-level page should trigger work.",
+    "uses: {}, run: (_, event) => Effect.logDebug(event.transitionType)",
+  ],
+  [
+    "Chrome.Navigation.historyChanged",
+    ["webNavigation"],
+    "Observe History API changes within an existing document.",
+    "A history update can reuse the same documentId.",
+    'uses: { refresh: Reader.Refresh }, run: ({ refresh }, { tabId, documentId }) => refresh.at({ tabId, documentId })().pipe(Effect.catch(() => Effect.logDebug("Reader unavailable")))',
+  ],
+  [
+    "Chrome.Tabs.removed",
+    [],
+    "Release per-tab state using tabId when a tab closes.",
+    "Use isWindowClosing to distinguish a closing window.",
+    "uses: {}, run: (_, event) => Effect.logDebug(event.tabId)",
+  ],
+  [
+    "Chrome.Debugger.detached",
+    ["debugger"],
+    "Observe a debugger session ending with its source and reason.",
+    "The debuggee may have a targetId or extensionId instead of a tabId.",
+    "uses: {}, run: (_, event) => Effect.logDebug(event.reason)",
+  ],
+  [
+    "Chrome.Debugger.event",
+    ["debugger"],
+    "Handle a debugger protocol event with its source, method and optional params.",
+    "Validate params for the specific method before reading its fields.",
+    "uses: {}, run: (_, event) => Effect.logDebug(event.method)",
+  ],
+] as const
+for (const [symbol, permissions, description, error, handler] of events) {
+  describe(
+    "@lapeljs/core/chrome",
+    symbol,
+    ["worker"],
+    permissions,
+    `${description} Use this source in the worker’s events table.`,
+    `Observer.implement({ events: { Observe: { source: ${symbol}, ${handler} } } })`,
+    ["Chrome.Worker", "Chrome.ContentScript"],
+    [
+      ...permissions.map(
+        (permission) => `Declare ${permission} with a reason in the worker’s permissions.`,
+      ),
+      error,
+    ],
+    ["Test.worker", "BrowserTest.workerHost"],
+  )
+}
+
 describe(
   "@lapeljs/core/chrome",
   "Chrome.ContentScript",
   content,
   [],
-  "Run a scoped Effect automatically on matching pages in Chrome. Default-export Reader.implement(setup) from the entry. For on-demand actions use Browser.ContentScript.",
-  'Chrome.ContentScript("Reader", { entry: "./reader.ts", injection: "automatic", world: "isolated", matches: ["https://example.test/*"], runAt: "document_start" })',
-  ["Chrome.Worker", "Browser.ContentScript"],
+  "Run page logic on matching Chrome pages. Default-export Reader.implement({ uses, run }) and return the declared action handlers from run, or null to disable them for this document. Without actions, a script can also implement a scoped Effect. Use Chrome.Overlay for Effect UI.",
+  'Chrome.ContentScript("Reader", { entry: "./reader.ts", injection: "automatic", world: "isolated", matches: ["https://example.test/*"], runAt: "document_start", actions: { Refresh: Action.make({}) } })',
   [
-    "Automatic scripts need match patterns and a runAt of document_start, document_end or document_idle.",
-    "Use the isolated world. Automatic scripts do not declare an action table.",
+    "Chrome.Worker",
+    "Chrome.context",
+    "Chrome.Overlay",
+    "Browser.navigation",
+    "Chrome.Navigation.historyChanged",
+    "Action.make",
+    "Browser.ContentScript",
   ],
+  [
+    "Use the isolated world, match patterns and a runAt of document_start, document_end or document_idle.",
+    "Only a worker can call an automatic action. Pass tabId and exactly one of frameId or documentId to .at(target)(payload). This never injects a missing script or retries.",
+  ],
+  ["BrowserTest.scriptHost", "BrowserTest.workerHost"],
+)
+describe(
+  "@lapeljs/core/chrome",
+  "Chrome.Overlay",
+  content,
+  [],
+  "Mount Effect UI on matching Chrome pages in a scoped shadow root. Define commands with Overlay.commands and default-export Overlay.implement({ component, commands, mount }) from the entry. For a component factory, declare its bindings in uses.",
+  'Chrome.Overlay("Overlay", { entry: "./overlay.ts", injection: "automatic", world: "isolated", matches: ["https://example.test/*"], runAt: "document_start" })',
+  [
+    "Chrome.ContentScript",
+    "Chrome.context",
+    "Browser.navigation",
+    "Browser.document",
+    "Chrome.Worker",
+    "Browser.Popup",
+  ],
+  [
+    'The shadow root is closed by default. Setting mount.mode to "open" lets page scripts inspect and modify its contents.',
+    "Build commands with the same overlay declaration. Use Chrome.ContentScript for worker-addressable actions.",
+    "Use a custom element name such as notes-overlay for mount.host and pass CSS text in mount.styles.",
+  ],
+  ["BrowserTest.scriptHost"],
+)
+describe(
+  "@lapeljs/core/chrome",
+  "Chrome.context",
+  content,
+  [],
+  "Read the current content script’s incognito flag and check active() before using the extension runtime after an await.",
+  "Reader.implement({ uses: { context: Chrome.context }, run: ({ context }) => Effect.succeed(context.incognito ? null : { Refresh: () => Effect.sync(() => { if (context.active()) refreshPage() }) }) })",
+  ["Chrome.ContentScript", "Chrome.Overlay", "Browser.navigation", "Chrome.sender"],
+  [
+    "An unavailable private browsing flag counts as private. A revoked automatic script closes its scope.",
+  ],
+  ["BrowserTest.scriptHost"],
 )
 describe(
   "@lapeljs/core/firefox",
@@ -221,24 +367,27 @@ describe(
 describe(
   name,
   "Action.make",
-  content,
+  ["content", "worker"],
   [],
-  "Declare the message codecs. Omitted payload and success are void. Omitted error is never.",
+  "Declare the message codecs. Omitted payload and success are void. Omitted error is never. Worker actions also require a nonempty from array of allowed popup or automatic script declarations.",
   "Action.make({ success: Schema.String })",
-  ["Browser.ContentScript", "Binding.make"],
-  ["The input, success and error must match the declared codecs."],
-  ["BrowserTest.action"],
+  ["Browser.ContentScript", "Chrome.ContentScript", "Chrome.Worker", "Binding.make"],
+  [
+    "The input, success and error must match the declared codecs.",
+    "Only worker actions accept from.",
+  ],
+  ["BrowserTest.action", "BrowserTest.worker"],
 )
 describe(
   name,
   "Binding.make",
-  both,
+  allHosts,
   [],
   "Compose named dependencies. Each caller must support the nested bindings and incurs their permissions.",
   'Binding.make("Copy", { uses: { write: Browser.Clipboard.write }, run: ({ write }, text: string) => write(text) })',
-  ["Browser.Storage", "Browser.Clipboard.write"],
+  ["Browser.Storage", "Browser.Clipboard.write", "Chrome.Worker"],
   ["A dependency cycle, duplicate binding id or incompatible host fails planning."],
-  ["BrowserTest.popup"],
+  ["BrowserTest.popup", "BrowserTest.workerHost"],
 )
 describe(
   browser,
@@ -287,7 +436,13 @@ describe(
   [],
   "Declare one toolbar popup. Default-export Panel.implement with Panel.commands(message, table, { onDefect }) for Effect UI, or Panel.mount(root => setup) for a custom tree managed by a scoped Effect.",
   'Browser.Popup("Panel", { entry: "./src/Panel.ts", title: "Notes" })',
-  ["Browser.closePopup", "Browser.openShortcuts", "Browser.ContentScript"],
+  [
+    "Browser.closePopup",
+    "Browser.openShortcuts",
+    "Browser.ContentScript",
+    "Chrome.Worker",
+    "Chrome.Overlay",
+  ],
   [
     "Only one popup can own the toolbar action.",
     "The component and its commands must share a message schema.",
@@ -297,15 +452,29 @@ describe(
 describe(
   browser,
   "Browser.Storage",
-  both,
+  allHosts,
   ["storage"],
   "Read and write versioned, schema-checked values. Only reachable reads and writes require storage.",
   'Browser.Storage("lastTitle", { version: 1, schema: Schema.String })',
-  ["Binding.make"],
+  ["Binding.make", "Browser.Storage.record"],
   [
     "Use a positive integer version. Missing records and unsupported versions are typed StorageError failures.",
   ],
   ["BrowserTest.storage", "BrowserTest.scenario"],
+)
+describe(
+  browser,
+  "Browser.Storage.record",
+  allHosts,
+  ["storage"],
+  "Read existing local keys as a group. Each field is Present with a decoded value, Missing or Malformed. Write a patch to update just the supplied fields without a version wrapper.",
+  'Browser.Storage.record("Preferences", { area: "local", fields: { enabled: Schema.Boolean, size: Schema.NumberFromString } })',
+  ["Browser.Storage", "Binding.make", "Chrome.Worker"],
+  [
+    "Field names are the physical keys. Do not reuse a key in another record or versioned store.",
+    "A failed browser read raises StorageError. Check each field’s _tag before using its value.",
+  ],
+  ["BrowserTest.storageRecord"],
 )
 describe(
   browser,
@@ -325,7 +494,7 @@ describe(
   [],
   "Start a scoped UI session in the active document. Call ready after setup.",
   'Browser.ContentUI("Notice", { uses: {}, run: (_, { ready }) => Effect.sync(ready).pipe(Effect.andThen(Effect.never)) })',
-  ["Browser.ContentScript", "Browser.document"],
+  ["Browser.ContentScript", "Browser.document", "Chrome.Overlay"],
   ["Completing before ready is a defect."],
   ["Test.toolbar", "BrowserTest.scenario"],
 )
@@ -336,9 +505,28 @@ describe(
   [],
   "Access the current document from a content action or UI session.",
   "{ doc: Browser.document }",
-  ["Browser.ContentUI", "Browser.ContentScript"],
+  ["Browser.ContentUI", "Browser.ContentScript", "Chrome.Overlay", "Browser.navigation"],
   ["A popup cannot bind the content document."],
   ["Test.toolbar", "BrowserTest.scenario"],
+)
+describe(
+  browser,
+  "Browser.navigation",
+  content,
+  [],
+  "The urls stream emits the current URL and distinct changes. A scoped watch starts without an initial notification. Use intent to snapshot the old page, before to pause on an imminent same-document navigation or an observed URL change, and after to read the actual URL in a later browser task.",
+  "Tracker.implement({ uses: { navigation: Browser.navigation }, run: ({ navigation }) => navigation.watch({ intent: snapshotPage, before: pauseReader, after: refreshPage }) })",
+  [
+    "Browser.document",
+    "Chrome.context",
+    "Chrome.ContentScript",
+    "Chrome.Overlay",
+    "Chrome.Navigation.committed",
+  ],
+  [
+    "An intent can be speculative and have no follow-up. If navigation is cancelled, the after callback may receive the original URL.",
+  ],
+  ["BrowserTest.scriptHost"],
 )
 describe(
   browser,
@@ -380,10 +568,61 @@ describe(
   "BrowserTest.action",
   ["test"],
   [],
-  "Respond at the content endpoint with the action’s typed result.",
+  "Supply the typed result of one content or worker action to a popup.",
   'BrowserTest.action(Page.Read, () => Effect.succeed("Title"))',
-  ["BrowserTest.popup", "Action.make"],
-  ["A reply that fails schema validation raises TransportError."],
+  ["BrowserTest.popup", "Action.make", "BrowserTest.worker"],
+  [
+    "A reply that fails schema validation raises TransportError. Worker actions only support the send transport failure.",
+  ],
+)
+describe(
+  harness,
+  "BrowserTest.worker",
+  ["test"],
+  [],
+  "Script a worker’s responses for direct calls or popup bindings. Use failNextSend, dropNextReply, delayNextReply or replyMalformed on one action. Pass a handler factory to recreate volatile state on restart().",
+  'BrowserTest.worker(Capture, { GetSource: () => Effect.succeed("https://example.test") })',
+  [
+    "Chrome.Worker",
+    "BrowserTest.action",
+    "BrowserTest.popup",
+    "BrowserTest.workerHost",
+    "Test.worker",
+  ],
+  [
+    "A failed send skips the handler. A lost reply can follow a completed write. Use expectCalls to check delivery.",
+    "Use workerHost to exercise the real layer, authorization and event handlers.",
+  ],
+)
+describe(
+  harness,
+  "BrowserTest.workerHost",
+  ["test"],
+  [],
+  "Run the worker implementation with its own declaration against a test Chrome adapter. Yield setup in a scope, then call an action or trigger a fixture event.",
+  "Effect.gen(function* () { const host = BrowserTest.workerHost(Capture, workerEntry); yield* host.setup; return yield* host.call(Capture.GetSource) })",
+  ["Chrome.Worker", "BrowserTest.worker", "BrowserTest.scriptHost", "Test.worker"],
+  [
+    "Provide the required Chrome APIs before setup. Closing the test scope releases the worker’s listeners and services.",
+  ],
+)
+describe(
+  harness,
+  "BrowserTest.scriptHost",
+  ["test"],
+  [],
+  "Run an automatic script or overlay against a fixture document. Yield setup in a scope to exercise startup, shadow mounting and teardown.",
+  'BrowserTest.scriptHost(Overlay, Overlay.implement({ component, commands, mount: { type: "shadow", host: "notes-overlay", root: "notes", styles: ["#notes { color: black }"] } }))',
+  [
+    "Chrome.ContentScript",
+    "Chrome.Overlay",
+    "Chrome.context",
+    "Browser.navigation",
+    "BrowserTest.workerHost",
+  ],
+  [
+    "Use the matching automatic script declaration and implementation. Supply a document and a Chrome runtime for the fixture.",
+  ],
 )
 describe(
   harness,
@@ -392,8 +631,18 @@ describe(
   [],
   "Set initial storage or simulate a failed write.",
   'BrowserTest.storage(LastTitle, { initial: "Title", failWrites: "WriteFailed" })',
-  ["BrowserTest.popup", "Browser.Storage"],
+  ["BrowserTest.popup", "Browser.Storage", "BrowserTest.storageRecord"],
   ["A fixture must use the same storage declaration as the popup."],
+)
+describe(
+  harness,
+  "BrowserTest.storageRecord",
+  ["test"],
+  [],
+  "Seed a popup fixture with raw local fields, including malformed values, or simulate a failed read or write.",
+  'BrowserTest.storageRecord(Preferences, { raw: { enabled: null, size: "12" } })',
+  ["BrowserTest.popup", "Browser.Storage.record", "BrowserTest.storage"],
+  ["Use the record’s encoded field values. Omit a key to test a missing field."],
 )
 describe(
   harness,
@@ -422,7 +671,7 @@ describe(
   [],
   "Run a case only on the listed targets. Shared cases need no selection.",
   'Test.forTargets(["firefox"], Test.play("Panel/Copy", import.meta.url, play))',
-  ["Test.story", "Test.scene", "Test.play", "Test.toolbar", "Test.chrome"],
+  ["Test.story", "Test.scene", "Test.play", "Test.worker", "Test.toolbar", "Test.chrome"],
   ["Select at least one distinct target. Test.chrome fixtures only support Chrome."],
 )
 describe(
@@ -454,6 +703,24 @@ describe(
   'Test.play("Panel/Copy", import.meta.url, play)',
   ["Test.scene", "Test.toolbar", "BrowserTest.popup"],
   ["Use the implementation returned by Panel.implement."],
+)
+describe(
+  "@lapeljs/core/testing",
+  "Test.worker",
+  ["test"],
+  [],
+  "Register a scoped Effect in lapel.tests.ts under the worker or operation id. Run the local case with lapel test --id Capture/GetSource --layer worker.",
+  'Test.worker("Capture/GetSource", import.meta.url, Effect.gen(function* () { const fixture = yield* BrowserTest.worker(Capture, { GetSource: () => Effect.succeed("https://example.test") }); yield* fixture.dropNextReply(Capture.GetSource); yield* Effect.flip(fixture.call(Capture.GetSource)); yield* fixture.expectCalls(Capture.GetSource, 1) }))',
+  [
+    "BrowserTest.worker",
+    "BrowserTest.workerHost",
+    "BrowserTest.scriptHost",
+    "Test.forTargets",
+    "BrowserTest.Background",
+  ],
+  [
+    "The local worker layer does not launch Chrome. Use a browser scenario to verify an installed worker restart.",
+  ],
 )
 describe(
   "@lapeljs/core/testing",

@@ -39,6 +39,10 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_BINDING_IDENTITY: "Reuse one valid declaration for this binding ID.",
       LAPEL_BINDING_CYCLE: "The binding dependencies form a cycle.",
       LAPEL_ACTION_CONTRACT: "Default-export the complete implementation for this content script.",
+      LAPEL_ACTION_CALLER:
+        "A worker action requires an allowed caller. Use the registered popup or automatic content script in its from list.",
+      LAPEL_WORKER_PERMISSION:
+        "Declare the permission required by this event on its worker and supply a reason.",
       LAPEL_WORKER_CONTRACT:
         "Declare one Chrome worker with valid permissions and default-export its implementation.",
       LAPEL_CONTENT_CONTRACT:
@@ -59,6 +63,8 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_FIREFOX_DATA_COLLECTION: "Firefox.Target",
       LAPEL_MANIFEST: "Extension.make",
       LAPEL_ACTION_CONTRACT: "Browser.ContentScript",
+      LAPEL_ACTION_CALLER: "Chrome.Worker",
+      LAPEL_WORKER_PERMISSION: "Chrome.Worker",
       LAPEL_WORKER_CONTRACT: "Chrome.Worker",
       LAPEL_CONTENT_CONTRACT: "Chrome.ContentScript",
       LAPEL_POPUP_CONTRACT: "Browser.Popup",

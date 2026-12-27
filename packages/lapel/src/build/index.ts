@@ -17,10 +17,20 @@ export class BuildError extends Data.TaggedError("BuildError")<{
 
 function contentEntry(script: ScriptPlan, direct: readonly string[]) {
   if (script.automatic) {
+    const setup = `content.setup${script.entries ? `(${JSON.stringify(script.entries)})` : ""}`
     return `
+      ${
+        script.shadow
+          ? `
+        import { Effect } from "effect"
+        import { ShadowRenderer } from "../chrome/host.ts"
+        import * as renderer from "../chrome/shadow-renderer.ts"
+      `
+          : ""
+      }
       import { startContent } from "../browser/startup.ts"
       import content from ${JSON.stringify(fileURLToPath(script.entry))}
-      startContent(content.setup)
+      startContent(${script.shadow ? `Effect.provideService(${setup}, ShadowRenderer, renderer)` : setup})
     `
   }
   const endpoints = script.actions.map(({ exportName, id, bindings }) => {
@@ -79,7 +89,10 @@ async function bundle(
   const result = await Bun.build({
     entrypoints: [entry],
     // Resolve the platform once for every import in this bundle, including the user's modules.
-    files: { [entry]: source, [platform]: `export * from "../${target}/runtime.ts"` },
+    files: {
+      [entry]: source,
+      [platform]: `export * from "../${target}/runtime.ts"`,
+    },
     target: "browser",
     // Effect UI selects its development and hot-reload hooks by import condition.
     ...(revision === undefined ? { conditions: ["production"] } : {}),
@@ -132,7 +145,7 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
       ? `
       import { start } from "../browser/startup.ts"
       import worker from ${JSON.stringify(fileURLToPath(graph.worker.entry))}
-      start(worker.setup)
+      start(worker.setup${graph.worker.entries ? `(${JSON.stringify(graph.worker.entries)})` : ""})
     `
       : ""
     await bundle(files, target, workerFile, routes + worker, revision, nonce)

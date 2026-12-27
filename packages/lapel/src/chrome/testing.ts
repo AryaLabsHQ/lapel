@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import type { Component, View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { HtmlPlay, TestFiles, TestHtmlHost } from "effect/ui/html/testing"
@@ -8,18 +8,19 @@ import * as Binding from "../binding.ts"
 import { ActionDefect, TransportError } from "../browser/dispatch.ts"
 import type { Command } from "../browser/index.ts"
 import { clientCodec } from "../protocol.ts"
-import { createRegistry, Registry } from "../resource.ts"
+import { createRegistry, Registry, Resource } from "../resource.ts"
 import type { Target } from "../target.ts"
 import { Clipboard, ClipboardError } from "./clipboard.ts"
 import type { PanelImplementation } from "./panel.ts"
 import { closePopup, openShortcuts } from "./popup.ts"
+import { readStorageRecord } from "./record-fixture.ts"
 import { type Storage, StorageError, storageCodec } from "./storage.ts"
+import { FixtureError, workerAction } from "./worker-fixture.ts"
 
 export * from "../testing/browser.ts"
-
-export class FixtureError extends Data.TaggedError("FixtureError")<{
-  readonly message: string
-}> {}
+export { storageRecord } from "./record-fixture.ts"
+export { FixtureError, worker } from "./worker-fixture.ts"
+export { scriptHost, workerHost } from "./worker-host.ts"
 
 type Store<A> = ReturnType<typeof Storage<A>>
 
@@ -36,10 +37,10 @@ function host() {
 
 type Host = ReturnType<typeof host>
 
-interface Fixture {
+export interface Fixture {
   readonly name: string
   readonly targets: readonly object[]
-  readonly install: (state: Host) => Effect.Effect<void, StorageError>
+  readonly install: (state: Host) => Effect.Effect<void, StorageError | FixtureError>
 }
 
 /** Each popup gets fresh state, even when its fixture definitions are reused. */
@@ -116,14 +117,33 @@ export const shortcut = (
     }),
 })
 
-/** Replace the page handler or fail delivery after the popup has encoded the request. */
-export function action<P, S, E>(
-  reference: Pick<Contract<P, S, E>, "id" | "rpc"> & Binding.Handle<"popup", unknown>,
-  handler:
-    | ((input: NoInfer<P>) => Effect.Effect<NoInfer<S>, NoInfer<E>>)
-    | { readonly transportFailure: "inject" | "document" | "send" },
+type Handler<P, S, E, Stage extends string> =
+  | ((input: NoInfer<P>) => Effect.Effect<NoInfer<S>, NoInfer<E>>)
+  | { readonly transportFailure: Stage }
+
+/** Replace a page or worker handler, preserving request validation before delivery. */
+export function action<P, S, E, From extends readonly Resource<unknown>[] | undefined = undefined>(
+  reference: Pick<Contract<P, S, E>, "id" | "rpc"> &
+    Binding.Handle<"popup", unknown> & { readonly from?: From },
+  handler: Handler<P, S, E, From extends undefined ? "inject" | "document" | "send" : "send">,
 ): Fixture {
-  const { id, rpc } = reference
+  const call = reference.from
+    ? workerAction(reference.rpc, reference.from, handler)
+    : pageAction(reference, handler)
+  return {
+    name: reference.id,
+    targets: [reference],
+    install: (state) =>
+      Effect.sync(() => {
+        state.overrides.set(reference, call)
+      }),
+  }
+}
+
+function pageAction<P, S, E>(
+  { id, rpc }: Pick<Contract<P, S, E>, "id" | "rpc">,
+  handler: Handler<P, S, E, "inject" | "document" | "send">,
+) {
   const codec = clientCodec(rpc)
   const receive = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema), {
     onExcessProperty: "error",
@@ -131,7 +151,7 @@ export function action<P, S, E>(
   const success = Schema.encodeEffect(Schema.toCodecJson(rpc.successSchema))
   const failure = Schema.encodeEffect(Schema.toCodecJson(rpc.errorSchema))
   const invalid = (cause: unknown) => new TransportError({ action: id, stage: "reply", cause })
-  const call = (payload: P) =>
+  return (payload: P) =>
     Effect.gen(function* () {
       const request = (cause: unknown) =>
         new TransportError({ action: id, stage: "request", cause })
@@ -157,18 +177,10 @@ export function action<P, S, E>(
         ),
       )
     })
-  return {
-    name: id,
-    targets: [reference],
-    install: (state) =>
-      Effect.sync(() => {
-        state.overrides.set(reference, call)
-      }),
-  }
 }
 
 const prepare = Effect.fnUntraced(function* (
-  definitions: PanelImplementation<unknown, never>["definitions"],
+  { definitions, owner }: Pick<PanelImplementation<unknown, never>, "definitions" | "owner">,
   fixtures: readonly Fixture[],
   state: Host,
   target?: Target,
@@ -176,6 +188,7 @@ const prepare = Effect.fnUntraced(function* (
   const allowed = new Set<string>()
   const required = new Map<object, string>()
   const graph = createRegistry("BrowserTest", target)
+  if (owner instanceof Resource) yield* owner.pipe(Effect.provideService(Registry, graph))
   for (const { id, uses } of definitions) {
     // Keep production host and resource checks while recording the exact handles to replace.
     const setup = Binding.resolve(uses, "popup").pipe(
@@ -241,12 +254,7 @@ export const popup = Effect.fnUntraced(function* <
   options: { readonly bindings: readonly Fixture[]; readonly target?: Target },
 ) {
   const state = host()
-  const allowed = yield* prepare(
-    implementation.definitions,
-    options.bindings,
-    state,
-    options.target,
-  )
+  const allowed = yield* prepare(implementation, options.bindings, state, options.target)
   const bindings = Layer.succeed(Binding.Bindings, {
     mode: "live",
     host: "popup",
@@ -267,7 +275,10 @@ export const popup = Effect.fnUntraced(function* <
       attempts: Effect.sync(() => state.attempts),
       writes: Effect.sync(() => state.writes.slice()),
     },
-    storage: { read: <A>(store: Store<A>) => read(state, store) },
+    storage: {
+      read: <A>(store: Store<A>) => read(state, store),
+      readRecord: readStorageRecord(state),
+    },
     closed: Effect.sync(() => state.closed),
     openedShortcuts: Effect.sync(() => state.openedShortcuts),
   }

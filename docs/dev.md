@@ -83,7 +83,7 @@ If a save interrupts a source scan, the browser keeps the last accepted build. L
 
 ## Reuse the accepted plan
 
-The session keeps the inspection report for the build the browser accepted. When the source still matches, `inspect --json` can reuse that report and `check --changed --json` computes changes against your last successful check. The check reads a fresh source snapshot before updating the baseline. Its `planOrigin` field indicates whether the plan came from the accepted development build (`dev`) or an independent planner process (`fresh`). A broken test catalog still lets the browser load an otherwise valid build. Fix the catalog before relying on inspection or tests.
+The watcher follows [imported workspace sources](agent.md#read-the-change-report) across package boundaries. The session keeps the inspection report for the build the browser accepted. When the source still matches, `inspect --json` can reuse that report and `check --changed --json` computes changes against your last successful check. The check reads a fresh source snapshot before updating the baseline. Its `planOrigin` field indicates whether the plan came from the accepted development build (`dev`) or an independent planner process (`fresh`). A broken test catalog still lets the browser load an otherwise valid build. Fix the catalog before relying on inspection or tests.
 
 Use `check --json` for a fresh full plan. Clean verification always runs independently of this session. If the connection drops before an incremental check returns, Lapel cannot tell whether the baseline advanced. It reports an error so you can request a full check explicitly.
 
@@ -93,7 +93,7 @@ Use `check --json` for a fresh full plan. Clean verification always runs indepen
 bun lapel test --id Panel/CopyPage --layer play --json
 ```
 
-Use `story`, `scene` or `play` to run the corresponding registered cases without opening a popup. With a current development session, the command can use a fresh Bun process that already loaded framework code. Lapel keeps up to two such processes ready when the project registers several local test layers. Each worker loads your project for a single request and exits after the run. Test state never carries into the next invocation. Without a session, these layers still work independently.
+Use `story`, `scene` or `play` to run UI cases without opening a popup. The [worker layer](chrome.md#test-a-lost-reply) also runs locally. With a current development session, the command can use a fresh Bun process that already loaded framework code. Lapel keeps up to two such processes ready when the project registers several local test layers. Each worker loads your project for a single request and exits after the run. Test state never carries into the next invocation. Without a session, these layers still work independently.
 
 Check the reported revision, case count and `stale` flag. A failed or stale receipt exits nonzero. Wait for a successful reload before using a stale result to decide what to test again. If the connection drops after dispatch, Lapel reports an unconfirmed outcome and leaves the decision to rerun with you.
 

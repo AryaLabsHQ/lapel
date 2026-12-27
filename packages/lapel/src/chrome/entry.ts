@@ -1,25 +1,14 @@
-import { Effect, type Scope } from "effect"
+import { Effect } from "effect"
+import type { Definitions } from "../action.ts"
 import { isWorkerPermission, type WorkerPermission } from "../capability.ts"
-import { make, PlanError, Registry, type Resource, validId } from "../resource.ts"
+import { make, PlanError, Registry, validId } from "../resource.ts"
 import { validHostPattern } from "./matches.ts"
+import { workerMethods } from "./worker-actions.ts"
 
-/** Registration runs on the first turn. Fork ongoing work into the entry's Scope. */
-export type Startup = Effect.Effect<void, never, Scope.Scope>
+export { type Startup, StartupImplementation } from "./host.ts"
 
-export class StartupImplementation {
-  constructor(
-    readonly owner: object,
-    readonly setup: Startup,
-  ) {}
-}
-
-export function withStartup<A>(resource: Resource<A>) {
-  return Object.assign(resource, {
-    implement: (setup: Startup) => new StartupImplementation(resource, setup),
-  })
-}
-
-export interface WorkerProps {
+export interface WorkerProps<D extends Definitions = Definitions> {
+  readonly actions?: D
   readonly entry: string
   readonly permissions?: Readonly<Partial<Record<WorkerPermission, string>>>
   readonly hosts?: Readonly<Record<string, string>>
@@ -46,8 +35,13 @@ function grants<K extends string>(
   return entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
+export type WorkerResource<D extends Definitions> = ReturnType<typeof workerMethods<D>>
+
 /** Register a single Chrome service worker alongside Lapel's command and menu listeners. */
-export function Worker(id: string, props: WorkerProps) {
+export function Worker<const D extends Definitions = Record<never, never>>(
+  id: string,
+  props: WorkerProps<D>,
+): WorkerResource<D> {
   const worker = make(
     "Chrome.Worker",
     id,
@@ -100,5 +94,5 @@ export function Worker(id: string, props: WorkerProps) {
       }
     }),
   )
-  return withStartup(worker)
+  return workerMethods(worker, props.actions)
 }

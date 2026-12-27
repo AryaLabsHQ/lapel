@@ -1,0 +1,472 @@
+import { expect, test } from "bun:test"
+import { appendFileSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { loadInspection, saveBaseline, selectChanges } from "../../src/cli/change-select.ts"
+import { projectReport } from "../../src/cli/report.ts"
+import { snapshot } from "../../src/cli/revision.ts"
+
+function project(path: string) {
+  const file = (name: string, code: string) => writeFileSync(join(path, name), code)
+  file(
+    "extension.ts",
+    `
+    import { Effect } from "effect"
+    import { Extension } from "@lapeljs/core"
+    import { Capture, Panel, Reader } from "./resources.ts"
+    export default Extension.make("Notes", { name: "Notes", version: "1" },
+      Effect.all([Capture, Panel, Reader]))
+  `,
+  )
+  file(
+    "resources.ts",
+    `
+    import { Schema } from "effect"
+    import { Action } from "@lapeljs/core"
+    import * as Chrome from "@lapeljs/core/chrome"
+    export const Panel = Chrome.Popup("Panel", { title: "Notes", entry: "./panel.ts" })
+    export const Reader = Chrome.ContentScript("Reader", {
+      entry: "./reader.ts", injection: "automatic", world: "isolated",
+      matches: ["https://example.test/*"], runAt: "document_start",
+      actions: { Stop: Action.make({}) },
+    })
+    export const Toggle = Schema.Struct({ enabled: Schema.Boolean })
+    export const Capture = Chrome.Worker("Capture", {
+      entry: "./worker.ts", permissions: { webNavigation: "Observe navigation" },
+      actions: {
+        Pause: Action.make({ from: [Panel], payload: Toggle }),
+        Status: Action.make({ from: [Panel, Reader], success: Toggle }),
+      },
+    })
+    export const Settings = Chrome.Storage.record("Settings", {
+      area: "local", fields: { enabled: Schema.Boolean },
+    })
+  `,
+  )
+  file(
+    "pause.ts",
+    `
+    import { Effect } from "effect"
+    export const pause = ({ stop }) => stop.at({ tabId: 1, frameId: 0 })().pipe(Effect.ignore)
+  `,
+  )
+  file(
+    "queries.ts",
+    `
+    import { Effect } from "effect"
+    export const status = () => Effect.succeed({ enabled: true })
+    export const visit = () => Effect.void
+  `,
+  )
+  file(
+    "worker.ts",
+    `
+    import * as Chrome from "@lapeljs/core/chrome"
+    import { Capture, Reader, Settings } from "./resources.ts"
+    import { pause } from "./pause.ts"
+    import { status, visit } from "./queries.ts"
+    export default Capture.implement({
+      actions: {
+        Pause: { uses: { stop: Reader.Stop }, run: pause },
+        Status: { uses: { read: Settings.read, sender: Chrome.sender }, run: status },
+      },
+      events: {
+        Visit: { source: Chrome.Navigation.committed, uses: {}, run: visit },
+      },
+    })
+  `,
+  )
+  file(
+    "reader.ts",
+    `
+    import { Effect } from "effect"
+    import { Capture, Reader } from "./resources.ts"
+    export default Reader.implement({
+      uses: { status: Capture.Status },
+      run: () => Effect.succeed({ Stop: () => Effect.void }),
+    })
+  `,
+  )
+  file(
+    "panel.ts",
+    `
+    import { Effect, Schema } from "effect"
+    import { UiSchema } from "effect/ui"
+    import { Html } from "effect/ui/html"
+    import { Panel, Capture } from "./resources.ts"
+    const M = UiSchema.TaggedEnum({ Done: {} })
+    export const commands = Panel.commands(M, {
+      Pause: { uses: { pause: Capture.Pause },
+        run: ({ pause }) => pause({ enabled: false }).pipe(Effect.ignore, Effect.as(M.Done())) },
+      Refresh: { uses: { status: Capture.Status },
+        run: ({ status }) => status().pipe(Effect.ignore, Effect.as(M.Done())) },
+    }, { onDefect: () => M.Done() })
+    const component = Html.component({
+      name: "Notes", model: Schema.Struct({}), message: M,
+    }).make({
+      init: ($) => $.set({}).run(commands.Refresh.make()),
+      update: { Done: ($) => $.model },
+      view: (h) => h.p("Notes"),
+    })
+    export default Panel.implement({ commands, component })
+  `,
+  )
+  file(
+    "lapel.tests.ts",
+    `
+    import { Effect } from "effect"
+    import { play, worker } from "@lapeljs/core/testing"
+    export default [
+      worker("Capture/Pause", import.meta.url, Effect.die("PRIVATE")),
+      worker("Capture/Status", import.meta.url, Effect.die("PRIVATE")),
+      ...["Panel/Pause", "Panel/Refresh", "Reader/Stop"]
+        .map((id) => play(id, import.meta.url, Effect.die("PRIVATE"))),
+    ]
+  `,
+  )
+  return join(path, "extension.ts")
+}
+
+test("inspection follows popup, worker and automatic actions across their own hosts", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = project(dir.path)
+  const panel = await projectReport("inspect", entry, "Panel/Pause")
+  expect(panel).toMatchObject({
+    ok: true,
+    uses: [
+      expect.objectContaining({
+        id: "Capture/Pause",
+        type: "Chrome.WorkerAction",
+        host: "worker",
+        owner: "Capture",
+        operation: "worker-rpc",
+        transport: "worker-rpc",
+        from: ["Panel"],
+        payload: "Toggle",
+        definition: "resources.ts",
+        implementation: "worker.ts",
+        handler: { file: "pause.ts", name: "pause", isolated: true },
+        consumers: ["Panel/Pause"],
+      }),
+    ],
+    dependencies: expect.arrayContaining([
+      expect.objectContaining({
+        id: "Capture/Pause",
+        uses: [
+          expect.objectContaining({ id: "Reader/Stop", transport: "script-rpc", host: "content" }),
+        ],
+      }),
+      expect.objectContaining({
+        id: "Reader/Stop",
+        owner: "Reader",
+        implementation: "reader.ts",
+        host: "content",
+      }),
+      expect.objectContaining({ id: "Reader/start", host: "content" }),
+      expect.objectContaining({ id: "Capture/Status", host: "worker", success: "Toggle" }),
+      expect.objectContaining({
+        id: "StorageRecord/Settings/read",
+        definition: "resources.ts",
+        area: "local",
+        keys: ["enabled"],
+      }),
+    ]),
+    permissions: ["storage"],
+  })
+  expect(JSON.stringify(panel)).not.toContain(dir.path)
+  expect(await projectReport("inspect", entry, "Capture/Status")).toMatchObject({
+    callers: expect.arrayContaining([
+      expect.objectContaining({ from: "Panel/Refresh", host: "popup", transport: "worker-rpc" }),
+      expect.objectContaining({ from: "Reader/start", host: "content", transport: "worker-rpc" }),
+    ]),
+    consumers: ["Panel/Refresh", "Reader/start"],
+  })
+  expect(await projectReport("inspect", entry, "Capture/Visit")).toMatchObject({
+    owner: "Capture",
+    host: "worker",
+    source: "webNavigation.onCommitted",
+    permissions: ["webNavigation"],
+    missingLayers: expect.arrayContaining(["worker"]),
+  })
+}, 20_000)
+
+test("invalid callers and missing event grants point to the worker API", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = project(dir.path)
+  const file = join(dir.path, "resources.ts")
+  const declarations = readFileSync(file, "utf8")
+  const next = "bun lapel api Chrome.Worker --json"
+  writeFileSync(file, declarations.replace("from: [Panel]", "from: [Reader]"))
+  expect(await projectReport("inspect", entry)).toMatchObject({
+    ok: false,
+    code: "LAPEL_ACTION_CALLER",
+    source: "panel.ts",
+    resource: "Panel/Pause",
+    binding: "Capture/Pause",
+    expected: ["Reader"],
+    actual: "Panel",
+    next,
+  })
+  writeFileSync(file, declarations.replace('webNavigation: "Observe navigation"', ""))
+  expect(await projectReport("inspect", entry)).toMatchObject({
+    ok: false,
+    code: "LAPEL_WORKER_PERMISSION",
+    capability: "webNavigation",
+    source: "worker.ts",
+    resource: "Capture/Visit",
+    next,
+  })
+}, 20_000)
+
+test("handler edits reach operation consumers without claiming their tests ran", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = project(dir.path)
+  const base = { ref: "HEAD", commit: "1".repeat(40), ...snapshot(entry) }
+  saveBaseline(entry, "chrome", await loadInspection(entry, "chrome"))
+  const check = () => projectReport("check", entry, "changed")
+  await check()
+  appendFileSync(join(dir.path, "pause.ts"), "\n// pause changed\n")
+  const delta = {
+    changed: ["pause.ts"],
+    affected: {
+      ids: ["Capture", "Capture/Pause", "Panel", "Panel/Pause"],
+      actions: ["Capture/Pause"],
+    },
+    coverage: { unverifiedEntries: ["Capture"] },
+  }
+  expect(await check()).toMatchObject({ ...delta, checks: { tests: "not-run" } })
+  const plan = selectChanges(entry, "chrome", await loadInspection(entry, "chrome"), base)
+  expect(plan).toMatchObject(delta)
+  expect(plan.affected.tests.map(({ id }) => id).sort()).toEqual(["Capture/Pause", "Panel/Pause"])
+  appendFileSync(join(dir.path, "reader.ts"), "\n// script changed\n")
+  expect(await check()).toMatchObject({
+    affected: { actions: ["Capture/Pause", "Reader/Stop"] },
+    coverage: { unverifiedEntries: ["Capture", "Reader"] },
+  })
+  // Another export could also feed the event and status handlers. Keep
+  // following the import to the host, even on a subsequent edit.
+  appendFileSync(join(dir.path, "pause.ts"), "\nexport const shared = 1\n")
+  await check()
+  appendFileSync(join(dir.path, "pause.ts"), "\n// shared helper changed\n")
+  expect(await check()).toMatchObject({
+    affected: {
+      ids: expect.arrayContaining([
+        "Capture/Status",
+        "Capture/Pause",
+        "Capture/Visit",
+        "Panel/Refresh",
+      ]),
+    },
+  })
+}, 20_000)
+
+test("an inline authorization policy can depend on a sibling handler", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = project(dir.path)
+  const file = join(dir.path, "worker.ts")
+  writeFileSync(
+    file,
+    readFileSync(file, "utf8").replace(
+      "run: status",
+      "authorize: () => pause.length === 1, run: status",
+    ),
+  )
+  const check = () => projectReport("check", entry, "changed")
+  expect(await check()).toMatchObject({ ok: true })
+  const handler = join(dir.path, "pause.ts")
+  writeFileSync(handler, readFileSync(handler, "utf8").replace("({ stop })", "({ stop }, input)"))
+  expect(await check()).toMatchObject({
+    changed: ["pause.ts"],
+    affected: { ids: expect.arrayContaining(["Capture/Status", "Panel/Refresh", "Capture/Pause"]) },
+  })
+}, 20_000)
+
+test("isolated handler edits reach tests importing the host without selecting all its entries", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = project(dir.path)
+  appendFileSync(entry, '\nimport "./worker.ts"\n')
+  writeFileSync(
+    join(dir.path, "host.ts"),
+    `
+    import * as Test from "@lapeljs/core/browser/testing"
+    import { Capture } from "./resources.ts"
+    import worker from "./worker.ts"
+    export const host = Test.workerHost(Capture, worker)
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "status.case.ts"),
+    `
+    import { worker } from "@lapeljs/core/testing"
+    import { Effect } from "effect"
+    import { Capture } from "./resources.ts"
+    import { host } from "./host.ts"
+    export default worker("Capture/Status", import.meta.url, Effect.gen(function* () {
+      yield* host.setup
+      yield* host.call(Capture.Pause, { enabled: false })
+      yield* host.call(Capture.Status)
+    }))
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "unrelated.ts"),
+    `
+    import { worker } from "@lapeljs/core/testing"
+    import { Effect } from "effect"
+    export default worker("Capture/Visit", import.meta.url, Effect.void)
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "lapel.tests.ts"),
+    `
+    import status from "./status.case.ts"
+    import visit from "./unrelated.ts"
+    export default [status, visit]
+  `,
+  )
+  const check = () => projectReport("check", entry, "changed")
+  expect(await check()).toMatchObject({ ok: true })
+  const base = { ref: "HEAD", commit: "1".repeat(40), ...snapshot(entry) }
+  saveBaseline(entry, "chrome", await loadInspection(entry, "chrome"))
+  appendFileSync(join(dir.path, "pause.ts"), "\n// change pause\n")
+  const delta = {
+    changed: ["pause.ts"],
+    affected: {
+      ids: ["Capture", "Capture/Pause", "Capture/Status", "Panel", "Panel/Pause"],
+      tests: [{ id: "Capture/Status", layer: "worker", file: "status.case.ts" }],
+    },
+  }
+  expect(await check()).toMatchObject(delta)
+  const plan = selectChanges(entry, "chrome", await loadInspection(entry, "chrome"), base)
+  expect(plan).toMatchObject(delta)
+  expect(plan.affected.ids).not.toContain("Capture/Visit")
+}, 20_000)
+
+test("a local ContentUI binding can capture a sibling overlay command", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = join(dir.path, "extension.ts")
+  writeFileSync(
+    entry,
+    `
+    import { Extension } from "@lapeljs/core"
+    import * as Chrome from "@lapeljs/core/chrome"
+    export const Notes = Chrome.Overlay("Notes", {
+      entry: "./notes.ts", injection: "automatic", world: "isolated",
+      matches: ["https://example.test/*"], runAt: "document_start",
+    })
+    export default Extension.make("App", { name: "App", version: "1" }, Notes)
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "save.ts"),
+    `
+    import { Effect } from "effect"
+    export const save = () => Effect.succeed({ _tag: "Done" })
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "show.ts"),
+    `
+    import { Effect } from "effect"
+    export const show = ({ notice }) => notice().pipe(Effect.as({ _tag: "Done" }))
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "notes.ts"),
+    `
+    import { ContentUI } from "@lapeljs/core/browser"
+    import { Effect, Schema } from "effect"
+    import { UiSchema } from "effect/ui"
+    import { Html } from "effect/ui/html"
+    import { Notes } from "./extension.ts"
+    import { save } from "./save.ts"
+    import { show } from "./show.ts"
+    const notice = ContentUI("Notice", {
+      uses: {}, run: (_, session) => save().pipe(Effect.andThen(Effect.sync(session.ready))),
+    })
+    const M = UiSchema.TaggedEnum({ Done: {} })
+    const commands = Notes.commands(M, {
+      Save: { uses: {}, run: save },
+      Show: { uses: { notice: notice.start }, run: show },
+    }, { onDefect: () => M.Done() })
+    const component = Html.component({
+      name: "Notes", model: Schema.Struct({}), message: M,
+    }).make({
+      init: ($) => $.set({}).run(commands.Show.make()),
+      update: { Done: ($) => $.model },
+      view: (h) => h.p("Notes"),
+    })
+    export default Notes.implement({
+      commands, component, mount: { type: "shadow", host: "note-overlay", root: "notes" },
+    })
+  `,
+  )
+  const check = () => projectReport("check", entry, "changed")
+  expect(await check()).toMatchObject({ ok: true })
+  appendFileSync(join(dir.path, "save.ts"), "\n// save changed\n")
+  expect(await check()).toMatchObject({
+    changed: ["save.ts"],
+    affected: { ids: expect.arrayContaining(["Notes/Show", "Notes/Save"]) },
+  })
+}, 20_000)
+
+for (const nested of [false, true]) {
+  test(`a ${nested ? "nested" : "direct"} binding can capture a sibling handler`, async () => {
+    using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+    const entry = project(dir.path)
+    const worker = join(dir.path, "worker.ts")
+    const queries = join(dir.path, "queries.ts")
+    const handler = join(dir.path, "pause.ts")
+    writeFileSync(
+      handler,
+      'import { Effect } from "effect"\nexport const pause = () => Effect.void',
+    )
+    writeFileSync(
+      queries,
+      readFileSync(queries, "utf8").replace(
+        "() => Effect.succeed({ enabled: true })",
+        "({ check }) => check().pipe(Effect.as({ enabled: true }))",
+      ),
+    )
+    // The outer binding has a known definition outside the worker. Only its
+    // child captures the worker's direct import of pause.
+    if (nested)
+      writeFileSync(
+        join(dir.path, "outer.ts"),
+        `
+      import { Binding } from "@lapeljs/core"
+      import { Helper } from "./worker.ts"
+      export const Outer = Binding.make("Outer", {
+        uses: { get helper() { return Helper } }, run: ({ helper }) => helper(),
+      })
+    `,
+      )
+    const original = readFileSync(worker, "utf8")
+    writeFileSync(
+      worker,
+      `
+      import { Binding } from "@lapeljs/core"
+      ${nested ? 'import { Outer } from "./outer.ts"' : ""}
+      ${nested ? "export" : ""} const Helper = Binding.make("Helper", { uses: {}, run: () => pause() })
+      ${original.replace("read: Settings.read", `check: ${nested ? "Outer" : "Helper"}`)}
+    `,
+    )
+    const check = () => projectReport("check", entry, "changed")
+    expect(await check()).toMatchObject({ ok: true })
+    writeFileSync(handler, readFileSync(handler, "utf8").replace("Effect.void", "Effect.sleep(1)"))
+    expect(await check()).toMatchObject({
+      changed: ["pause.ts"],
+      affected: {
+        ids: expect.arrayContaining([
+          "Capture/Pause",
+          "Capture/Status",
+          "Panel/Refresh",
+          "Reader/start",
+        ]),
+        tests: expect.arrayContaining([
+          expect.objectContaining({ id: "Capture/Status", layer: "worker" }),
+          expect.objectContaining({ id: "Panel/Refresh", layer: "play" }),
+        ]),
+      },
+    })
+  }, 20_000)
+}

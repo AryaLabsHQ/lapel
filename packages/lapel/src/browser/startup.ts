@@ -1,10 +1,9 @@
-import { Cause, Effect, Exit, Scope } from "effect"
+import { Cause, Context, Effect, Exit, Scope } from "effect"
 import type { Startup } from "../chrome/entry.ts"
 import { api } from "./platform.ts"
 
 /** Worker listeners live until Chrome discards the service worker global. */
-export function start(setup: Startup) {
-  const scope = Scope.makeUnsafe()
+export function start(setup: Startup, scope = Scope.makeUnsafe()) {
   // Drain scheduler yields on this turn, as runSync does. Keep the fiber so
   // a genuinely suspended setup can be interrupted before it resumes late.
   const fiber = Effect.runFork(Scope.provide(setup, scope))
@@ -23,32 +22,73 @@ export function start(setup: Startup) {
   }
 }
 
+export class ContentLifetime extends Context.Service<
+  ContentLifetime,
+  {
+    readonly active: () => boolean
+    readonly close: () => void
+  }
+>()("lapel/ContentLifetime") {}
+
+export function hasRuntime(): boolean {
+  try {
+    return Boolean(api().runtime.id)
+  } catch {
+    // Accessing an invalidated runtime can itself throw.
+    return false
+  }
+}
+
 export function startContent(setup: Startup): void {
-  const close = start(setup)
-  const controller = new AbortController()
-  const options = { capture: true, signal: controller.signal }
+  const scope = Scope.makeUnsafe()
+  start(contentSetup(setup, scope), scope)
+}
+
+/** Test scripts follow the same page lifecycle as a compiled entry. */
+export function contentSetup(setup: Startup, scope: Scope.Closeable): Startup {
   const stop = () => {
-    controller.abort()
-    window.clearInterval(timer)
-    close()
+    Effect.runFork(Scope.close(scope, Exit.void))
+  }
+  const active = () => {
+    if (scope.state._tag === "Closed") return false
+    if (hasRuntime()) return true
+    stop()
+    return false
   }
   // Chrome leaves the old isolated world alive on extension reload without
   // notifying it. A frozen document resumes its timers only on restoration.
-  const checkContext = () => {
-    try {
-      if (api().runtime.id) return
-    } catch {
-      // Accessing an invalidated runtime can itself throw.
+  return Effect.gen(function* () {
+    const page: Document & { readonly prerendering?: boolean } = globalThis.document
+    const pending = page?.prerendering === true
+    const initialize = Effect.provideService(setup, ContentLifetime, { active, close: stop })
+    if (!pending) yield* initialize
+    if (!active()) return
+    const controller = new AbortController()
+    const options = { capture: true, signal: controller.signal }
+    const timer = window.setInterval(active, 1000)
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        controller.abort()
+        window.clearInterval(timer)
+      }),
+    )
+    window.addEventListener("pageshow", active, options)
+    window.addEventListener(
+      "pagehide",
+      (event) => {
+        if (event.isTrusted && !event.persisted) stop()
+      },
+      options,
+    )
+    if (pending) {
+      // Chrome can inject before this page owns the tab. A synthetic event must
+      // neither start the reader early nor consume its real activation listener.
+      const activate = (event: Event) => {
+        if (!event.isTrusted || page.prerendering !== false || !active()) return
+        page.removeEventListener("prerenderingchange", activate, true)
+        start(initialize, scope)
+      }
+      page.addEventListener("prerenderingchange", activate, options)
     }
-    stop()
-  }
-  const timer = window.setInterval(checkContext, 1000)
-  window.addEventListener("pageshow", checkContext, options)
-  window.addEventListener(
-    "pagehide",
-    (event) => {
-      if (event.isTrusted && !event.persisted) stop()
-    },
-    options,
-  )
+  })
 }

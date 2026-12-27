@@ -17,6 +17,7 @@ type Event<Args extends unknown[], Result = void> = {
 
 /** Only the WebExtension APIs used by Lapel. Consumers need no global browser declarations. */
 export interface WebExtension {
+  readonly extension?: { readonly inIncognitoContext: boolean }
   runtime: {
     id: string
     lastError?: { message?: string }
@@ -44,7 +45,7 @@ export interface WebExtension {
   }
   storage: {
     local: {
-      get(key: string): Promise<Record<string, unknown>>
+      get(key: string | string[]): Promise<Record<string, unknown>>
       set(items: Record<string, unknown>): Promise<void>
     }
   }

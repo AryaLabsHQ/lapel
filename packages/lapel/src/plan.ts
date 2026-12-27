@@ -1,7 +1,8 @@
 import { Cause, Effect, Exit } from "effect"
 import { Table } from "./action.ts"
 import * as Binding from "./binding.ts"
-import { StartupImplementation } from "./chrome/entry.ts"
+import { isWorkerPermission } from "./capability.ts"
+import { type EntryPlan, HostImplementation, StartupImplementation } from "./chrome/host.ts"
 import { MountImplementation, PanelImplementation } from "./chrome/panel.ts"
 import { compileTarget, type Manifest, undeclaredTarget } from "./compiler.ts"
 import type { Definition, Metadata } from "./extension.ts"
@@ -49,6 +50,8 @@ export interface ActionPlan {
 }
 
 export interface ScriptPlan {
+  readonly shadow?: true
+  readonly entries?: readonly EntryPlan[]
   readonly automatic?: NonNullable<ScriptRegistration["automatic"]>
   readonly id: string
   readonly entry: string
@@ -57,7 +60,7 @@ export interface ScriptPlan {
 }
 
 export interface Edge {
-  readonly host?: "content" | "popup"
+  readonly host?: Binding.Host
   readonly field?: string
   readonly requiresUserGesture?: true
   readonly from: string
@@ -78,7 +81,9 @@ export interface Graph {
 }
 
 export interface TargetGraph {
-  readonly worker?: Omit<WorkerRegistration, "declaration">
+  readonly worker?: Omit<WorkerRegistration, "declaration"> & {
+    readonly entries?: readonly EntryPlan[]
+  }
   readonly omissions: readonly Omission[]
   readonly target: Target
   readonly metadata: Metadata
@@ -256,12 +261,125 @@ function startupProblem(
   })
 }
 
-const scriptPlan = (graph: Registry["Service"], invoked: ReadonlySet<string>, source?: string) =>
+/** Only declaration identities prove lineage. Never infer a caller from its display name. */
+export function* planEntries(
+  graph: Registry["Service"],
+  registration: WorkerRegistration | ScriptRegistration,
+  implementation: HostImplementation,
+  entry: string,
+  handlers: Map<string, object>,
+) {
+  const { id: hostId, declaration } = registration
+  const worker = !("file" in registration)
+  const host = worker ? "worker" : "content"
+  const invalid = (
+    message: string,
+    id = hostId,
+    code = worker ? "LAPEL_WORKER_CONTRACT" : "LAPEL_CONTENT_CONTRACT",
+    capability?: string,
+  ) =>
+    new PlanError({
+      message: `${id}: ${message}`,
+      details: { code, source: entry, resource: id, ...(capability && { capability }) },
+    })
+  if (implementation.owner !== declaration) return yield* invalid("Expected the same declaration")
+  if (implementation.issue) return yield* invalid(implementation.issue)
+  const result: EntryPlan[] = []
+  const start = `${hostId}/start`
+  const shared = implementation.definitions.some((d) => d.kind === "start")
+  for (const definition of implementation.definitions) {
+    const { id, kind, uses, from, source, run } = definition
+    const name = id.slice(hostId.length + 1)
+    if (!id.startsWith(`${hostId}/`) || !validId(name) || (kind === "start" && id !== start))
+      return yield* invalid("Invalid entry name", id)
+    if (kind === "action" && worker) {
+      if (!Array.isArray(from) || !from.length || new Set(from).size !== from.length)
+        return yield* invalid("Declare a nonempty, unique caller list", id, "LAPEL_ACTION_CALLER")
+      for (const caller of from) {
+        const script = graph.scripts.get(caller?.id)
+        if (
+          !(caller instanceof Resource) ||
+          (graph.popups.get(caller.id)?.declaration !== caller &&
+            (!script?.automatic || script.declaration !== caller))
+        )
+          return yield* invalid(
+            "Expected a registered popup or automatic content script",
+            id,
+            "LAPEL_ACTION_CALLER",
+          )
+      }
+    } else if (from !== undefined) return yield* invalid("Only worker actions accept callers", id)
+    for (const permission of definition.permissions ?? []) {
+      if (
+        !worker ||
+        !isWorkerPermission(permission) ||
+        !Object.hasOwn(registration.permissions, permission)
+      )
+        return yield* invalid(
+          `Declare ${permission} with a reason on ${hostId}`,
+          id,
+          "LAPEL_WORKER_PERMISSION",
+          permission,
+        )
+      graph.permissions.get(permission)?.add(`${id} → ${source ?? kind}`)
+    }
+    const suffix = kind.charAt(0).toUpperCase() + kind.slice(1)
+    const node = make(
+      `Chrome.${worker ? "Worker" : "Content"}${suffix}`,
+      id,
+      Effect.gen(function* () {
+        yield* Binding.link(hostId, kind, id, [], { host })
+        if (shared && kind !== "start") yield* Binding.link(id, "use", start, [], { host })
+        return yield* Binding.discover(id, host, Binding.resolveUses(uses, host))
+      }),
+    )
+    const bindings = yield* register(graph, node, entry)
+    if (kind !== "action" && bindings.includes("Sender"))
+      return yield* invalid(
+        "Sender is only available to incoming actions",
+        id,
+        "LAPEL_BINDING_HOST",
+      )
+    if (kind === "action" && Object.hasOwn(declaration, name)) {
+      const reference: unknown = Reflect.get(declaration, name)
+      if (reference && typeof reference === "object") handlers.set(id, reference)
+    }
+    if (run) handlers.set(`Handler/${id}`, run)
+    if (definition.authorize) handlers.set(`Authorize/${id}`, definition.authorize)
+    result.push({
+      id,
+      kind,
+      bindings,
+      ...(source && { source }),
+      ...(from && { from: from.map((r) => r.id).sort() }),
+    })
+  }
+  return result.sort(byId)
+}
+
+const scriptPlan = (
+  graph: Registry["Service"],
+  invoked: ReadonlySet<string>,
+  handlers: Map<string, object>,
+  source?: string,
+) =>
   Effect.fn("Lapel.script")(function* (script: ScriptRegistration) {
     const entry = yield* resolveEntry(script.entry, source)
     const loaded = yield* loadEntry({ id: script.id, entry })
     const table = loaded.default
     if (script.automatic) {
+      if (table instanceof HostImplementation) {
+        const entries = yield* planEntries(graph, script, table, entry, handlers)
+        return {
+          id: script.id,
+          entry,
+          file: script.file,
+          automatic: script.automatic,
+          actions: [],
+          entries,
+          ...(table.shadow && { shadow: true as const }),
+        }
+      }
       const problem = startupProblem(table, script, entry)
       if (problem) return yield* problem
       return { id: script.id, entry, file: script.file, automatic: script.automatic, actions: [] }
@@ -369,15 +487,7 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
 ): Effect.fn.Return<TargetGraph, PlanError> {
   const graph = createRegistry(definition.id, target)
   yield* register(graph, definition.roots)
-  let worker: TargetGraph["worker"]
-  if (graph.worker) {
-    const { id, permissions, hosts } = graph.worker
-    const entry = yield* resolveEntry(graph.worker.entry, definition.source)
-    const loaded = yield* loadEntry({ id, entry })
-    const problem = startupProblem(loaded.default, graph.worker, entry)
-    if (problem) return yield* problem
-    worker = { id, entry, permissions, hosts }
-  }
+  const handlers = new Map<string, object>()
   const [panel] = graph.popups.values()
   const popup = panel
     ? yield* popupPlan(
@@ -393,10 +503,38 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
   const commands = registrations.map(({ route }) => route)
   const invoked = new Set([...commands, ...menus].map((route) => route.action))
   const scripts: ScriptPlan[] = []
-  const resolveScript = scriptPlan(graph, invoked, definition.source)
-  for (const script of graph.scripts.values()) {
-    if (script.automatic || script.actions.size || script.contracts.size)
+  const resolveScript = scriptPlan(graph, invoked, handlers, definition.source)
+  // A consumer can discover the worker, whose layer may in turn address another script.
+  const resolved = new Set<ScriptRegistration>()
+  const needsPlan = (script: ScriptRegistration) =>
+    !resolved.has(script) && (script.automatic || script.actions.size || script.contracts.size)
+  let worker: TargetGraph["worker"]
+  do {
+    for (const script of graph.scripts.values()) {
+      if (!needsPlan(script)) continue
       scripts.push(yield* resolveScript(script))
+      resolved.add(script)
+    }
+    if (!worker && graph.worker) {
+      const { id, permissions, hosts } = graph.worker
+      const entry = yield* resolveEntry(graph.worker.entry, definition.source)
+      const loaded = yield* loadEntry({ id, entry })
+      if (loaded.default instanceof HostImplementation) {
+        const entries = yield* planEntries(graph, graph.worker, loaded.default, entry, handlers)
+        worker = { id, entry, permissions, hosts, entries }
+      } else {
+        const problem = startupProblem(loaded.default, graph.worker, entry)
+        if (problem) return yield* problem
+        worker = { id, entry, permissions, hosts }
+      }
+    }
+  } while ([...graph.scripts.values()].some(needsPlan))
+  for (const { operation, to } of graph.edges.values()) {
+    if ((operation === "worker-rpc" || operation === "script-rpc") && !handlers.has(to))
+      return yield* new PlanError({
+        message: `Missing action implementation: ${to}`,
+        details: { code: "LAPEL_ACTION_CONTRACT", resource: to },
+      })
   }
   scripts.sort(byId)
   if (new Set(scripts.map((s) => s.file.toLowerCase())).size < scripts.length) {
@@ -441,6 +579,7 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
   for (const script of graph.scripts.values()) {
     for (const [id, action] of script.actions) owners.set(id, action.declaration)
   }
+  for (const [id, handler] of handlers) owners.set(id, handler)
   declarations.set(result, owners)
   return result
 })

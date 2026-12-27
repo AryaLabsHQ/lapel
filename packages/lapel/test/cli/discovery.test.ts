@@ -62,6 +62,8 @@ test("api reports the installed versions, examples and public test tools", () =>
   })
   expect(api("Chrome.Command")).toEqual(api("Browser.Command"))
   expect(api("ChromeTest.popup")).toEqual(api("BrowserTest.popup"))
+  expect(api("ChromeTest.worker")).toEqual(api("BrowserTest.worker"))
+  expect(api("Chrome.Storage.record")).toEqual(api("Browser.Storage.record"))
   expect(api("Firefox.Target")).toMatchObject({ module: "@lapeljs/core/firefox" })
   expect(api("Safari.Target")).toMatchObject({ module: "@lapeljs/core/safari" })
   expect(api("Safari.compile")).toMatchObject({ module: "@lapeljs/core/safari" })
@@ -82,6 +84,52 @@ test("api reports the installed versions, examples and public test tools", () =>
   expect(api("Browser.closePopup")).toMatchObject({ hosts: ["popup"], permissions: [] })
   expect(run(["api", "not-a-symbol"], 1)).toMatchObject({ code: "UnknownSymbol", expected: names })
 }, 20000)
+
+test("api connects Chrome entry points to their permissions, hosts and local test layer", () => {
+  expect(run(["api", "Chrome.Worker"])).toMatchObject({
+    hosts: ["worker"],
+    related: expect.arrayContaining([
+      "Chrome.sender",
+      "Chrome.Navigation.committed",
+      "Action.make",
+    ]),
+    testTools: expect.arrayContaining([
+      "Test.worker",
+      "BrowserTest.worker",
+      "BrowserTest.workerHost",
+    ]),
+  })
+  expect(api("Chrome.ContentScript")).toMatchObject({
+    hosts: ["content"],
+    permissions: [],
+    related: expect.arrayContaining(["Chrome.context", "Browser.navigation", "Chrome.Overlay"]),
+    testTools: expect.arrayContaining(["BrowserTest.scriptHost"]),
+  })
+  expect(run(["api", "Chrome.Overlay"])).toMatchObject({
+    module: "@lapeljs/core/chrome",
+    hosts: ["content"],
+    permissions: [],
+    related: expect.arrayContaining(["Chrome.ContentScript", "Browser.navigation"]),
+    commonErrors: expect.arrayContaining([expect.stringContaining("closed by default")]),
+    testTools: ["BrowserTest.scriptHost"],
+  })
+  for (const event of ["beforeNavigate", "committed", "historyChanged"])
+    expect(api(`Chrome.Navigation.${event}`)).toMatchObject({
+      hosts: ["worker"],
+      permissions: ["webNavigation"],
+    })
+  for (const event of ["detached", "event"])
+    expect(api(`Chrome.Debugger.${event}`)).toMatchObject({ permissions: ["debugger"] })
+  expect(api("Chrome.Tabs.removed")).toMatchObject({ permissions: [] })
+  for (const symbol of ["Browser.Storage", "Browser.Storage.record", "Binding.make"])
+    expect(api(symbol)).toMatchObject({ hosts: ["content", "popup", "worker"] })
+  expect(api("Browser.Storage.record")).toMatchObject({
+    permissions: ["storage"],
+    testTools: ["BrowserTest.storageRecord"],
+  })
+  expect(api("Test.worker")).toMatchObject({ module: "@lapeljs/core/testing" })
+  expect(api("BrowserTest.worker")).toMatchObject({ module: "@lapeljs/core/browser/testing" })
+})
 
 // Keep the compiler out of the CLI. Verify the checked-in call parameters and binding
 // types through the same package entry points that an extension imports.
@@ -104,11 +152,49 @@ test("installed TypeScript signatures and examples agree with the public API", a
     import * as Test from "@lapeljs/core/testing"
     import { Effect, Schema } from "effect"
     import implementation from "../examples/markdown-it/src/Panel.ts"
+    import { UiSchema } from "effect/ui"
+    import { Html } from "effect/ui/html"
     const Page = ${example("Browser.ContentScript")}
+    const Panel = ${example("Browser.Popup")}
+    const Reader = ${example("Chrome.ContentScript")}
+    const Overlay = ${example("Chrome.Overlay")}
+    const Message = UiSchema.TaggedEnum({ Ready: {} })
+    const commands = Overlay.commands(Message, {
+      Start: { uses: {}, run: () => Effect.succeed(Message.Ready()) }
+    }, { onDefect: () => Message.Ready() })
+    const component = Html.component({
+      name: "Notes", model: Schema.Struct({}), message: Message
+    }).make({
+      init: ($) => $.set({}).run(commands.Start.make()),
+      update: { Ready: ($) => $.model },
+      view: (h) => h.p("Notes")
+    })
+    const Tracker = Chrome.ContentScript("Tracker", {
+      entry: "./tracker.ts", injection: "automatic", world: "isolated",
+      matches: ["https://example.test/*"], runAt: "document_start"
+    })
+    // @ts-expect-error Only an overlay owns a content UI command table.
+    Tracker.commands
+    // @ts-expect-error An overlay requires a component, commands and a mount.
+    Overlay.implement(Effect.void)
+    const Capture = ${example("Chrome.Worker")}
+    const workerEntry = ${example("Chrome.sender")}
+    const Observer = Chrome.Worker("Observer", { entry: "./observer.ts", permissions: {
+      webNavigation: "Refresh the reader on navigation", debugger: "Observe debug sessions"
+    } })
+    const Preferences = ${example("Browser.Storage.record")}
+    declare function snapshotPage(destination: string): void
+    declare function pauseReader(destination: string): void
+    declare function refreshPage(url?: string): void
     const Shortcut = ${example("Browser.Command")}
     const LastTitle = ${example("Browser.Storage")}
     const extension = ${example("Extension.make")}
     const story = Effect.void, scene = Effect.void, play = Effect.void
+    BrowserTest.action(Capture.GetSource, () => Effect.succeed("https://example.test"))
+    // @ts-expect-error A worker action cannot fail at the content script injection stage.
+    BrowserTest.action(Capture.GetSource, { transportFailure: "inject" })
+    // @ts-expect-error The handler must implement the declared string result.
+    BrowserTest.worker(Capture, { GetSource: () => Effect.succeed(42) })
     ${symbols.map((row) => `void (${row.example})`).join("\n")}
     ${symbols.map((row) => row.symbol).join("\n")}
   `,
@@ -182,6 +268,37 @@ test("api symbols resolve against public module exports", async () => {
     }
     expect(member).toBeDefined()
   }
+})
+
+test("inspect reports an overlay as an automatic script and resolves its UI commands", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "overlay-"))
+  const path = join(temp.path, "extension.ts")
+  writeFileSync(
+    path,
+    `
+    import { Extension } from "@lapeljs/core"
+    import { Overlay } from "../../shadow/fixture.ts"
+    export default Extension.make("Notes", { name: "Notes", version: "1" }, Overlay)
+  `,
+  )
+  const report = run(["inspect", path])
+  expect(report.scripts).toContainEqual(expect.objectContaining({ id: "Overlay", shadow: true }))
+  expect(report.nodes).toContainEqual(
+    expect.objectContaining({
+      id: "Overlay",
+      host: "content",
+      type: "Browser.ContentScript",
+      automatic: expect.objectContaining({ runAt: "document_start" }),
+    }),
+  )
+  expect(report.nodes).toContainEqual(
+    expect.objectContaining({
+      id: "Overlay/Read",
+      owner: "Overlay",
+      host: "content",
+      uses: expect.arrayContaining([expect.objectContaining({ id: "Document" })]),
+    }),
+  )
 })
 
 test("Markdown It reports the real popup command, action schemas and incoming menu costs", () => {

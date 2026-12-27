@@ -8,8 +8,9 @@ export { api } from "./discovery/api.ts"
 const sorted = (values: Iterable<string>) => [...new Set(values)].sort()
 
 function index(plan: Plan, entry: string) {
-  const { root, metadata } = sources(plan, entry)
+  const { root, metadata, entries } = sources(plan, entry)
   function transport(edge: Edge) {
+    if (edge.operation === "worker-rpc" || edge.operation === "script-rpc") return edge.operation
     if (edge.operation === "invoke" && plan.target.name === "safari") return "script-injection"
     return edge.operation === "document-rpc" || edge.operation === "invoke"
       ? "document-rpc"
@@ -40,6 +41,8 @@ function index(plan: Plan, entry: string) {
       : permissions
   }
   function hostOf(id: string) {
+    const entry = entries.get(id)
+    if (entry) return entry.host === plan.worker ? "worker" : "content"
     switch (types.get(id)) {
       case "Browser.ContentScript":
       case "Action":
@@ -96,15 +99,23 @@ function index(plan: Plan, entry: string) {
     return [...result.values()]
   }
 
+  // The host declares its entries. That relationship is useful for traversal and
+  // impact, but it does not mean the worker calls every action it implements.
+  function consumers(id: string) {
+    const owner = entries.get(id)?.host.id
+    return (incoming.get(id) ?? []).filter((edge) => edge.from !== owner)
+  }
+
   function node(id: string, host = hostOf(id), path?: string) {
     // Actions may be called from a different host. Only shared bindings need host filtering.
-    const parents = (incoming.get(id) ?? []).filter(
+    const parents = consumers(id).filter(
       (edge) => !host || hostOf(id) !== undefined || !edge.host || edge.host === host,
     )
     const hosts = host ? [host] : sorted(parents.flatMap((edge) => (edge.host ? [edge.host] : [])))
     const edges = uses(id, host, path)
     const type = types.get(id) ?? (id.startsWith("Binding/") ? "Binding" : "Capability")
     const direct = type === "Capability" ? parents.flatMap(charged) : []
+    const event = entries.get(id)?.entry.source
     const worker = plan.worker?.id === id ? plan.worker : undefined
     return {
       id,
@@ -117,6 +128,7 @@ function index(plan: Plan, entry: string) {
       consumers: sorted(parents.map(({ from }) => from)),
       permissions: sorted([
         ...direct,
+        ...(event ? (charges.get(`${id} → ${event}`) ?? []) : []),
         ...Object.keys(worker?.permissions ?? {}),
         ...dependencies(id, host, path).flatMap((use) => use.permissions),
       ]),
@@ -124,7 +136,7 @@ function index(plan: Plan, entry: string) {
   }
   const ids = sorted([...types.keys(), ...incoming.keys(), ...outgoing.keys()])
   function callers(id: string) {
-    return (incoming.get(id) ?? []).map((edge) => ({
+    return consumers(id).map((edge) => ({
       ...edge,
       host: edge.host ?? hostOf(edge.from),
       transport: transport(edge),
@@ -184,6 +196,7 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
     tests: registered,
     missingLayers: testLayers
       .filter((layer) => layer !== "chrome")
+      .filter((layer) => layer !== "worker" || current.type.startsWith("Chrome.Worker"))
       .filter(
         (layer) =>
           !registered.some(

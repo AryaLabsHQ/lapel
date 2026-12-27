@@ -227,7 +227,7 @@ export async function warmReport(args: readonly string[]) {
       !id ||
       id.startsWith("-") ||
       layerFlag !== "--layer" ||
-      (layer !== "story" && layer !== "scene" && layer !== "play")
+      (layer !== "story" && layer !== "scene" && layer !== "play" && layer !== "worker")
     )
       return
     const receipt = await runTask(entry, { type: "test", id, layer }, target)

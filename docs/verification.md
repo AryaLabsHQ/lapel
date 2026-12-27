@@ -14,7 +14,7 @@ Use a local Git ref or commit that exists in this checkout. For work on top of a
 
 Verification defaults to Chrome. Use `--target` for one browser or `--all` for every declared target. In [Markdown It](../examples/markdown-it/extension.ts), `--all --plan` covers Chrome, Firefox and Safari without starting a browser. Execution runs each check on the current host unless you [provide a runner](#verify-on-prepared-runners).
 
-On Linux, Chrome and Firefox can pass while Safari reports `blocked` with `LAPEL_DRIVER_UNAVAILABLE`. On a [prepared Mac](dev.md#safari), `checks.safari: "passed"` means SafariDriver accepted the extracted production package. Story, Scene and Play receipts count as simulated. Toolbar and browser scenarios remain blocked with no native input evidence. Read each target’s result even when the aggregate exits nonzero.
+On Linux, Chrome and Firefox can pass while Safari reports `blocked` with `LAPEL_DRIVER_UNAVAILABLE`. On a [prepared Mac](dev.md#safari), `checks.safari: "passed"` means SafariDriver accepted the extracted production package. Story, Scene, Play and Worker receipts count as simulated. Toolbar and browser scenarios remain blocked with no native input evidence. Read each target’s result even when the aggregate exits nonzero.
 
 ```sh
 bun lapel verify --all --changed --base HEAD --plan --json
@@ -94,7 +94,7 @@ Lapel reads the old files as data. It never runs the extension program from the 
 
 If the files differ and there is no matching snapshot, `plan.base.graph` is `unknown`. Lapel still reports the exact file changes and selects every current trigger and test. This catches a removed test or newly connected shortcut even on a fresh checkout. The resource and permission deltas are `null`. Read the current permission reasons under `plan.permissions.reasons.after`. When the files match the base exactly, the selection is empty and execution returns `incomplete`.
 
-Use `--clean` for external project inputs or a Git base containing a tracked symlink or submodule in the source inventory. The `VerifyBasePath` diagnostic names the unsupported Git entry.
+Git comparisons follow imports into packages declared in the enclosing workspace, including package exports. Use `--clean` for other external inputs, submodules or symlinks in the source inventory. The `VerifyBasePath` diagnostic names the unsupported Git entry. An unchanged root Markdown alias may point directly to a tracked, non-executable Markdown file in the same directory when neither file is imported.
 
 ## Check the package
 

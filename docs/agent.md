@@ -27,11 +27,16 @@ From the [reading guide example](chrome.md), compare the declared grants with th
 bun lapel api Chrome.Worker --json
 bun lapel api Chrome.ContentScript --json
 bun lapel inspect --target chrome --json
-bun lapel inspect --target chrome --id Visits --json
-bun lapel inspect --target chrome --id Reader --json
+bun lapel inspect --target chrome --id Panel/Refresh --json
+bun lapel inspect --target chrome --id Visits/Status --json
+bun lapel inspect --target chrome --id Visits/Route --json
 ```
 
-The `Visits` node maps API names to reasons in `permissionReasons` and host patterns to reasons in `hostPermissions`. Compare these with `manifest.permissions` and `manifest.host_permissions` in the full report. For `Reader`, check `automatic.matches` and `automatic.runAt` against `matches` and `run_at` in `manifest.content_scripts`. The worker has access to the host, but the script runs only under `/guide/`. A popup with `mount: true` owns its UI and has no Effect UI command table to inspect.
+In the full report, compare the worker’s `permissionReasons` and `hostPermissions` with the manifest. Expect explicit `webNavigation`, inferred `storage` and no `host_permissions`. Check `automatic.matches` and `automatic.runAt` on `Reader` against `manifest.content_scripts`. Then follow the calls in the focused reports.
+
+- `Panel/Refresh` uses `Visits/Status` through `worker-rpc`. Follow `dependencies` to `StorageRecord/History/read` and its local key.
+- On `Visits/Status`, `from` lists allowed resources. `callers` identifies the command that uses the action. Neither field establishes that a particular request passed the worker’s authorization check.
+- `Visits/Route` listens to `webNavigation.onHistoryStateUpdated` and uses `Reader/Refresh` through `script-rpc`. The reader’s startup bindings appear under `Reader/start`.
 
 ## Edit with one browser
 
@@ -67,19 +72,26 @@ Each command except `api` also accepts an entry path, for example `bun lapel che
 - `coverage.missingChrome`, `coverage.missingFirefox` or `coverage.missingSafari` lists affected popup commands without an applicable toolbar fixture for the selected target. Legacy Chrome fixtures also count on Chrome.
 - `coverage.unverifiedTriggers` lists affected native shortcuts and menus that still need a real browser event. A toolbar fixture clicks a popup control. Use a browser scenario to check the actual shortcut or menu.
 - `affected.ids` follows imports and resource dependencies back to callers in both the old and new plans. A helper can change callers even when its file also declares a resource. A changed file or extension entry without a known owner conservatively selects the whole plan. If the edit reaches the extension entry, the report also includes declarations without a unique source file, such as private or re-exported commands. A standalone test importing a resource does not widen an edit to unrelated commands. `affected.tests` lists current registrations to rerun. Editing `lapel.tests.ts` selects every registered case.
+- For a worker action, look at its `handler` when present. An edit to an isolated handler can select that action and its callers. Shared exports or an inline authorization policy can widen selection to other operations on the host.
 - `affected.permissions` names permissions used by affected resources. `permissions.added` and `permissions.removed` describe changes to the requested permission set.
 - For Chrome, review `hostPermissions.added` and `hostPermissions.removed` separately. Changing the paths in `automatic.matches` can expand where code runs without changing either list. Check [worker and script coverage](verification.md#verify-every-declared-target) for affected entries.
 - If a session directory exists, a full `check` can fall back to an independent plan only after verifying that the directory is private to the current user and the socket is missing or refuses the connection. In that case it returns `session: null` with a `sessionDiagnostic`. An untrusted endpoint, a timeout or an invalid reply fails the check. `check --changed` requires a working connection when a session directory exists. With a session, compare `revision` with `session.loaded`. A stale session or a failed check leaves the previous successful baseline intact.
 
-Revisions hash project files including tests and distributable public assets. The scan skips hidden files, dependency and generated output directories, generated ZIPs, coverage, test results and TypeScript build caches. The scan follows module aliases that Bun resolves inside the project. It also tracks literal relative module imports and local CSS `@import` paths ending in `.css` outside the project, including explicit relative script and style paths. Keep entries under the project whenever possible. A resolved entry outside the snapshot fails validation. If you change installed packages, environment variables, external aliases or runtime-loaded files, restart development and run clean verification. Those inputs can escape a source scan.
+Revisions hash project files including tests and distributable public assets. The scan skips hidden files, dependency and generated output directories, generated ZIPs, coverage, test results and TypeScript build caches. The scan follows module aliases that Bun resolves inside the project. It also tracks literal relative module imports and local CSS `@import` paths ending in `.css` outside the project, including explicit relative script and style paths.
+
+For linked packages declared in the enclosing workspace, the scan follows imported package exports, including subpaths and browser conditions. It also checks package imports, browser remaps and paths in each reached package’s own tsconfig.json. For example, an import of `@example/shared/policy` can select a changed helper in `../../packages/shared` and the tests for its callers. The development watcher uses those inputs too. No extra relative import is needed.
+
+Keep entries under the project whenever possible. A resolved entry outside the snapshot fails validation. If you change installed packages, environment variables, external aliases, inherited TypeScript configuration, plugin-generated imports or runtime-loaded files, restart development and run clean verification. Those inputs can escape a source scan.
 
 ### Register tests
 
-Export an array of cases from `lapel.tests.ts` in the entry directory. Reference a project file with `import.meta.url` and supply a scoped Effect for a story, scene or play. For a toolbar case, describe a local fixture, popup control and expected visible text. See the [Markdown It registrations](../examples/markdown-it/lapel.tests.ts) for examples of all five layers.
+Export an array of cases from `lapel.tests.ts` in the entry directory. Reference a project file with `import.meta.url` and supply a scoped Effect for a story, scene, play or worker case. For a toolbar case, describe a local fixture, popup control and expected visible text. See the [Markdown It registrations](../examples/markdown-it/lapel.tests.ts) for UI and installed examples.
 
-Stories, scenes, plays, toolbar cases and browser scenarios apply to all targets by default. For a case that needs a resource declared only on Firefox, use `Test.forTargets(["firefox"], Test.play("Panel/Copy", import.meta.url, play))` with `import * as Test from "@lapeljs/core/testing"`. Inspection and checks count only applicable cases. An unknown resource ID still fails validation on a target the case names. The legacy `Test.chrome` registration and `--layer chrome` apply only to Chrome.
+By default, local cases, toolbar fixtures and browser scenarios apply to all targets. For a case that needs a resource declared only on Firefox, use `Test.forTargets(["firefox"], Test.play("Panel/Copy", import.meta.url, play))` with `import * as Test from "@lapeljs/core/testing"`. Inspection and checks count only applicable cases. An unknown resource ID still fails validation on a target the case names. The legacy `Test.chrome` registration and `--layer chrome` apply only to Chrome.
 
 A Story checks model transitions and issued commands. An HTML Scene checks how controls respond and what they render. An HTML Play runs the commands with test services and checks their effects. The author supplies those Effects and chooses the layer.
+
+Use `Test.worker` from `@lapeljs/core/testing` to register a [local worker case](chrome.md#test-a-lost-reply). Run it with `bun lapel test --id Visits/Status --layer worker --json`. `BrowserTest.worker` from `@lapeljs/core/browser/testing` supplies a simulated worker inside a case.
 
 Use `Test.toolbar` with `--layer toolbar` for a popup interaction on Chrome or Firefox. A focused run drives the installed popup in the development session with a fresh fixture document and cleared extension storage. Its clipboard fixture counts attempted writes. Use the `browser` layer to check the resulting text on a private system clipboard.
 
