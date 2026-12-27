@@ -344,6 +344,8 @@ export async function scenario(
         case "storage.expectFields":
           await observe(step.op, async () => matchesStorage(step, await ui.readStorage(step.key)))
           return Observation.bidi
+        default:
+          throw new Error("Unsupported operation on Firefox")
       }
     },
   }

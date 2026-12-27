@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import {
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempDisposableSync,
   readFileSync,
@@ -26,6 +27,36 @@ function verify(cwd: string, status = 0) {
 using starter = mkdtempDisposableSync(join(root, ".lapel-starter-"))
 run(starter.path, 0, "create", ".")
 const native = process.platform === "linux"
+if (!native) {
+  using offHost = mkdtempDisposableSync(join(root, ".lapel-installed-"))
+  cpSync(join(root, "tests/browser/installed/fixture"), offHost.path, { recursive: true })
+  const file = join(offHost.path, "lapel.tests.ts")
+  const catalog = readFileSync(file, "utf8").replace(
+    "process.env.LAPEL_FIXTURE_SHA256",
+    '"a".repeat(64)',
+  )
+  writeFileSync(file, catalog)
+  const args = ["test", "--layer", "browser", "--id", "Panel", "--json"]
+  const only = JSON.parse(run(offHost.path, 1, ...args))
+  assert.equal(only.code, "LAPEL_INSTALLATION_OFFLINE")
+  assert.equal(only.status, "blocked")
+  assert.equal(verify(offHost.path, 1).status, "blocked")
+  writeFileSync(file, catalog.replace("process.env.LAPEL_FIXTURE_MIXED", "true"))
+  const mixed = JSON.parse(run(offHost.path, 1, ...args))
+  assert.equal(mixed.code, "LAPEL_INSTALLATION_OFFLINE")
+  assert.equal(mixed.scenarios[0].status, "blocked")
+  assert.equal(mixed.scenarios[1].status, "passed")
+  const report = verify(offHost.path, 1)
+  assert.equal(report.status, "blocked")
+  assert.equal(report.receipts.length, 2)
+  assert.equal(report.receipts.find(({ id }: { id: string }) => id === "Panel").status, "passed")
+  assert.ok(
+    report.diagnostics.some(({ code }: { code: string }) => code === "LAPEL_INSTALLATION_OFFLINE"),
+  )
+  console.log(
+    "Unavailable offline installation blocked only that case and preserved popup evidence",
+  )
+}
 const generated = verify(starter.path, native ? 0 : 1)
 assert.equal(generated.status, native ? "passed" : "blocked")
 assert.equal(generated.checks.typecheck, "passed")

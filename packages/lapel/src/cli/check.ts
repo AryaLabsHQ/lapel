@@ -201,6 +201,17 @@ export function impact(
     .filter((node) => node.type === "Chrome.Worker" || node.automatic)
     .map(({ id }) => id)
     .sort()
+  const unverifiedActions = affected
+    .filter((node) => node.type === "Chrome.WorkerAction")
+    .map(({ id }) => id)
+    .sort()
+  // The runner executes a whole (registration ID, layer) group. A covered
+  // operation selects the browser group without selecting the owner's local tests.
+  const browserGroups = new Set(
+    after.tests
+      .filter((test) => test.layer === "browser" && test.covers?.some((id) => ids.has(id)))
+      .map((test) => test.id),
+  )
   return {
     baseline: before?.revision ?? null,
     changed,
@@ -215,9 +226,9 @@ export function impact(
         .sort(),
     },
     coverage: {
-      // Browser scenarios can prove a popup or native trigger, but cannot
-      // attribute an observed effect to arbitrary setup in a custom entry.
+      // Planning cannot establish an observed script, worker or action result.
       ...(unverifiedEntries.length && { unverifiedEntries }),
+      ...(unverifiedActions.length && { unverifiedActions }),
       // A browser registration drives a popup click. Even a matching id cannot
       // establish delivery by a native command or context menu.
       unverifiedTriggers: affected
@@ -232,7 +243,10 @@ export function impact(
     affected: {
       ids: [...ids].sort(),
       actions: [...ids].filter((id) => actions.has(id)).sort(),
-      tests: after.tests.filter((test) => unknown || ids.has(test.id)),
+      tests: after.tests.filter(
+        (test) =>
+          unknown || ids.has(test.id) || (test.layer === "browser" && browserGroups.has(test.id)),
+      ),
       permissions: unique([
         ...added,
         ...removed,
@@ -275,7 +289,8 @@ export function fastCheck(
     session.source !== inspection.revision
   )
     return null
-  if (inspection.tests.some((test) => !inspection.nodes.some((node) => node.id === test.id)))
+  const ids = new Set(inspection.nodes.map((node) => node.id))
+  if (inspection.tests.some((test) => !ids.has(test.id) || test.covers?.some((id) => !ids.has(id))))
     return null
   const source = snapshot(entry, outdir)
   if (source.revision !== inspection.revision) return null

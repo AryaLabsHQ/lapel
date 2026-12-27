@@ -15,6 +15,7 @@ export type StepObservation =
       readonly mode: "browser"
       readonly mechanism: "playwright" | "cdp" | "webdriver" | "bidi"
       readonly probe?: number
+      readonly changed?: boolean
     }
   | { readonly mode: "fixture"; readonly mechanism: "fixture" }
   | { readonly mode: "blocked" }
@@ -28,7 +29,7 @@ export interface BrowserSession extends AsyncDisposable {
   readonly target: TargetName
   readonly version: string
   readonly native: boolean
-  scenario(): Promise<ScenarioDriver>
+  scenario(test?: TestRef, nodes?: typeof Catalog.Type.nodes): Promise<ScenarioDriver>
   runFixture(
     fixture: typeof ToolbarFixture.Type,
     revision: string | null,
@@ -63,7 +64,20 @@ export async function openBrowser(
   unpacked: string,
   native: boolean,
   menus: Menus,
+  selected: readonly TestRef[] = [],
 ): Promise<BrowserSession> {
+  // A focused installed run must stop before launching Chrome on the host.
+  // For mixed suites the installed driver checks isolation independently.
+  const hasInstallation = selected.some((test) => test.installation)
+  const ordinary = selected.some(
+    (test) =>
+      !test.installation &&
+      (test.layer === "browser" || test.layer === "chrome" || test.layer === "toolbar"),
+  )
+  if (hasInstallation && selected.every((test) => test.installation)) {
+    const { requireOffline } = await import("./installed-scenario.ts")
+    requireOffline(target)
+  }
   if (target === "safari") {
     const { safariSession } = await import("./browser-safari.ts")
     return safariSession(unpacked)
@@ -102,18 +116,33 @@ export async function openBrowser(
     await profile.route(/^https?:/, (route) => route.abort())
     const browser = profile.browser()
     if (!browser) throw new Error("Chrome closed")
-    const session = await browser.newBrowserCDPSession()
-    const { id } = await session.send("Extensions.loadUnpacked", { path: unpacked })
-    const { extensions } = await session.send("Extensions.getExtensions")
-    if (!extensions.some((extension) => extension.enabled && extension.id === id))
-      throw new Error("Extension not enabled")
-    await session.detach()
+    // Installed-only cases load both packages in their own isolated profile.
+    // Never run their worker in the shared profile just to read Chrome's version.
+    let extensionId: string | undefined
+    if (!hasInstallation || ordinary) {
+      const session = await browser.newBrowserCDPSession()
+      const { id } = await session.send("Extensions.loadUnpacked", { path: unpacked })
+      const { extensions } = await session.send("Extensions.getExtensions")
+      if (!extensions.some((extension) => extension.enabled && extension.id === id))
+        throw new Error("Extension not enabled")
+      await session.detach()
+      extensionId = id
+    }
+    function installedId() {
+      if (!extensionId) throw new Error("No extension in the shared profile")
+      return extensionId
+    }
     return {
       target,
       version: browser.version(),
       native: !!display,
-      runFixture: (fixture, revision) => runFixture(profile, id, fixture, revision),
-      scenario: () => chromeScenario(profile, id, display, menus),
+      runFixture: (fixture, revision) => runFixture(profile, installedId(), fixture, revision),
+      async scenario(test, nodes) {
+        if (!test?.installation) return chromeScenario(profile, installedId(), display, menus)
+        const { installedScenario } = await import("./installed-scenario.ts")
+        if (!nodes) throw new Error("Expected an installed resource catalog")
+        return installedScenario(unpacked, test, test.installation, nodes, browser.version())
+      },
       [Symbol.asyncDispose]: close,
     }
   } catch (cause) {

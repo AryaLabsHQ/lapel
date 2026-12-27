@@ -5,7 +5,9 @@ import type { BrowserSession, StepObservation } from "./browser-driver.ts"
 export const Observation = Schema.Struct({
   op: BrowserOperation,
   probe: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  changed: Schema.optionalKey(Schema.Boolean),
   resource: Schema.optionalKey(Schema.String),
+  caller: Schema.optionalKey(Schema.String),
   mode: Schema.Literals(["browser", "native", "fixture"]),
   mechanism: Schema.Literals(["x11", "playwright", "cdp", "webdriver", "bidi", "fixture"]),
 })
@@ -20,16 +22,31 @@ export const webdriver = { mode: "browser", mechanism: "webdriver" } as const
 
 // The driver must report the mechanism it actually used. Validate the same
 // combinations at the local driver boundary and on a runner's reply.
-function expected(
+export function expected(
   target: Exclude<BrowserSession["target"], "safari">,
   op: BrowserOperation,
-): Exclude<StepObservation, { mode: "blocked" }> {
+  installed: boolean,
+): Exclude<StepObservation, { mode: "blocked" }> | undefined {
   const firefox = target === "firefox"
+  if (installed && firefox) return
   switch (op) {
+    case "extension.installPrevious":
+    case "extension.upgrade":
+    case "extension.expectSameId":
+    case "page.expectScript":
+    case "page.expectAction":
+    case "popup.expectAction":
+      return installed ? cdp : undefined
+    case "storage.seed":
+    case "storage.checkpoint":
+      return installed ? fixture : undefined
+    case "storage.expectRaw":
+    case "storage.expectUnchanged":
+      return installed ? playwright : undefined
     case "keyboard.press":
     case "menu.choose":
     case "clipboard.expectText":
-      return x11
+      return installed ? undefined : x11
     case "popup.open":
       return firefox ? x11 : cdp
     case "popup.click":
@@ -43,10 +60,11 @@ function expected(
       return firefox ? x11 : playwright
     case "page.expectAttached":
     case "page.expectAbsent":
-    case "background.expectRunning":
     case "storage.expect":
     case "storage.expectFields":
       return firefox ? bidi : playwright
+    case "background.expectRunning":
+      return installed ? cdp : firefox ? bidi : playwright
     case "popup.close":
     case "background.terminate":
       return firefox ? bidi : cdp
@@ -55,11 +73,23 @@ function expected(
 
 export function validObservation(
   { target, native }: Pick<BrowserSession, "target" | "native">,
-  { op, mode, mechanism, probe }: Observation,
+  { op, mode, mechanism, probe, caller, changed }: Observation,
+  installed = false,
 ) {
   if (target === "safari") return false
-  const expectedStep = expected(target, op)
-  if (mode !== expectedStep.mode || mechanism !== expectedStep.mechanism) return false
+  if ((op === "page.expectAction") !== (caller !== undefined)) return false
+  if (
+    changed !== undefined &&
+    (!installed ||
+      (op !== "page.expectAttached" &&
+        op !== "storage.expect" &&
+        op !== "storage.expectFields" &&
+        op !== "storage.expectRaw"))
+  )
+    return false
+  const expectedStep = expected(target, op, installed)
+  if (!expectedStep || mode !== expectedStep.mode || mechanism !== expectedStep.mechanism)
+    return false
   if (mode === "native" && !native) return false
   return op === "page.expectAttached" || op === "page.expectAbsent"
     ? probe !== undefined && Number.isSafeInteger(probe) && probe > 0

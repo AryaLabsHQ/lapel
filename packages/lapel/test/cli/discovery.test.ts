@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtempDisposableSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { version as effectVersion } from "effect/package.json" with { type: "json" }
 import { isExpressionStatement } from "typescript/ast"
 import {
@@ -19,6 +19,8 @@ import signatures from "../../src/cli/discovery/signatures.json" with { type: "j
 import { api, inspect } from "../../src/cli/discovery.ts"
 import { Diagnostic } from "../../src/cli/protocol.ts"
 import type { Plan } from "../../src/plan.ts"
+import type { BrowserStep } from "../../src/testing/protocol.ts"
+import { type BrowserScenario, runScenario } from "../../src/testing/session.ts"
 
 const cli = resolve(import.meta.dir, "../../src/cli/lapel.ts")
 const entry = resolve(import.meta.dir, "../../src/cli/starter/extension.ts")
@@ -111,7 +113,7 @@ test("api connects Chrome entry points to their permissions, hosts and local tes
     permissions: [],
     related: expect.arrayContaining(["Chrome.ContentScript", "Browser.navigation"]),
     commonErrors: expect.arrayContaining([expect.stringContaining("closed by default")]),
-    testTools: ["BrowserTest.scriptHost"],
+    testTools: expect.arrayContaining(["BrowserTest.scriptHost", "BrowserTest.scenario"]),
   })
   for (const event of ["beforeNavigate", "committed", "historyChanged"])
     expect(api(`Chrome.Navigation.${event}`)).toMatchObject({
@@ -125,10 +127,96 @@ test("api connects Chrome entry points to their permissions, hosts and local tes
     expect(api(symbol)).toMatchObject({ hosts: ["content", "popup", "worker"] })
   expect(api("Browser.Storage.record")).toMatchObject({
     permissions: ["storage"],
-    testTools: ["BrowserTest.storageRecord"],
+    testTools: expect.arrayContaining(["BrowserTest.storageRecord", "BrowserTest.Storage"]),
   })
   expect(api("Test.worker")).toMatchObject({ module: "@lapeljs/core/testing" })
   expect(api("BrowserTest.worker")).toMatchObject({ module: "@lapeljs/core/browser/testing" })
+})
+
+test("the CLI’s installed examples register and issue the documented checks in order", async () => {
+  const catalog = api()
+  if (!("symbols" in catalog)) throw new Error("Missing catalog")
+  const example = (symbol: string) => catalog.symbols.find((row) => row.symbol === symbol)?.example
+  const upgrade = run(["api", "BrowserTest.Extension"])
+  expect(upgrade).toMatchObject({
+    module: "@lapeljs/core/browser/testing",
+    description: expect.stringContaining("LAPEL_PREVIOUS_ZIP"),
+    related: expect.arrayContaining(["BrowserTest.scenario", "BrowserTest.Storage"]),
+  })
+  expect(api("BrowserTest.scenario")).toMatchObject({
+    related: expect.arrayContaining(["BrowserTest.Extension", "BrowserTest.Page"]),
+    commonErrors: expect.arrayContaining([
+      expect.stringContaining("--network none"),
+      expect.stringContaining("--id Capture/GetSource --layer browser"),
+    ]),
+  })
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "api-installed-"))
+  const file = join(temp.path, "scenarios.ts")
+  const pin = "a".repeat(64)
+  writeFileSync(
+    file,
+    `
+    import { Action } from "@lapeljs/core"
+    import * as Browser from "@lapeljs/core/browser"
+    import * as Chrome from "@lapeljs/core/chrome"
+    import * as BrowserTest from "@lapeljs/core/browser/testing"
+    import { Effect, Schema } from "effect"
+    const reviewedSha256 = "${pin}"
+    const Panel = ${example("Browser.Popup")}
+    const Reader = ${example("Chrome.ContentScript")}
+    const Capture = ${example("Chrome.Worker")}
+    export const fresh = ${example("BrowserTest.Page")}
+    export const upgrade = ${upgrade.example}
+  `,
+  )
+  const cases = await import(file)
+  // Record public service requests without a browser, ZIP or storage access.
+  async function steps(item: BrowserScenario) {
+    const requests: BrowserStep[] = []
+    await Effect.runPromise(
+      runScenario(item, (request) =>
+        Effect.sync(() => {
+          requests.push(request)
+        }),
+      ),
+    )
+    return requests
+  }
+  expect(cases.fresh).toMatchObject({
+    id: "Reader",
+    covers: ["Capture/GetSource"],
+    installation: { network: "offline", origins: ["https://example.test"] },
+  })
+  const fresh = await steps(cases.fresh)
+  expect(fresh[0]).toMatchObject({
+    op: "page.open",
+    url: "https://example.test/article",
+    responses: [{ url: "https://example.test/items", json: [{ id: 1 }] }],
+  })
+  expect(fresh.slice(1)).toEqual([
+    { op: "page.expectScript", script: "Reader" },
+    {
+      op: "page.expectAction",
+      script: "Reader",
+      action: "Capture/GetSource",
+      payload: null,
+      success: "https://example.test",
+    },
+  ])
+  expect(cases.upgrade.installation.previous).toEqual({ sha256: pin })
+  const replacement = await steps(cases.upgrade)
+  expect(replacement.map(({ op }) => op)).toEqual([
+    "extension.installPrevious",
+    "storage.seed",
+    "storage.checkpoint",
+    "extension.upgrade",
+    "extension.expectSameId",
+    "storage.expectUnchanged",
+    "storage.expectRaw",
+    "page.open",
+    "page.expectScript",
+    "page.expectAction",
+  ])
 })
 
 // Keep the compiler out of the CLI. Verify the checked-in call parameters and binding
@@ -179,6 +267,11 @@ test("installed TypeScript signatures and examples agree with the public API", a
     Overlay.implement(Effect.void)
     const Capture = ${example("Chrome.Worker")}
     const workerEntry = ${example("Chrome.sender")}
+    declare const reviewedSha256: string
+    // @ts-expect-error A worker is only a browser scenario target with an installation.
+    BrowserTest.scenario("MissingInstall", { target: Capture, uses: { page: BrowserTest.Page }, run: () => Effect.void })
+    // @ts-expect-error A worker action belongs in covers, not the primary target.
+    BrowserTest.scenario("ActionTarget", { target: Capture.GetSource, installation: { network: "offline", origins: [] }, uses: { page: BrowserTest.Page }, run: () => Effect.void })
     const Observer = Chrome.Worker("Observer", { entry: "./observer.ts", permissions: {
       webNavigation: "Refresh the reader on navigation", debugger: "Observe debug sessions"
     } })

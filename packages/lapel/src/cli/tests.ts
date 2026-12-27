@@ -7,8 +7,10 @@ import type { TargetName } from "../target.ts"
 import { BrowserStep } from "../testing/protocol.ts"
 import { ToolbarFixture, testLayers } from "../testing.ts"
 import type { BrowserSession, Menus, StepObservation } from "./browser-driver.ts"
+import { installationResources, validInstallation } from "./installed-proof.ts"
 import { Observation, validObservation } from "./observations.ts"
-import { Diagnostic, TestRef } from "./protocol.ts"
+import { Diagnostic, InstallationFailure, matchesId, TestRef } from "./protocol.ts"
+import type { Catalog } from "./report.ts"
 import { safariFixture } from "./safari/fixture.ts"
 import { clipboard, runFixture } from "./test-chrome.ts"
 
@@ -18,6 +20,8 @@ const ScenarioResult = Schema.Struct({
   name: Schema.String,
   status: Schema.Literals(["passed", "blocked", "failed"]),
   failedStep: Schema.optionalKey(Schema.String),
+  code: Schema.optionalKey(InstallationFailure),
+  previousSha256: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
   steps: Schema.Array(Observation),
 })
 export const TestReceipt = Schema.Struct({
@@ -36,6 +40,8 @@ export const TestReceipt = Schema.Struct({
 export type TestReceipt = typeof TestReceipt.Type
 
 interface Selection {
+  readonly nodes?: typeof Catalog.Type.nodes
+  readonly group?: boolean
   readonly outdir?: string
   readonly session?: BrowserSession
   readonly menus?: Menus
@@ -67,6 +73,7 @@ async function catalog(
   selection?: Selection,
   scenario?: {
     name: string
+    installed: boolean
     execute: (step: BrowserStep) => Promise<boolean>
   },
 ) {
@@ -86,7 +93,7 @@ async function catalog(
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
-      timeout: 30_000,
+      timeout: scenario?.installed ? 90_000 : 30_000,
       killSignal: "SIGKILL",
       ipc(message, child) {
         if (selection?.tests && !ready && message === "ready") {
@@ -174,6 +181,7 @@ function observed(
   step: BrowserStep,
   result: Exclude<StepObservation, { mode: "blocked" }>,
   session: BrowserSession,
+  installed: boolean,
 ): typeof Observation.Type {
   const { op } = step
   const { mode, mechanism } = result
@@ -181,10 +189,18 @@ function observed(
     op,
     mode,
     mechanism,
+    ...(step.op === "page.expectAction" && { caller: step.script }),
     ...(result.mode === "browser" && result.probe !== undefined && { probe: result.probe }),
+    ...(result.mode === "browser" && result.changed !== undefined && { changed: result.changed }),
   }
-  if (!validObservation(session, evidence)) throw new Error("Unexpected driver observation")
+  if (!validObservation(session, evidence, installed))
+    throw new Error("Unexpected driver observation")
   switch (step.op) {
+    case "page.expectScript":
+      return { ...evidence, resource: step.script }
+    case "page.expectAction":
+    case "popup.expectAction":
+      return { ...evidence, resource: step.action }
     case "keyboard.press":
       return { ...evidence, resource: step.command }
     case "menu.choose":
@@ -207,6 +223,7 @@ async function runScenario(
   const { needsNative } = await import("./browser-driver.ts")
   const { name, uses } = ref
   if (!name || !uses) throw invalidCatalog()
+  const installed = !!ref.installation
   const steps: (typeof Observation.Type)[] = []
   // WebDriver in Safari can install the build, but it cannot trigger an
   // extension action. Never grade its page commands as native input.
@@ -216,45 +233,63 @@ async function runScenario(
     return { name, status: "blocked", steps, failedStep: "display" }
   let failedStep: string | undefined
   let blocked = false
+  const detail: { previousSha256?: string } = {}
   try {
-    await using driver = await session.scenario()
-    const result = await catalog(selection.entry, selection, {
-      name,
-      async execute(step) {
-        if (failedStep) return false
-        // A successful effect from a different native input cannot prove this
-        // registration. The browser starts each scenario with fresh storage.
-        if (
-          (step.op === "keyboard.press" && step.command !== ref.id) ||
-          (step.op === "menu.choose" && step.menu !== ref.id) ||
-          (step.op === "popup.open" && step.popup !== ref.id)
-        ) {
-          failedStep = step.op
-          return false
-        }
-        if (!uses.includes(step.op.split(".")[0] ?? "") || steps.length >= 256) {
-          failedStep = step.op
-          return false
-        }
-        try {
-          const result = await driver.step(step)
-          if (result.mode === "blocked") {
-            blocked = true
+    await using driver = await session.scenario(ref, selection.nodes)
+    const result = await catalog(
+      selection.entry,
+      { ...selection, id: ref.id },
+      {
+        name,
+        installed,
+        async execute(step) {
+          if (failedStep) return false
+          // A successful effect from a different native input cannot prove this
+          // registration. The browser starts each scenario with fresh storage.
+          if (
+            (step.op === "keyboard.press" && step.command !== ref.id) ||
+            (step.op === "menu.choose" && step.menu !== ref.id) ||
+            (!installed && step.op === "popup.open" && step.popup !== ref.id) ||
+            (!installed &&
+              (step.op === "page.open" || step.op === "page.navigate") &&
+              (step.url !== undefined || step.responses !== undefined))
+          ) {
             failedStep = step.op
             return false
           }
-          steps.push(observed(step, result, session))
-          return true
-        } catch {
-          failedStep = step.op
-          return false
-        }
+          if (!uses.includes(step.op.split(".")[0] ?? "") || steps.length >= 256) {
+            failedStep = step.op
+            return false
+          }
+          try {
+            const result = await driver.step(step)
+            if (result.mode === "blocked") {
+              blocked = true
+              failedStep = step.op
+              return false
+            }
+            steps.push(observed(step, result, session, installed))
+            if (step.op === "extension.installPrevious" && ref.installation?.previous)
+              detail.previousSha256 = ref.installation.previous.sha256
+            return true
+          } catch {
+            failedStep = step.op
+            return false
+          }
+        },
       },
-    })
+    )
     const [ok] = Schema.decodeUnknownSync(Schema.Tuple([Schema.Boolean]))(result)
-    if (blocked && failedStep) return { name, status: "blocked", steps, failedStep }
+    if (blocked && failedStep) return { name, status: "blocked", steps, failedStep, ...detail }
     if (!ok || failedStep)
-      return { name, status: "failed", steps, failedStep: failedStep ?? "effect" }
+      return { name, status: "failed", steps, failedStep: failedStep ?? "effect", ...detail }
+    if (installed) {
+      const scenario = { name, status: "passed", steps, ...detail } as const
+      return selection.nodes &&
+        validInstallation(scenario, ref, installationResources(selection.nodes))
+        ? scenario
+        : { ...scenario, status: "failed", failedStep: "assertion" }
+    }
     const trigger = steps.findIndex(
       (step) =>
         step.resource === ref.id &&
@@ -265,14 +300,23 @@ async function runScenario(
       return { name, status: "failed", steps, failedStep: trigger === -1 ? "trigger" : "assertion" }
     return { name, status: "passed", steps }
   } catch (error) {
-    if (error instanceof Diagnostic) throw error
-    return { name, status: "failed", steps, failedStep: "session" }
+    if (error instanceof Diagnostic) {
+      const { code } = error.fields
+      if (!installed || steps.length || !Schema.is(InstallationFailure)(code)) throw error
+      const status = code === "LAPEL_INSTALLATION_OFFLINE" ? "blocked" : "failed"
+      return { name, steps, status, failedStep: "session", code }
+    }
+    return { name, status: "failed", steps, failedStep: "session", ...detail }
   }
 }
 
 async function browserTests(selection: Selection): Promise<TestReceipt> {
   const { entry, id, tests, session, menus = [], target = "chrome" } = selection
-  const refs = tests?.filter((ref) => ref.layer === "browser" && ref.id === id)
+  // Verification groups receipts by the registration owner. A focused CLI
+  // request can also address an operation that this scenario covers.
+  const refs = tests?.filter(
+    (ref) => ref.layer === "browser" && (ref.id === id || (!selection.group && matchesId(ref, id))),
+  )
   if (!refs?.length) return receipt(selection, [])
   if (session) {
     const scenarios = []
@@ -314,7 +358,7 @@ async function browserTests(selection: Selection): Promise<TestReceipt> {
       next: "Run lapel build to inspect the production build.",
     })
   const { openBrowser, needsNative } = await import("./browser-driver.ts")
-  await using browser = await openBrowser(target, bundle, refs.some(needsNative), menus)
+  await using browser = await openBrowser(target, bundle, refs.some(needsNative), menus, refs)
   // Finish the scenario before disposing its browser and unpacked bundle.
   return await browserTests({ ...selection, session: browser })
 }
@@ -322,7 +366,10 @@ async function browserTests(selection: Selection): Promise<TestReceipt> {
 export async function runTests(selection: Selection): Promise<TestReceipt> {
   const { entry, id, layer, revision, session } = selection
   if (session && selection.target && selection.target !== session.target) throw invalidCatalog()
-  if (selection.tests && !selection.tests.some((test) => test.id === id && test.layer === layer))
+  if (
+    selection.tests &&
+    !selection.tests.some((test) => matchesId(test, id) && test.layer === layer)
+  )
     return receipt(selection, [])
   if (layer === "browser") return browserTests(selection)
   if (layer === "chrome" || layer === "toolbar") {

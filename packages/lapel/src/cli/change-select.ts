@@ -126,12 +126,13 @@ function coverage(
     if (changed && (direct || (before && !isDeepStrictEqual(prior, node))))
       directPopupCommands.push(node.id)
   }
-  const { unverifiedEntries } = changes.coverage
+  const { unverifiedEntries, unverifiedActions } = changes.coverage
   return {
     unverifiedTriggers,
     missingBrowser,
     directPopupCommands,
     ...(unverifiedEntries && { unverifiedEntries }),
+    ...(unverifiedActions && { unverifiedActions }),
   }
 }
 
@@ -158,9 +159,10 @@ export function selectChanges(
   const ids = new Set(changes.affected.ids)
   const popup = after.nodes.find((node) => node.type === "Browser.Popup" && ids.has(node.id))
   if (popup) {
+    const selected = new Set(changes.affected.tests)
     changes.affected.tests = after.tests.filter(
       (test) =>
-        ids.has(test.id) ||
+        selected.has(test) ||
         ((test.layer === "chrome" || test.layer === "toolbar" || test.layer === "browser") &&
           popup.uses.includes(test.id)),
     )

@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema"
 import { targetNames } from "../target.ts"
+import { Covers, Installation } from "../testing/protocol.ts"
 
 export { schemaVersion } from "./version.ts"
 
@@ -16,15 +17,23 @@ export const TestRef = Schema.Struct({
   targets: Schema.optionalKey(TestTargets),
   name: Schema.optionalKey(Schema.String),
   uses: Schema.optionalKey(Schema.Array(Schema.String)),
+  installation: Schema.optionalKey(Installation),
+  covers: Schema.optionalKey(Covers),
 })
 export type TestRef = typeof TestRef.Type
 
+// A coverage declaration associates one installed case with several operations.
+// The test retains its own ID for dispatch and verification.
+export function matchesId(test: Pick<TestRef, "id" | "layer" | "covers">, id: string) {
+  return test.id === id || (test.layer === "browser" && !!test.covers?.includes(id))
+}
+
 export function appliesTo(
-  test: Pick<TestRef, "layer" | "targets">,
+  test: Pick<TestRef, "layer" | "targets" | "installation">,
   target: typeof TargetName.Type,
 ) {
   return (
-    (test.layer !== "chrome" || target === "chrome") &&
+    ((test.layer !== "chrome" && !test.installation) || target === "chrome") &&
     (!test.targets || test.targets.includes(target))
   )
 }
@@ -53,16 +62,53 @@ export class Diagnostic extends Error {
   }
 }
 
+export const InstallationFailure = Schema.Literals([
+  "LAPEL_INSTALLATION_OFFLINE",
+  "LAPEL_PREVIOUS_ZIP",
+  "LAPEL_INSTALLATION_SETUP",
+])
+
+// Only a fixed code crosses the runner boundary. Never echo an archive
+// location, browser exception or fixture value in a diagnostic.
+export function installationIssue(
+  code: typeof InstallationFailure.Type,
+): typeof DiagnosticFields.Type {
+  switch (code) {
+    case "LAPEL_INSTALLATION_OFFLINE":
+      return {
+        code,
+        phase: "chrome",
+        status: "blocked",
+        message: "Installed scenarios require an isolated Chrome runner.",
+        next: "Run the selected tests in a disposable Linux Docker container with --network none. See docs/installed.md.",
+      }
+    case "LAPEL_PREVIOUS_ZIP":
+      return {
+        code,
+        phase: "chrome",
+        message: "Could not verify the pinned previous extension.",
+        next: "Set LAPEL_PREVIOUS_ZIP to the reviewed Chrome ZIP or to a directory of <sha256>.zip files. See docs/installed.md for archive limits.",
+      }
+    case "LAPEL_INSTALLATION_SETUP":
+      return {
+        code,
+        phase: "chrome",
+        message: "Chrome could not start the selected installation.",
+        next: "Check the previous and current MV3 manifests, worker entry points, storage permission and Chromium version.",
+      }
+  }
+}
+
 export const safariSetup =
   "Use a fresh macOS guest with Safari 27+ closed and Remote Automation enabled. Finish any other WebDriver session. If Safari reopened at login, save your work and quit Safari yourself before retrying. See docs/dev.md#safari."
 
 export function validateResources(
-  nodes: readonly { readonly id: string; readonly type: string }[],
+  nodes: readonly { readonly id: string; readonly type: string; readonly automatic?: unknown }[],
   tests: readonly TestRef[],
   target: typeof TargetName.Type,
 ) {
   const types = new Map(nodes.map(({ id, type }) => [id, type]))
-  for (const { id, layer, uses } of tests) {
+  for (const { id, layer, uses, targets, installation, covers } of tests) {
     const type = types.get(id)
     if (!type)
       throw new Diagnostic({
@@ -74,6 +120,45 @@ export function validateResources(
         message: "A test references an unreachable resource.",
         next: `Run bun lapel inspect --target ${target} --json and select a reachable nodes[].id, or restrict this registration with Test.forTargets.`,
       })
+    if (installation || covers || uses?.includes("extension")) {
+      const allowed = (key: string, primary: boolean) => {
+        switch (types.get(key)) {
+          case "Chrome.Worker":
+            return true
+          case "Browser.Popup":
+            return !!uses?.includes("popup")
+          case "Browser.ContentScript":
+            return !!uses?.includes("page") && !!nodes.find((node) => node.id === key)?.automatic
+          case "Chrome.WorkerAction":
+            return !primary && !!uses?.some((service) => service === "page" || service === "popup")
+          default:
+            return false
+        }
+      }
+      if (
+        !installation ||
+        layer !== "browser" ||
+        target !== "chrome" ||
+        targets?.length !== 1 ||
+        targets[0] !== "chrome" ||
+        !uses?.length ||
+        uses.some((service) => ["keyboard", "menu", "clipboard"].includes(service)) ||
+        (installation.previous && !uses.includes("extension")) ||
+        !allowed(id, true) ||
+        covers?.some((key) => !allowed(key, false))
+      )
+        throw new Diagnostic({
+          code: "LAPEL_INSTALLATION_TARGET",
+          target,
+          phase: "test",
+          source: "lapel.tests.ts",
+          resource: id,
+          message:
+            "Installed scenarios require a reachable Chrome worker, automatic script or popup.",
+          next: "Check the Chrome target, declared services and covered worker actions or resources. Native input requires a separate scenario.",
+        })
+      continue
+    }
     if (layer !== "browser") continue
     const service =
       type === "Browser.Command"

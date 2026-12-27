@@ -78,6 +78,7 @@ async function execute(entry: string, job: RunnerJob): Promise<RunnerReply> {
     unpacked,
     selected.some(needsNative),
     catalog.menus,
+    selected,
   )
   if (session.target !== target || !session.version) return { job, status: "failed" }
   const browser = { target, version: session.version, native: session.native }
@@ -116,7 +117,11 @@ export async function serve(entry: string) {
     const code = error instanceof Diagnostic ? error.fields.code : undefined
     if (code === "LAPEL_SOURCE_CHANGED" || code === "VerifyStale")
       return { job, status: "stale", field: "revision" }
-    if (code === "LAPEL_DRIVER_UNAVAILABLE" || code === "LAPEL_FIREFOX_DISPLAY")
+    if (
+      code === "LAPEL_DRIVER_UNAVAILABLE" ||
+      code === "LAPEL_FIREFOX_DISPLAY" ||
+      code === "LAPEL_INSTALLATION_OFFLINE"
+    )
       return { job, status: "blocked" }
     if (
       code === "VerifyRunnerInputs" ||

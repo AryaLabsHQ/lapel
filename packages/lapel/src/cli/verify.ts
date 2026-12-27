@@ -29,7 +29,13 @@ import {
   type VerificationPlan,
 } from "./change-select.ts"
 import { assess, receiptGrade, receiptStatus, requirements, type Status } from "./proof.ts"
-import { Diagnostic, firefoxNativeSetup, safariSetup, type TestRef } from "./protocol.ts"
+import {
+  Diagnostic,
+  firefoxNativeSetup,
+  installationIssue,
+  safariSetup,
+  type TestRef,
+} from "./protocol.ts"
 import { digest, sourceRevision } from "./revision.ts"
 import { runAdapter } from "./runner-adapter.ts"
 import { groupTests } from "./runner-protocol.ts"
@@ -179,7 +185,17 @@ export async function runGroup(
       failedCases: [],
       stale: false,
     }
-  return runTests({ entry, revision, id, layer, target, session, tests })
+  return runTests({
+    entry,
+    revision,
+    id,
+    layer,
+    target,
+    session,
+    tests,
+    nodes: catalog.nodes,
+    group: true,
+  })
 }
 
 interface VerifiedReceipt extends TestReceipt {
@@ -350,7 +366,7 @@ export async function verify(
       }
       await using session = runner
         ? undefined
-        : await openBrowser(target, unpacked, selected.some(needsNative), catalog.menus)
+        : await openBrowser(target, unpacked, selected.some(needsNative), catalog.menus, selected)
       if (session)
         browser = { target: session.target, version: session.version, native: session.native }
       if (browser?.target !== target || !browser.version)
@@ -390,6 +406,14 @@ export async function verify(
           stale = true
           break
         }
+        let installationFailed = false
+        for (const scenario of receipt.scenarios ?? []) {
+          if (!scenario.code) continue
+          const issue = installationIssue(scenario.code)
+          diagnostics.push({ ...issue, resource: id, field: scenario.name })
+          if (scenario.status === status) installationFailed = true
+        }
+        if (installationFailed) continue
         if (status === "blocked") {
           let operation = receipt.scenarios?.find(
             (scenario) => scenario.status === "blocked",
@@ -452,6 +476,7 @@ export async function verify(
     status =
       code === "LAPEL_FIREFOX_DISPLAY" ||
       code === "LAPEL_DRIVER_UNAVAILABLE" ||
+      code === "LAPEL_INSTALLATION_OFFLINE" ||
       code === "VerifyRunnerUnavailable" ||
       code === "VerifyRunnerBlocked" ||
       code === "VerifyRunnerMismatch" ||

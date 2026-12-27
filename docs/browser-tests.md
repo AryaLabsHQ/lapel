@@ -1,6 +1,8 @@
 # Test a browser interaction
 
-A browser scenario names a resource, requests only the services it needs and runs a scoped Effect. Use the same declaration for the scenario and the operation. Lapel resolves the shortcut assigned to that command in the installed extension.
+A browser scenario names a resource, requests only the services it needs and runs a scoped Effect. Use the same declaration for the scenario and the operation. For a keyboard test, Lapel resolves the shortcut assigned to that command in the installed extension.
+
+For Chrome worker actions, automatic scripts or storage across an upgrade, use an [offline installation scenario](installed.md). It runs in a disposable Linux container. Keep native shortcut, menu and clipboard checks in separate scenarios.
 
 From the Lapel checkout, use Docker to run the shared Markdown It scenarios in Chrome and desktop Firefox.
 

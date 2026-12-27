@@ -75,6 +75,10 @@
     "source": "src/testing/browser.ts",
     "signature": "BrowserTest.Clipboard: \"clipboard\""
   },
+  "BrowserTest.Extension": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Extension: \"extension\""
+  },
   "BrowserTest.Keyboard": {
     "source": "src/testing/browser.ts",
     "signature": "BrowserTest.Keyboard: \"keyboard\""
@@ -109,7 +113,7 @@
   },
   "BrowserTest.scenario": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.scenario<const U extends Readonly<Record<string, \"background\" | \"clipboard\" | \"keyboard\" | \"menu\" | \"page\" | \"popup\" | \"storage\">>>(name: string, spec: { readonly target: (Resource<{ name: string; }> & { shortcut: Effect.Effect<() => Effect.Effect<string | undefined, Browser.PopupError, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<string | undefined, Browser.PopupError, never>, () => Effect.Effect<string | undefined, Browser.PopupError, never>>; }) | MenuItem | Panel; readonly source?: string; readonly uses: U; readonly run: (api: Resolved<U>) => Effect.Effect<void, unknown, Scope>; }): BrowserScenario"
+    "signature": "BrowserTest.scenario<const U extends Readonly<Record<string, \"background\" | \"clipboard\" | \"extension\" | \"keyboard\" | \"menu\" | \"page\" | \"popup\" | \"storage\">>>(name: string, spec: ScenarioTarget & { readonly source?: string; readonly uses: U; readonly run: (api: Resolved<U>) => Effect.Effect<unknown, unknown, Scope>; }): BrowserScenario"
   },
   "BrowserTest.scriptHost": {
     "source": "src/chrome/worker-host.ts",

@@ -15,7 +15,7 @@ async function observe(predicate: () => Promise<boolean>) {
 }
 
 // Serialized into the actual popup target. The protocol carries data only.
-async function interact(
+export async function interact(
   step: Extract<BrowserStep, { op: "popup.click" | "popup.expectText" }>,
   system: boolean,
 ) {
@@ -68,7 +68,7 @@ async function stopWorker(context: BrowserContext, page: Page, id: string) {
   }
 }
 
-async function documentFrame(page: Page, selector?: string): Promise<Frame> {
+export async function documentFrame(page: Page, selector?: string): Promise<Frame> {
   if (!selector) return page.mainFrame()
   const handle = await page.locator(`css=${selector}`).elementHandle()
   try {
@@ -234,6 +234,8 @@ export async function chromeScenario(
                 .some((worker) => worker.url() === `chrome-extension://${id}/worker.js`),
             )
             return Observation.playwright
+          default:
+            throw new Error("Expected an installed Chrome scenario")
         }
       },
     }

@@ -36,6 +36,10 @@ async function waitForTask() {
 }
 
 const fields = { id: Schema.String, source: Schema.String }
+const BrowserScenarioWithTargets = Schema.Struct({
+  ...BrowserScenario.fields,
+  targets: Schema.optionalKey(TestTargets),
+})
 const Catalog = Schema.Array(
   Schema.Union([
     Schema.Struct({
@@ -58,7 +62,7 @@ const Catalog = Schema.Array(
       targets: Schema.optionalKey(Schema.Tuple([Schema.Literal("chrome")])),
       fixture: ToolbarFixture,
     }),
-    Schema.Struct({ ...BrowserScenario.fields, targets: Schema.optionalKey(TestTargets) }),
+    BrowserScenarioWithTargets,
   ]),
 )
 
@@ -74,6 +78,15 @@ process.chdir(dirname(path))
 const root = dirname(realpathSync(path))
 const module = await import(pathToFileURL(path).href)
 const catalog = Schema.decodeUnknownSync(Catalog)(module.default)
+// Permit unrelated metadata on existing registrations, but never silently
+// discard an installation constraint or an unrecognized coverage declaration.
+for (const [index, item] of catalog.entries()) {
+  const original = module.default[index]
+  if ("installation" in original || "covers" in original) {
+    if (item.layer !== "browser") throw new Error("Expected a browser scenario")
+    Schema.decodeUnknownSync(BrowserScenarioWithTargets, { onExcessProperty: "error" })(original)
+  }
+}
 // Discovery returns the full catalog. Filter before standby compares registrations
 // and before a runner executes cases that share an ID and layer.
 const target = task?.target ?? Schema.decodeUnknownSync(TargetName)(process.argv[5] ?? "chrome")
@@ -93,12 +106,26 @@ const refs = cases.map((item) => {
     ...(item.targets && { targets: item.targets }),
   }
   if (item.layer !== "browser") return ref
-  for (const target of item.targets ?? targetNames) {
+  if (
+    item.installation &&
+    item.targets &&
+    (item.targets.length !== 1 || item.targets[0] !== "chrome")
+  )
+    throw new Error("Installed scenarios require the Chrome target")
+  const targets = item.installation ? (["chrome"] as const) : item.targets
+  for (const target of targets ?? targetNames) {
     const key = JSON.stringify([target, item.id, item.name])
     if (names.has(key)) throw new Error("Duplicate scenario")
     names.add(key)
   }
-  return { ...ref, name: item.name, uses: item.uses }
+  return {
+    ...ref,
+    name: item.name,
+    uses: item.uses,
+    ...(targets && { targets }),
+    ...(item.installation && { installation: item.installation }),
+    ...(item.covers && { covers: item.covers }),
+  }
 })
 
 if (
