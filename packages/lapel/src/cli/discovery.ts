@@ -1,7 +1,7 @@
 import type { Edge, Plan } from "../plan.ts"
 import { testLayers } from "../testing.ts"
 import { localPath, sources } from "./discovery/sources.ts"
-import { appliesTo, Diagnostic, type TestRef } from "./protocol.ts"
+import { appliesTo, Diagnostic, matchesId, type TestRef, validateResources } from "./protocol.ts"
 
 export { api } from "./discovery/api.ts"
 
@@ -150,6 +150,9 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
   const target = plan.target.name
   const tests = catalog.filter((test) => appliesTo(test, target))
   const { ids, node, dependencies, callers, root, nestedPath } = index(plan, entry)
+  const installed = tests.filter((test) => test.installation || test.covers)
+  const nodes = id === undefined || installed.length ? ids.map((key) => node(key)) : []
+  if (installed.length) validateResources(nodes, installed, target)
   if (id === undefined) {
     const { popup, worker } = plan
     return {
@@ -164,7 +167,7 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
           ...(popup.styles && { styles: popup.styles.map((style) => localPath(root, style)) }),
         },
       }),
-      nodes: ids.map((key) => node(key)),
+      nodes,
       tests,
     }
   }
@@ -178,7 +181,7 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
     })
   }
   const current = node(id)
-  const registered = tests.filter((test) => test.id === id)
+  const registered = tests.filter((test) => matchesId(test, id))
   return {
     ...current,
     target,

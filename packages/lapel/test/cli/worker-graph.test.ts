@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test"
 import { appendFileSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { loadInspection, saveBaseline, selectChanges } from "../../src/cli/change-select.ts"
+import {
+  cleanPlan,
+  loadInspection,
+  saveBaseline,
+  selectChanges,
+} from "../../src/cli/change-select.ts"
+import { requirements } from "../../src/cli/proof.ts"
 import { projectReport } from "../../src/cli/report.ts"
 import { snapshot } from "../../src/cli/revision.ts"
 
@@ -277,6 +283,176 @@ test("an inline authorization policy can depend on a sibling handler", async () 
   expect(await check()).toMatchObject({
     changed: ["pause.ts"],
     affected: { ids: expect.arrayContaining(["Capture/Status", "Panel/Refresh", "Capture/Pause"]) },
+  })
+}, 20_000)
+
+test("a covered operation links exact browser cases and selects full owner groups only at that layer", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = project(dir.path)
+  const installation = {
+    network: "offline",
+    origins: ["https://example.test"],
+    previous: { sha256: "b".repeat(64) },
+  }
+  writeFileSync(
+    join(dir.path, "lapel.tests.ts"),
+    `
+    import { BrowserTest, play, worker } from "@lapeljs/core/testing"
+    import { Effect } from "effect"
+    import { Capture, Reader } from "./resources.ts"
+    const installed = {
+      target: Reader,
+      installation: ${JSON.stringify(installation)},
+      uses: { extension: BrowserTest.Extension, page: BrowserTest.Page, popup: BrowserTest.Popup },
+      run: () => Effect.die("PRIVATE"),
+    }
+    export default [
+      BrowserTest.scenario("PauseReader", { ...installed, covers: [Capture.Pause] }),
+      play("Reader", import.meta.url, Effect.die("PRIVATE")),
+      worker("Capture/Status", import.meta.url, Effect.die("PRIVATE")),
+      BrowserTest.scenario("StatusReader", { ...installed, covers: [Capture.Status] }),
+    ]
+  `,
+  )
+  const inspection = await loadInspection(entry, "chrome")
+  const registered = inspection.tests.filter((test) => test.layer === "browser")
+  expect(registered).toMatchObject([
+    { id: "Reader", name: "PauseReader", covers: ["Capture/Pause"], installation },
+    { id: "Reader", name: "StatusReader", covers: ["Capture/Status"], installation },
+  ])
+  const pause = await projectReport("inspect", entry, "Capture/Pause")
+  expect(pause).toMatchObject({
+    tests: [registered[0]],
+    missingLayers: ["story", "scene", "play", "worker", "toolbar"],
+  })
+  expect(JSON.stringify(pause)).not.toContain("PRIVATE")
+  const clean = cleanPlan(entry, "chrome", inspection)
+  expect(clean.affected.tests).toEqual([...inspection.tests])
+  expect(clean.coverage).toMatchObject({
+    unverifiedActions: ["Capture/Pause", "Capture/Status"],
+    unverifiedEntries: ["Capture", "Reader"],
+  })
+  const base = { ref: "HEAD", commit: "1".repeat(40), ...snapshot(entry) }
+  saveBaseline(entry, "chrome", inspection)
+  const check = () => projectReport("check", entry, "changed")
+  expect(await check()).toMatchObject({ ok: true })
+  appendFileSync(join(dir.path, "pause.ts"), "\n// pause changed\n")
+  const delta = {
+    affected: {
+      ids: ["Capture", "Capture/Pause", "Panel", "Panel/Pause"],
+      tests: registered,
+    },
+    coverage: { unverifiedActions: ["Capture/Pause"], unverifiedEntries: ["Capture"] },
+  }
+  expect(await check()).toMatchObject({ ...delta, checks: { tests: "not-run" } })
+  const changed = selectChanges(entry, "chrome", await loadInspection(entry, "chrome"), base)
+  expect(changed).toMatchObject(delta)
+  expect(changed.affected.tests).toEqual(registered)
+  expect(changed.coverage.missingBrowser).toEqual(["Panel/Pause"])
+  expect(await check()).toMatchObject({ affected: { ids: [], tests: [] } })
+
+  // A stale or untyped registration must not advertise a covered operation
+  // that the worker cannot serve, even through a focused inspection.
+  const catalog = join(dir.path, "lapel.tests.ts")
+  writeFileSync(
+    catalog,
+    readFileSync(catalog, "utf8").replace("covers: [Capture.Pause]", "covers: [Reader.Stop]"),
+  )
+  expect(await projectReport("inspect", entry, "Reader/Stop")).toMatchObject({
+    ok: false,
+    code: "LAPEL_INSTALLATION_TARGET",
+  })
+}, 20_000)
+
+test("a coverage edit tracks old and new operations without spreading to unrelated tests", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = project(dir.path)
+  const scenario = (covers: string) =>
+    writeFileSync(
+      join(dir.path, "capture.case.ts"),
+      `
+    import { BrowserTest } from "@lapeljs/core/testing"
+    import { Effect } from "effect"
+    import { Capture, Reader } from "./resources.ts"
+    const options = {
+      source: import.meta.url, target: Capture,
+      installation: { network: "offline", origins: ["https://example.test"] },
+      uses: { page: BrowserTest.Page, popup: BrowserTest.Popup },
+      run: () => Effect.die("PRIVATE"),
+    }
+    export default [
+      BrowserTest.scenario("Watch", { ...options, ${covers} }),
+      BrowserTest.scenario("Sibling", { ...options, covers: [Capture.Pause] }),
+    ]
+  `,
+    )
+  writeFileSync(
+    join(dir.path, "other.case.ts"),
+    `
+    import { play, worker } from "@lapeljs/core/testing"
+    import { Effect } from "effect"
+    export default [
+      worker("Capture/Visit", import.meta.url, Effect.void),
+      worker("Capture/Status", import.meta.url, Effect.void),
+      play("Panel/Refresh", import.meta.url, Effect.void),
+    ]
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "lapel.tests.ts"),
+    `
+    import capture from "./capture.case.ts"
+    import other from "./other.case.ts"
+    export default [...capture, ...other]
+  `,
+  )
+  const check = () => projectReport("check", entry, "changed")
+  scenario("")
+  expect(await check()).toMatchObject({ ok: true })
+  const initial = await loadInspection(entry, "chrome")
+  const base = { ref: "HEAD", commit: "1".repeat(40), ...snapshot(entry) }
+  saveBaseline(entry, "chrome", initial)
+  const group = initial.tests.filter((test) => test.layer === "browser")
+  expect(group.map((test) => test.name)).toEqual(["Watch", "Sibling"])
+  const delta = {
+    changed: ["capture.case.ts"],
+    affected: {
+      ids: ["Capture", "Reader"],
+      tests: [
+        { id: "Capture", name: "Watch" },
+        { id: "Capture", name: "Sibling" },
+      ],
+    },
+    coverage: { unverifiedEntries: ["Capture", "Reader"] },
+  }
+  scenario("covers: [Reader]")
+  expect(await check()).toMatchObject(delta)
+  const added = await loadInspection(entry, "chrome")
+  const addition = selectChanges(entry, "chrome", added, base)
+  expect(addition).toMatchObject(delta)
+  expect(addition.affected.tests).toEqual(added.tests.filter((test) => test.layer === "browser"))
+  expect(requirements(added, addition).find((item) => item.id === "Reader")).toMatchObject({
+    id: "Reader",
+    required: "page.expectScript",
+    registrations: ["Capture"],
+    installedScenario: "Watch",
+  })
+  const withReader = { ...base, ...snapshot(entry) }
+  saveBaseline(entry, "chrome", added)
+  scenario("covers: [Capture.Status]")
+  expect(await check()).toMatchObject({
+    ...delta,
+    affected: { ...delta.affected, ids: ["Capture", "Capture/Status", "Reader"] },
+    coverage: { ...delta.coverage, unverifiedActions: ["Capture/Status"] },
+  })
+  scenario("")
+  const removed = await loadInspection(entry, "chrome")
+  const removal = selectChanges(entry, "chrome", removed, withReader)
+  expect(removal).toMatchObject(delta)
+  expect(requirements(removed, removal).some((item) => item.id === "Reader")).toBe(false)
+  expect(await check()).toMatchObject({
+    affected: { ids: ["Capture", "Capture/Status"], tests: group },
+    coverage: { unverifiedActions: ["Capture/Status"] },
   })
 }, 20_000)
 

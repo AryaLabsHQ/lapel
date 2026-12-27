@@ -144,6 +144,8 @@ describe(
     "BrowserTest.workerHost",
     "BrowserTest.action",
     "BrowserTest.Background",
+    "BrowserTest.scenario",
+    "BrowserTest.Extension",
   ],
 )
 describe(
@@ -158,7 +160,7 @@ describe(
     "Sender is unavailable in events and layer setup. Treat tab and document fields as optional.",
     "Use sender metadata for policy. A caller’s payload cannot prove its identity.",
   ],
-  ["BrowserTest.workerHost", "BrowserTest.worker"],
+  ["BrowserTest.workerHost", "BrowserTest.worker", "BrowserTest.Page", "BrowserTest.Popup"],
 )
 
 const events = [
@@ -244,7 +246,7 @@ describe(
     "Use the isolated world, match patterns and a runAt of document_start, document_end or document_idle.",
     "Only a worker can call an automatic action. Pass tabId and exactly one of frameId or documentId to .at(target)(payload). This never injects a missing script or retries.",
   ],
-  ["BrowserTest.scriptHost", "BrowserTest.workerHost"],
+  ["BrowserTest.scriptHost", "BrowserTest.workerHost", "BrowserTest.Page", "BrowserTest.scenario"],
 )
 describe(
   "@lapeljs/core/chrome",
@@ -266,7 +268,7 @@ describe(
     "Build commands with the same overlay declaration. Use Chrome.ContentScript for worker-addressable actions.",
     "Use a custom element name such as notes-overlay for mount.host and pass CSS text in mount.styles.",
   ],
-  ["BrowserTest.scriptHost"],
+  ["BrowserTest.scriptHost", "BrowserTest.Page", "BrowserTest.scenario"],
 )
 describe(
   "@lapeljs/core/chrome",
@@ -376,7 +378,7 @@ describe(
     "The input, success and error must match the declared codecs.",
     "Only worker actions accept from.",
   ],
-  ["BrowserTest.action", "BrowserTest.worker"],
+  ["BrowserTest.action", "BrowserTest.worker", "BrowserTest.scenario"],
 )
 describe(
   name,
@@ -474,7 +476,7 @@ describe(
     "Field names are the physical keys. Do not reuse a key in another record or versioned store.",
     "A failed browser read raises StorageError. Check each field’s _tag before using its value.",
   ],
-  ["BrowserTest.storageRecord"],
+  ["BrowserTest.storageRecord", "BrowserTest.Storage"],
 )
 describe(
   browser,
@@ -717,9 +719,10 @@ describe(
     "BrowserTest.scriptHost",
     "Test.forTargets",
     "BrowserTest.Background",
+    "BrowserTest.scenario",
   ],
   [
-    "The local worker layer does not launch Chrome. Use a browser scenario to verify an installed worker restart.",
+    "The worker layer runs locally. For an installed case that covers this action, use lapel test --target chrome --id Capture/GetSource --layer browser in the offline container.",
   ],
 )
 describe(
@@ -748,56 +751,104 @@ describe(
 const services = [
   [
     "BrowserTest.Page",
-    "page",
-    "Open or navigate a local HTML fixture. Select text, click and check attached or absent elements in the current document or a srcdoc frame.",
-    "Navigation invalidates earlier document handles.",
+    `BrowserTest.scenario("Source", {
+  target: Reader,
+  covers: [Capture.GetSource],
+  source: import.meta.url,
+  installation: { network: "offline", origins: ["https://example.test"] },
+  uses: { page: BrowserTest.Page },
+  run: ({ page }) => Effect.gen(function* () {
+    const doc = yield* page.open({
+      url: "https://example.test/article",
+      html: "<article>Notes</article>",
+      responses: [{ url: "https://example.test/items", json: [{ id: 1 }] }]
+    })
+    yield* doc.expectScript(Reader)
+    yield* doc.expectAction(Reader, Capture.GetSource, { success: "https://example.test" })
+  })
+})`,
+    "Open a local HTML fixture and select text, click or check elements. For offline Chrome installs, open and navigate require an exact URL on a declared origin. Supply distinct same-origin JSON responses for fixture GET requests. Pair expectScript with an outcome in that document.",
+    "Navigation and upgrade invalidate document handles. Use open for the first page after installation or replacement. expectAction sends a separate worker request and checks an exact success or declared error. It cannot prove the script called the worker automatically.",
+    ["Chrome.ContentScript", "Chrome.Worker", "BrowserTest.Extension"],
+  ],
+  [
+    "BrowserTest.Extension",
+    `BrowserTest.scenario("Upgrade", {
+  target: Capture,
+  covers: [Reader, Capture.GetSource],
+  source: import.meta.url,
+  installation: {
+    network: "offline",
+    origins: ["https://example.test"],
+    previous: { sha256: reviewedSha256 }
+  },
+  uses: { extension: BrowserTest.Extension, storage: BrowserTest.Storage, page: BrowserTest.Page },
+  run: ({ extension, storage, page }) => Effect.gen(function* () {
+    yield* extension.installPrevious()
+    yield* storage.seed({ preferences: { enabled: false } })
+    const saved = yield* storage.checkpoint(["preferences"])
+    yield* extension.upgrade()
+    yield* extension.expectSameId()
+    yield* storage.expectUnchanged(saved, { for: "250 millis" })
+    yield* storage.expectRaw("preferences", ["enabled"], false)
+    const doc = yield* page.open({ url: "https://example.test/article", html: "<article>Notes</article>" })
+    yield* doc.expectScript(Reader)
+    yield* doc.expectAction(Reader, Capture.GetSource, { success: "https://example.test" })
+  })
+})`,
+    "Test a Chrome upgrade in a disposable Linux Docker container with --network none. Set reviewedSha256 to the trusted ZIP’s 64-digit lowercase hex digest and LAPEL_PREVIOUS_ZIP to its path on the runner. Call installPrevious first, replace the unpacked extension in place with upgrade, then check expectSameId. Omit previous and these steps for a fresh install.",
+    "Both builds in this example need storage access. Only observations on the current build count toward verification. The driver checks a local replacement, outside the Chrome Web Store update process.",
+    ["BrowserTest.Storage", "BrowserTest.Page", "BrowserTest.Background"],
   ],
   [
     "BrowserTest.Keyboard",
-    "keyboard",
+    "{ keyboard: BrowserTest.Keyboard }",
     "Press the shortcut assigned to a command in the isolated browser. Pass keys to require a specific assignment.",
     "The command must have an assigned shortcut and a private display.",
   ],
   [
     "BrowserTest.Menu",
-    "menu",
+    "{ menu: BrowserTest.Menu }",
     "Choose a declared context menu item on a page, selection or frame.",
     "Use a matching menu context and identify the frame with its CSS selector.",
   ],
   [
     "BrowserTest.Popup",
-    "popup",
-    "Open the toolbar popup, click a control, check text and close the popup.",
-    "Open the declared popup before addressing its controls.",
+    "{ popup: BrowserTest.Popup }",
+    "Open the toolbar popup, click a control, check text and close the popup. In an installed Chrome case, open a fixture page first. Use popup.expectAction(action, { payload, success }) for an exact reply or { payload, error } for a declared failure. A defect or lost reply fails either assertion.",
+    "A direct action call sends a separate request. It cannot establish that a click sent the request. Close the popup before upgrading or terminating the worker.",
+    ["BrowserTest.Extension", "BrowserTest.Page"],
   ],
   [
     "BrowserTest.Clipboard",
-    "clipboard",
+    "{ clipboard: BrowserTest.Clipboard }",
     "Check the isolated clipboard for exact text or a substring.",
     "A native clipboard check requires a private display and nonempty expected text.",
   ],
   [
     "BrowserTest.Storage",
-    "storage",
-    "Compare the encoded value and version with expect, or check selected primitive JSON fields with expectFields.",
-    "For dynamic records, select stable fields and use contains only for string fields.",
+    "{ storage: BrowserTest.Storage }",
+    "Compare versioned values with expect or selected primitive fields with expectFields. In installed Chrome cases, seed raw JSON and use expectRaw(key, path, expected) for an exact match. Use [] for the whole value. A checkpoint requires every named key and returns a handle local to the case.",
+    "expectUnchanged checks whole values and observed writes, with an optional wait of up to five seconds. A change reversed while the observer is detached during replacement can escape detection.",
+    ["BrowserTest.Extension", "Browser.Storage.record"],
   ],
   [
     "BrowserTest.Background",
-    "background",
-    "Terminate the background process and check that a subsequent trigger wakes it.",
-    "Trigger the extension before checking that the background is running.",
+    "{ background: BrowserTest.Background }",
+    "Check a forced restart. In an installed Chrome case, close any popup, call background.terminate(), trigger the worker with page.open, page.navigate or popup.open, then call background.expectRunning().",
+    "Choose a trigger that actually wakes the worker. A successful action reply alone cannot prove a cold start or natural idle suspension.",
+    ["BrowserTest.Extension", "Chrome.Worker"],
   ],
 ] as const
-for (const [symbol, alias, description, error] of services) {
+for (const [symbol, example, description, error, related = []] of services) {
   describe(
     harness,
     symbol,
     ["test"],
     [],
     description,
-    `{ ${alias}: ${symbol} }`,
-    ["BrowserTest.scenario"],
+    example,
+    ["BrowserTest.scenario", ...related],
     [error],
   )
 }
@@ -806,12 +857,13 @@ describe(
   "BrowserTest.scenario",
   ["test"],
   [],
-  "Register a scoped Effect for the browser layer in lapel.tests.ts. Declare the services it uses and check an observable result after triggering its target.",
+  "Register a scoped Effect in lapel.tests.ts. For a standard scenario, target a command, context menu or popup. For a Chrome-only installation, target a worker, automatic script or popup. See BrowserTest.Page for a fresh install and BrowserTest.Extension for an upgrade.",
   'BrowserTest.scenario("CopyTitle", { target: Shortcut, source: import.meta.url, uses: { page: BrowserTest.Page, keyboard: BrowserTest.Keyboard, clipboard: BrowserTest.Clipboard }, run: ({ page, keyboard, clipboard }) => Effect.gen(function* () { yield* page.open({ html: "<title>Notes</title>" }); yield* keyboard.press(Shortcut); yield* clipboard.expectText("Notes") }) })',
   services.map(([symbol]) => symbol),
   [
-    "Choose a reachable command, context menu or popup and a unique scenario name for that target.",
-    "An isolated display is required for system keyboard, menu and clipboard checks.",
+    "Choose a unique name per target. Standard keyboard, menu and clipboard checks require an isolated display and cannot run in installation scenarios.",
+    'Installed cases require installation: { network: "offline", origins: ["https://example.test"] } and a disposable Linux Docker container with --network none. Use exact origins without paths.',
+    "Use covers: [Capture.GetSource] to select the case with lapel test --target chrome --id Capture/GetSource --layer browser. Verification requires an observed result on the current build for the target and every covered resource or action.",
   ],
 )
 

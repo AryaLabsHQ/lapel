@@ -38,6 +38,7 @@ jobs:
       - run: bun run test:runtime
       - run: bun run test:browser
       - run: bun run test:markdown
+      - run: bun run test:installed
       - run: bun examples/markdown-it/test/native.ts chrome
         env:
           LAPEL_TEST_NO_SANDBOX: "1"

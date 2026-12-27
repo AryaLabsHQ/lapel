@@ -10,7 +10,13 @@ import { archive } from "./archive.ts"
 import { defaultOutdir, workdir } from "./cache.ts"
 import { create } from "./create.ts"
 import { load } from "./load.ts"
-import { Diagnostic, firefoxNativeSetup, safariSetup } from "./protocol.ts"
+import {
+  Diagnostic,
+  firefoxNativeSetup,
+  installationIssue,
+  matchesId,
+  safariSetup,
+} from "./protocol.ts"
 import { emit, failure, projectReport, report, required, validatedCatalog } from "./report.ts"
 import { sourceRevision } from "./revision.ts"
 import { safariNativeSetup } from "./safari/fixture.ts"
@@ -149,12 +155,21 @@ const test = Command.make(
     report("test", json, async () => {
       const { runTests } = await import("./tests.ts")
       const path = resolve(entry)
-      const { revision, tests, menus } = await validatedCatalog(path, {
+      const { revision, tests, menus, nodes } = await validatedCatalog(path, {
         target,
         dev: layer !== "browser",
       })
-      const expected = tests.filter((test) => test.id === id && test.layer === layer).length
-      const receipt = await runTests({ entry: path, target, id, layer, revision, tests, menus })
+      const expected = tests.filter((test) => matchesId(test, id) && test.layer === layer).length
+      const receipt = await runTests({
+        entry: path,
+        target,
+        id,
+        layer,
+        revision,
+        tests,
+        menus,
+        nodes,
+      })
       let stale = receipt.stale || receipt.revision !== revision
       try {
         stale ||= sourceRevision(path) !== revision
@@ -162,22 +177,28 @@ const test = Command.make(
         // The test already ran. Keep its evidence even if a concurrent edit prevents verification.
         stale = true
       }
+      const problem =
+        receipt.scenarios?.find((item) => item.status === "failed" && !item.code) ??
+        receipt.scenarios?.find((item) => item.status === "failed") ??
+        receipt.scenarios?.find((item) => item.status === "blocked")
       return {
         ...receipt,
         target,
-        ...(receipt.scenarios?.some((scenario) => scenario.status === "blocked") && {
-          code: "LAPEL_NATIVE_UNAVAILABLE",
-          ...(target === "safari" && { status: "blocked" }),
-          message:
-            target === "safari"
-              ? "SafariDriver cannot trigger extension actions."
-              : "Native browser input requires an isolated display.",
-          next: {
-            chrome: "Run on Linux with Xvfb, xdotool, xclip and Playwright Chromium installed.",
-            firefox: firefoxNativeSetup,
-            safari: safariNativeSetup,
-          }[target],
-        }),
+        ...(problem?.code
+          ? installationIssue(problem.code)
+          : problem?.status === "blocked" && {
+              code: "LAPEL_NATIVE_UNAVAILABLE",
+              ...(target === "safari" && { status: "blocked" }),
+              message:
+                target === "safari"
+                  ? "SafariDriver cannot trigger extension actions."
+                  : "Native browser input requires an isolated display.",
+              next: {
+                chrome: "Run on Linux with Xvfb, xdotool, xclip and Playwright Chromium installed.",
+                firefox: firefoxNativeSetup,
+                safari: safariNativeSetup,
+              }[target],
+            }),
         stale,
         ok:
           !stale &&

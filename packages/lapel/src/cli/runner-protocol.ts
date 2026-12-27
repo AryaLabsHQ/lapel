@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from "node:util"
 import { Result, Schema, SemVer } from "effect"
 import { BrowserOperation } from "../testing/protocol.ts"
 import { needsNative, toolbarUnavailable } from "./browser-driver.ts"
-import { validObservation } from "./observations.ts"
+import { installationResources, validInstallation } from "./installed-proof.ts"
+import { expected, validObservation } from "./observations.ts"
 import { appliesTo, TargetName, type TestRef } from "./protocol.ts"
 import { TestReceipt } from "./tests.ts"
 import { Revision } from "./trace-protocol.ts"
@@ -39,7 +40,11 @@ const Browser = Schema.Struct({
 })
 type Browser = typeof Browser.Type
 const RunnerReply = Schema.Union([
-  Schema.Struct({ job: RunnerJob, status: Schema.Literal("blocked") }),
+  Schema.Struct({
+    job: RunnerJob,
+    status: Schema.Literal("blocked"),
+    code: Schema.optionalKey(Schema.Literal("LAPEL_INSTALLATION_OFFLINE")),
+  }),
   Schema.Struct({
     job: RunnerJob,
     status: Schema.Literal("failed"),
@@ -106,7 +111,7 @@ function supported({ target, version, native }: Browser) {
 }
 
 type Scenario = NonNullable<TestReceipt["scenarios"]>[number]
-type Resources = ReadonlyMap<string, string>
+type Resources = ReturnType<typeof installationResources>
 const isFailure = Schema.is(
   Schema.Union([BrowserOperation, Schema.Literals(["session", "effect", "trigger", "assertion"])]),
 )
@@ -120,6 +125,19 @@ const triggers = {
 function validScenario(scenario: Scenario, test: TestRef, browser: Browser, resources: Resources) {
   const { name, steps, status, failedStep } = scenario
   if (name !== test.name || !test.uses || steps.length > 256) return false
+  if (scenario.code !== undefined) {
+    if (!test.installation || steps.length || failedStep !== "session") return false
+    if (scenario.code === "LAPEL_PREVIOUS_ZIP" && !test.installation.previous) return false
+    if (status !== (scenario.code === "LAPEL_INSTALLATION_OFFLINE" ? "blocked" : "failed"))
+      return false
+  }
+  if (test.installation)
+    return (
+      browser.target === "chrome" &&
+      steps.every((step) => validObservation(browser, step, true)) &&
+      validInstallation(scenario, test, resources)
+    )
+  if (scenario.previousSha256 !== undefined) return false
   // SafariDriver can install the extension but cannot perform a scenario,
   // including a popup-only scenario that needs no keyboard or clipboard.
   if (browser.target === "safari")
@@ -135,13 +153,15 @@ function validScenario(scenario: Scenario, test: TestRef, browser: Browser, reso
     if (!test.uses.includes(op.split(".")[0] ?? "") || !validObservation(browser, step))
       return false
     if (op === "keyboard.press" || op === "menu.choose" || op === "popup.open") {
-      if (resource !== test.id || resources.get(resource) !== triggers[op]) return false
+      if (resource !== test.id || resources.get(resource)?.type !== triggers[op]) return false
       triggered = true
     } else if (op === "storage.expect" || op === "storage.expectFields") {
-      if (!resource || resources.get(resource) !== "Browser.Storage") return false
+      if (!resource || resources.get(resource)?.type !== "Browser.Storage") return false
     } else if (resource !== undefined) return false
     if (triggered && op.includes(".expect")) asserted = true
   }
+  if (Schema.is(BrowserOperation)(failedStep) && !expected(browser.target, failedStep, false))
+    return false
   if (status === "blocked")
     return (
       Schema.is(BrowserOperation)(failedStep) && test.uses.includes(failedStep.split(".")[0] ?? "")
@@ -209,7 +229,7 @@ export function decodeRunnerReply(
   value: unknown,
   job: RunnerJob,
   tests: readonly TestRef[],
-  nodes: readonly { readonly id: string; readonly type: string }[],
+  nodes: Parameters<typeof installationResources>[0],
 ): RunnerReply {
   const reply = parseReply(value)
   if (reply._tag === "None" || !isDeepStrictEqual(reply.value.job, job)) return invalid()
@@ -217,6 +237,12 @@ export function decodeRunnerReply(
     reply.value.status === "failed" &&
     reply.value.code?.startsWith("LAPEL_SAFARI_") &&
     job.target !== "safari"
+  )
+    return invalid()
+  if (
+    reply.value.status === "blocked" &&
+    reply.value.code &&
+    (job.target !== "chrome" || !tests.length || !tests.every((test) => test.installation))
   )
     return invalid()
   if (reply.value.status !== "executed") return reply.value
@@ -230,7 +256,7 @@ export function decodeRunnerReply(
     return invalid()
   const groups = groupTests(tests)
   if (job.selection.length !== tests.length || receipts.length !== groups.size) return invalid()
-  const resources = new Map(nodes.map(({ id, type }) => [id, type]))
+  const resources = installationResources(nodes)
   let index = 0
   for (const group of groups.values()) {
     const receipt = receipts[index++]

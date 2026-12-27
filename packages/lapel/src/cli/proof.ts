@@ -1,20 +1,37 @@
 import type { Inspection, VerificationPlan } from "./change-select.ts"
-import type { Diagnostic, TestRef } from "./protocol.ts"
+import { currentSteps, installedObservation, installedRequirement } from "./installed-proof.ts"
+import { type Diagnostic, matchesId, type TestRef } from "./protocol.ts"
 import type { TestReceipt } from "./tests.ts"
 
 export type Status = "passed" | "failed" | "blocked" | "incomplete" | "stale"
 type Grade = "native-input" | "browser-triggered" | "simulated" | "not-run"
 type Scenario = NonNullable<TestReceipt["scenarios"]>[number]
+type GradedReceipt = TestReceipt & { status: Status }
+type Candidate = Pick<GradedReceipt, "layer" | "status" | "stale" | "scenarios">
+type BrowserCase = { readonly id: string; readonly name: string; readonly installed: boolean }
 
 export interface Requirement {
   readonly id: string
-  readonly required: "keyboard.press" | "menu.choose" | "popup.open"
+  readonly required:
+    | "keyboard.press"
+    | "menu.choose"
+    | NonNullable<ReturnType<typeof installedRequirement>>
+  readonly installedScenario?: string
+  readonly browserCases?: readonly BrowserCase[]
   readonly registrations: readonly string[]
 }
 
-export function requirements({ nodes }: Inspection, plan: VerificationPlan) {
+export function requirements(
+  { nodes }: Pick<Inspection, "nodes">,
+  plan: Pick<VerificationPlan, "affected">,
+) {
   const affected = new Set(plan.affected.ids)
   const result: Requirement[] = []
+  const browserCases = plan.affected.tests.flatMap((test) =>
+    test.layer === "browser" && test.name
+      ? [{ id: test.id, name: test.name, installed: !!test.installation }]
+      : [],
+  )
   for (const node of nodes) {
     const { id, type } = node
     if (!affected.has(id)) continue
@@ -24,12 +41,75 @@ export function requirements({ nodes }: Inspection, plan: VerificationPlan) {
         required: type === "Browser.Command" ? "keyboard.press" : "menu.choose",
         registrations: [id],
       })
-    } else if (type === "Browser.Popup") {
-      const commands = node.uses.map((edge) => edge.id)
-      result.push({ id, required: "popup.open", registrations: [id, ...commands] })
+      continue
     }
+    const required = installedRequirement(node)
+    if (!required) continue
+    const registrations = plan.affected.tests.filter(
+      (test) => test.layer === "browser" && test.installation && matchesId(test, id),
+    )
+    for (const test of registrations) {
+      if (test.name)
+        result.push({
+          id,
+          required,
+          registrations: [test.id],
+          installedScenario: test.name,
+          browserCases: browserCases.filter((item) => item.id === test.id),
+        })
+    }
+    if (type !== "Browser.Popup") continue
+    const owners = [id, ...node.uses.map((edge) => edge.id)]
+    const ordinary = plan.affected.tests.some(
+      (test) =>
+        owners.includes(test.id) &&
+        !test.installation &&
+        (test.layer === "browser" || test.layer === "chrome" || test.layer === "toolbar"),
+    )
+    if (registrations.length && !ordinary) continue
+    const cases = browserCases.filter((item) => owners.includes(item.id))
+    result.push({
+      id,
+      required: "popup.open",
+      registrations: owners,
+      ...(cases.some((item) => item.installed) && { browserCases: cases }),
+    })
   }
   return result
+}
+
+function scenarioStatus(scenarios: readonly Scenario[]): Status {
+  if (scenarios.some((scenario) => scenario.status === "failed")) return "failed"
+  if (scenarios.some((scenario) => scenario.status === "blocked")) return "blocked"
+  return scenarios.length && scenarios.every((scenario) => scenario.steps.length)
+    ? "passed"
+    : "incomplete"
+}
+
+// A failed receipt can mean either a case failed or the group itself was
+// invalid. Check the ordered catalog and failure indexes before separating cases.
+function completeGroup(
+  receipt: TestReceipt,
+  tests: readonly Pick<TestRef, "name">[],
+): receipt is TestReceipt & { readonly scenarios: readonly Scenario[] } {
+  const { attempted, passed, failed, failedCases, scenarios } = receipt
+  if (
+    !scenarios ||
+    !tests.length ||
+    attempted !== tests.length ||
+    scenarios.length !== attempted ||
+    passed + failed !== attempted ||
+    failedCases.length !== failed
+  )
+    return false
+  let failures = 0
+  for (const [index, scenario] of scenarios.entries()) {
+    if (scenario.name !== tests[index]?.name) return false
+    if (scenario.status === "passed") {
+      if (scenario.failedStep !== undefined || scenario.code !== undefined) return false
+    } else if (failedCases[failures++] !== index + 1) return false
+  }
+  return failures === failed
 }
 
 // Local and runner observations are validated before grading. A group cannot earn credit by
@@ -42,20 +122,11 @@ export function receiptStatus(
   if (receipt.stale || receipt.revision !== revision) return "stale"
   if (!tests.length || tests.some((test) => test.id !== receipt.id || test.layer !== receipt.layer))
     return "failed"
+  if (receipt.layer === "browser")
+    return completeGroup(receipt, tests) ? scenarioStatus(receipt.scenarios) : "failed"
   if (receipt.attempted !== tests.length || receipt.passed + receipt.failed !== tests.length)
     return "failed"
-  if (receipt.layer !== "browser") return receipt.failed ? "failed" : "passed"
-  const scenarios = receipt.scenarios
-  if (
-    !scenarios ||
-    scenarios.length !== tests.length ||
-    scenarios.some((scenario, index) => scenario.name !== tests[index]?.name) ||
-    scenarios.filter((scenario) => scenario.status === "passed").length !== receipt.passed ||
-    scenarios.some((scenario) => scenario.status === "failed")
-  )
-    return "failed"
-  if (scenarios.some((scenario) => scenario.status === "blocked")) return "blocked"
-  return scenarios.every((scenario) => scenario.steps.length) ? "passed" : "incomplete"
+  return receipt.failed ? "failed" : "passed"
 }
 
 function native({ mode, mechanism }: Scenario["steps"][number]) {
@@ -65,7 +136,7 @@ function native({ mode, mechanism }: Scenario["steps"][number]) {
 export function receiptGrade(receipt: TestReceipt): Grade {
   if (receipt.layer === "chrome" || receipt.layer === "toolbar") return "browser-triggered"
   if (receipt.layer !== "browser") return "simulated"
-  const steps = receipt.scenarios?.flatMap(({ steps }) => steps)
+  const steps = receipt.scenarios?.flatMap(currentSteps)
   if (!steps?.length) return "not-run"
   if (
     steps.some(
@@ -80,7 +151,19 @@ export function receiptGrade(receipt: TestReceipt): Grade {
 
 // Require an effect in the same scenario after the matching input. Another
 // trigger or navigation breaks attribution, even if the final assertion passes.
-function observation({ id, required }: Requirement, { steps }: Scenario) {
+function observation({ id, required, installedScenario }: Requirement, scenario: Scenario) {
+  if (scenario.status !== "passed") return
+  if (installedScenario !== undefined) {
+    if (
+      scenario.name !== installedScenario ||
+      required === "keyboard.press" ||
+      required === "menu.choose"
+    )
+      return
+    const observed = installedObservation(id, required, scenario)
+    return observed && { grade: "browser-triggered" as const, ...observed }
+  }
+  const steps = currentSteps(scenario)
   const popup = required === "popup.open"
   let grade: Grade | undefined
   // A probe is local to one scenario and identifies a selector in one document.
@@ -129,19 +212,45 @@ function observation({ id, required }: Requirement, { steps }: Scenario) {
   }
 }
 
-export function evaluate(
-  requirement: Requirement,
-  receipts: readonly (TestReceipt & { status: Status })[],
-) {
-  const { id, required, registrations } = requirement
-  const candidates = receipts.filter(
-    (receipt) =>
-      registrations.includes(receipt.id) &&
-      (receipt.layer === "browser" ||
-        (required === "popup.open" && (receipt.layer === "chrome" || receipt.layer === "toolbar"))),
+function candidate(requirement: Requirement, receipt: GradedReceipt): Candidate | undefined {
+  const { registrations, installedScenario, browserCases } = requirement
+  if (!registrations.includes(receipt.id)) return
+  if (receipt.layer !== "browser") {
+    if (
+      installedScenario === undefined &&
+      requirement.required === "popup.open" &&
+      (receipt.layer === "chrome" || receipt.layer === "toolbar")
+    )
+      return receipt
+    return
+  }
+  if (!browserCases) return receipt
+  const cases = browserCases.filter((item) => item.id === receipt.id)
+  const eligible = (item: BrowserCase) =>
+    installedScenario === undefined
+      ? !item.installed
+      : item.installed && item.name === installedScenario
+  if (!cases.some(eligible)) return
+  if (receipt.stale || receipt.status === "stale") return { ...receipt, status: "stale" }
+  if (receipt.status === "incomplete") return receipt
+  if (
+    !completeGroup(receipt, cases) ||
+    scenarioStatus(receipt.scenarios) !== receipt.status ||
+    receipt.scenarios.some((scenario) => scenario.status === "passed" && !scenario.steps.length)
   )
+    return { ...receipt, status: "failed" }
+  const scenarios = receipt.scenarios.filter((_, index) => {
+    const item = cases[index]
+    return item && eligible(item)
+  })
+  return { layer: receipt.layer, stale: false, scenarios, status: scenarioStatus(scenarios) }
+}
+
+export function evaluate(requirement: Requirement, receipts: readonly GradedReceipt[]) {
+  const { id, required } = requirement
+  const candidates = receipts.flatMap((receipt) => candidate(requirement, receipt) ?? [])
   for (const receipt of candidates) {
-    if (receipt.status !== "passed") continue
+    if (receipt.status !== "passed" || receipt.stale) continue
     for (const scenario of receipt.scenarios ?? []) {
       const observed = observation(requirement, scenario)
       if (observed)
@@ -150,7 +259,8 @@ export function evaluate(
   }
   if (
     candidates.some(
-      ({ layer, status }) => (layer === "chrome" || layer === "toolbar") && status === "passed",
+      ({ layer, status, stale }) =>
+        !stale && (layer === "chrome" || layer === "toolbar") && status === "passed",
     )
   )
     return {
@@ -167,14 +277,31 @@ export function evaluate(
     required,
     status,
     grade: "not-run",
+    ...(requirement.installedScenario && { scenario: requirement.installedScenario }),
     reason: candidates.length ? "missing-outcome" : "missing-test",
   } as const
 }
 
+const nativeGuidance =
+  "Register a BrowserTest scenario for this resource. After native input, check clipboard, storage or a change in the same DOM selector."
+const guidance = {
+  "popup.open": "Register a popup scenario with an observed result in lapel.tests.ts.",
+  "keyboard.press": nativeGuidance,
+  "menu.choose": nativeGuidance,
+  "worker.run": "Observe a cold worker restart or check an installed worker action reply.",
+  "worker.action": "Check this exact action reply from an authorized installed popup or document.",
+  "page.expectScript": "Check script execution and a subsequent outcome in the same document.",
+}
+
 export function assess(
   required: readonly Requirement[],
-  receipts: readonly (TestReceipt & { status: Status })[],
-  { directPopupCommands, missingBrowser, unverifiedEntries }: VerificationPlan["coverage"],
+  receipts: readonly GradedReceipt[],
+  {
+    directPopupCommands,
+    missingBrowser,
+    unverifiedEntries,
+    unverifiedActions,
+  }: VerificationPlan["coverage"],
 ) {
   const phase = "scenarios"
   const diagnostics: Diagnostic["fields"][] = []
@@ -190,10 +317,7 @@ export function assess(
         item.reason === "missing-test"
           ? "No matching browser test covered the reachable trigger."
           : "The driver did not observe the required trigger followed by its effect.",
-      next:
-        item.required === "popup.open"
-          ? "Register a popup scenario with an observed result in lapel.tests.ts."
-          : "Register a BrowserTest scenario for this resource. After native input, check clipboard, storage or a change in the same DOM selector.",
+      next: guidance[item.required],
     })
   }
 
@@ -215,13 +339,31 @@ export function assess(
       next: "Inspect lapel.tests.ts and the selection with lapel verify --clean --plan --json.",
     })
 
-  if (unverifiedEntries?.length)
+  // A direct reply can satisfy a worker registration but says nothing about cold startup.
+  const verified = new Set<string>()
+  for (const item of evidence) {
+    if (item.status !== "passed" || !("outcome" in item)) continue
+    if (item.required !== "worker.run" || item.outcome === "background.expectRunning")
+      verified.add(item.id)
+  }
+  const entries = unverifiedEntries?.filter((id) => !verified.has(id))
+  const actions = unverifiedActions?.filter((id) => !verified.has(id))
+  if (entries?.length)
     diagnostics.push({
       code: "VerifyUnverifiedEntries",
       phase,
-      related: unverifiedEntries,
+      related: entries,
       message: "Scenario results do not establish custom worker or automatic script startup.",
       next: "Check cold worker startup and matching pages in an isolated browser with the packaged extension.",
+    })
+
+  if (actions?.length)
+    diagnostics.push({
+      code: "VerifyUnverifiedActions",
+      phase,
+      related: actions,
+      message: "No installed scenario established a reply for these worker actions.",
+      next: guidance["worker.action"],
     })
 
   const statuses = new Set<Status>(receipts.map((receipt) => receipt.status))

@@ -1,6 +1,6 @@
 import { Context, Effect, Schema, type Scope } from "effect"
 import { validId } from "../resource.ts"
-import { BrowserService, type BrowserStep } from "./protocol.ts"
+import { BrowserService, type BrowserStep, Covers, Installation } from "./protocol.ts"
 
 export type Execute = (step: BrowserStep) => Effect.Effect<void, unknown>
 
@@ -14,9 +14,20 @@ export const BrowserScenario = Schema.Struct({
   name: Id,
   layer: Schema.Literal("browser"),
   source: Schema.optionalKey(Schema.NonEmptyString),
+  installation: Schema.optionalKey(Installation),
+  covers: Schema.optionalKey(Covers),
   uses: Schema.Array(BrowserService).check(Schema.isNonEmpty(), Schema.isUnique()),
   run: Schema.declare((value): value is Run => Effect.isEffect(value)),
-})
+}).check(
+  Schema.makeFilter(({ installation, covers, uses }) =>
+    installation
+      ? !uses.some(
+          (service) => service === "keyboard" || service === "menu" || service === "clipboard",
+        ) &&
+        (!installation.previous || uses.includes("extension"))
+      : covers === undefined && !uses.includes("extension"),
+  ),
+)
 export type BrowserScenario = typeof BrowserScenario.Type
 
 /** @internal The worker supplies the channel to one isolated browser session. */

@@ -32,7 +32,9 @@ jq 'if .code then {code, phase, next} else (., .results[]?) | {target: (.target 
 
 In each plan, `plan.coverage.missingBrowser` lists affected popup commands missing a toolbar fixture. `plan.coverage.unverifiedTriggers` lists affected shortcuts or menus missing a browser scenario. Empty lists describe registration coverage only. Check the executed result’s `status` and `evidence` before claiming a pass.
 
-For [Chrome workers and automatic scripts](chrome.md), compare `plan.hostPermissions.reasons.before` and `after` alongside API permissions. A missing base graph gives `null` for the host deltas. Check `plan.coverage.unverifiedEntries` for affected entries. A run can pass its registered scenarios and still report `VerifyUnverifiedEntries`. A popup or shortcut receipt alone cannot establish that a worker handled the first event after restart or that a script ran only on matching documents. Test those cases against the packaged extension in a disposable profile.
+For [Chrome workers and automatic scripts](chrome.md), compare `plan.hostPermissions.reasons.before` and `after` alongside API permissions. A missing base graph gives `null` for the host deltas. The plan lists affected entries and actions in `coverage.unverifiedEntries` and `coverage.unverifiedActions` before any tests run.
+
+Use an [installed scenario](installed.md) to verify these operations in offline Chrome. A test can declare several resources in `covers`. Each declaration needs an observed result on the current package. After execution, look for `VerifyUnverifiedEntries` and `VerifyUnverifiedActions` in the diagnostics. These list gaps that can remain after the selected cases pass. A direct action reply checks the caller and result. Verifying cold startup also requires terminating the worker and observing it wake after a single trigger.
 
 To exercise these commands on a disposable Markdown It copy, run `bun run test:firefox` at the repository root. The Linux runner checks that Safari is blocked alongside two passing browsers. It then limits the disposable copy to Chrome and Firefox to verify a clean run and a real source edit against a temporary Git baseline.
 
@@ -61,6 +63,10 @@ A `VerifyRunnerInputs` error means the Lapel package or lockfile could not be re
 
 The exchange accepts one JSON request up to 64 KiB and one JSON reply up to 1 MiB within three minutes. Exit zero means the runner returned a structured result, including a possible failure. A malformed reply, unexpected stdout, nonzero exit or timeout fails verification. Lapel discards stderr and never retries a job or falls back to a local browser.
 
+For a job with installed scenarios, the runner budgets 150 seconds for preparation and browser cases. Each case can use the remaining time after reserving up to five seconds for each later case. When time runs short, the remaining cases share it equally. The scenario process has a 90-second limit for installed cases and a 30-second limit for ordinary ones. An expired budget prevents further browser cases from starting.
+
+A crash or timeout fails that case and preserves completed observations. Look for the outstanding operation in `failedStep`, or `effect` when no step was pending. Ordinary Chrome cases share a profile. If setup, an operation or cleanup stalls for 12 seconds, Lapel closes that profile and fails further attempts to use it. Installed cases can still run in their own profiles. The adapter deadline applies to the entire exchange, including setup and teardown.
+
 Handle `SIGTERM` in the adapter and release its isolated job before exiting. On interruption or protocol failure Lapel gives the adapter two seconds to shut down before sending `SIGKILL`. Set an independent hard deadline on the worker in case the adapter or coordinator disappears. Inspect the isolated session before repeating an interrupted action.
 
 ## Read a result
@@ -83,6 +89,8 @@ For Safari, `VerifySafariFrameMenu` in a plan or result lists affected context m
 For example, adding a keyboard command that calls an existing action creates a new obligation. A successful popup check still leaves the keyboard command unverified. Look for its ID in `plan.coverage.unverifiedTriggers` and `required`. Register a [shortcut scenario](browser-tests.md) that uses the new command and checks the resulting change. A registration can close a planning gap. Only an observed result can close the execution gap.
 
 Each entry under `receipts` records a test group. Its `proof` links the run to the target, browser version, source revision, catalog digest, ZIP digest and Git base. Read individual scenario steps to distinguish an OS key from browser automation or a simulated interaction. The `evidence` array records which required trigger and subsequent outcome matched. A popup can have working toolbar evidence alongside individual commands that still lack browser registrations. Check `plan.coverage.missingBrowser` before claiming command coverage.
+
+Read the scenario name alongside the resource ID. Two cases can cover the same action. If an upgrade fails and a fresh installation passes, the group fails and the report keeps both results. For direct worker calls, `reply` distinguishes a successful value from a declared failure. An expected failure can pass a case without demonstrating a successful operation.
 
 A changed run also requires a matching `Test.toolbar` fixture for each command in `plan.coverage.directPopupCommands`. Chrome also accepts its legacy `Test.chrome` fixture. A change to a file that defines several commands may leave the specific command unknown. A known base can identify a command whose graph entry changed. On an unknown base, review the missing list for every command you edited.
 

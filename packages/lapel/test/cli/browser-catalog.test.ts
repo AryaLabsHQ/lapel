@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test"
 import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { BrowserSession, StepObservation } from "../../src/cli/browser-driver.ts"
+import {
+  type BrowserSession,
+  guardChromeProfile,
+  type StepObservation,
+} from "../../src/cli/browser-driver.ts"
 import { appliesTo } from "../../src/cli/protocol.ts"
 import { sourceRevision } from "../../src/cli/revision.ts"
 import { runTests, testRefs } from "../../src/cli/tests.ts"
+import { scenarioBudget } from "../../src/cli/verify-runner.ts"
 import type { BrowserOperation } from "../../src/testing/protocol.ts"
 
 function project(body: string) {
@@ -74,6 +79,126 @@ function recordingSession(fail?: BrowserOperation, key?: StepObservation) {
   }
   return { operations, session }
 }
+
+test("a stalled shared profile is closed once and never used by the next case", async () => {
+  let closes = 0
+  const shared = guardChromeProfile(async () => {
+    closes++
+  }, 20)
+  const pending = Promise.withResolvers<string>()
+  expect(await shared(async () => "ready")).toBe("ready")
+  await expect(shared(() => pending.promise)).rejects.toThrow("timed out")
+  pending.resolve("late")
+  let dispatched = false
+  await expect(
+    shared(async () => {
+      dispatched = true
+    }),
+  ).rejects.toThrow("unavailable")
+  expect(dispatched).toBe(false)
+  expect(closes).toBe(1)
+})
+
+test("an early upgrade can use more than an equal share while later cases keep a reserve", async () => {
+  const cases = Array.from({ length: 16 }, (_, index) => ({
+    id: "Panel",
+    file: "lapel.tests.ts",
+    name: `Case${index}`,
+    layer: "browser" as const,
+  }))
+  const end = performance.now() + 130_000
+  const next = scenarioBudget(cases, end)
+  // The first case has 55s, not the 8s that would cut off a healthy 12s upgrade.
+  expect(next()).toBe(end - 15 * 5000)
+  for (let left = 14; left >= 0; left--) expect(next()).toBe(end - left * 5000)
+})
+
+test("hung cases and a crashed browser child leave time for an independent result", async () => {
+  using p = project("")
+  writeFileSync(
+    join(p.entry, "../lapel.tests.ts"),
+    `
+    import { Effect } from "effect"
+    import { BrowserTest as T } from "@lapeljs/core/testing"
+    const target = {id:"copy"}
+    const installation = {network:"offline", origins:["https://example.test"]}
+    const uses = {page:T.Page}
+    export default [
+      T.scenario("HungEffect", { target, installation, uses, run: () => Effect.never }),
+      T.scenario("HungDriver", { target, installation, uses,
+        run: ({page}) => page.open({url:"https://example.test/", html:"<p>PRIVATE</p>"})
+      }),
+      T.scenario("Exit", { target, uses, run: () => Effect.sync(() => process.exit(7)) }),
+      T.scenario("Independent", {
+        target, uses:{page:T.Page, keyboard:T.Keyboard, clipboard:T.Clipboard},
+        run: ({page,keyboard,clipboard}) => Effect.gen(function*() {
+          yield* page.open({html:"<p>PRIVATE</p>"})
+          yield* keyboard.press(target)
+          yield* clipboard.expectText("PRIVATE")
+        })
+      })
+    ]
+    `,
+  )
+  const selected = await p.selection()
+  const { session, operations } = recordingSession()
+  const pending = Promise.withResolvers<StepObservation>()
+  const result = await runTests({
+    ...selected,
+    nextDeadline: scenarioBudget(selected.tests, performance.now() + 10_000),
+    session: {
+      ...session,
+      async scenario(ref) {
+        if (ref?.name !== "HungDriver") return session.scenario(ref)
+        return {
+          step() {
+            operations.push("pending")
+            return pending.promise
+          },
+          async [Symbol.asyncDispose]() {
+            operations.push("closed")
+            pending.reject(new Error("PRIVATE"))
+          },
+        }
+      },
+    },
+  })
+  expect(result.failedCases).toEqual([1, 2, 3])
+  expect(
+    result.scenarios?.map(({ name, status, failedStep }) => [name, status, failedStep]),
+  ).toEqual([
+    ["HungEffect", "failed", "effect"],
+    ["HungDriver", "failed", "page.open"],
+    ["Exit", "failed", "effect"],
+    ["Independent", "passed", undefined],
+  ])
+  expect(operations).toEqual([
+    "dispose",
+    "pending",
+    "closed",
+    "dispose",
+    "page.open",
+    "keyboard.press",
+    "clipboard.expectText",
+    "dispose",
+  ])
+  expect(JSON.stringify(result)).not.toContain("PRIVATE")
+}, 25_000)
+
+test("an expired runner budget never starts another browser or dispatches a step", async () => {
+  using p = project("yield* keyboard.press(target)")
+  const selected = await p.selection()
+  const { session, operations } = recordingSession()
+  const result = await runTests({
+    ...selected,
+    session,
+    nextDeadline: scenarioBudget(selected.tests, 0),
+  })
+  expect(operations).toEqual([])
+  expect(result.scenarios).toEqual([
+    { name: "Copy", status: "failed", failedStep: "effect", steps: [] },
+  ])
+})
 
 test("driver observations are ordered, redacted and scoped to the exact registration", async () => {
   using p = project(`

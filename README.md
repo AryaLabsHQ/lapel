@@ -2,7 +2,7 @@
 
 Build Manifest V3 extensions for desktop Chrome, Firefox and Safari with Effect and Bun. Declare the actions a popup, shortcut or menu can invoke. Lapel generates the manifest, background code and isolated scripts for the selected browser.
 
-On Chrome, [connect a popup and an automatic content script to a service worker](docs/chrome.md). The reading guide example checks who can call each action, saves a flag across worker restarts and sends updates to an existing document.
+On Chrome, [connect a popup and an automatic content script to a service worker](docs/chrome.md). The reading guide checks who can call each action and sends updates to an existing document. [Test an upgrade offline](docs/installed.md) to check whether the saved flag survives and a new page wakes the worker.
 
 ## Start a project
 
@@ -102,14 +102,16 @@ bun run test:runtime
 bun run test:markdown
 bun run test:dev
 bun run test:native
+bun run test:installed
 bun run test:firefox
 ```
 
-Install Chrome for Testing with `bunx playwright install --with-deps --no-shell chromium`. The browser checks use disposable profiles. Native input runs in a fresh Linux display. Install Docker for `test:native` and `test:firefox` on all hosts. The other native checks use Docker on macOS. On Linux install Xvfb, xauth, xclip and xdotool.
+Install Chrome for Testing with `bunx playwright install --with-deps --no-shell chromium`. The browser checks use disposable profiles. Native input runs in a fresh Linux display. Install Docker for `test:native`, `test:installed` and `test:firefox` on all hosts. The other native checks use Docker on macOS. On Linux install Xvfb, xauth, xclip and xdotool.
 
 - `test:browser` restarts the extension worker, exercises cold and warm shortcuts and checks which actions accept messages.
 - `test:runtime` covers popup and overlay lifetimes, storage upgrades, frame targeting and navigation during delivery.
 - `test:markdown` extracts a fresh ZIP and exercises the installed popup, menus, picker, clipboard, storage and download.
 - `test:dev` exercises development reload and the generated starter in Chrome. It also builds the runtime guide outside the workspace, traces a failed save and checks the verification workflow.
 - `test:native` exercises the [Markdown It scenarios](examples/markdown-it/test/Browser.cases.ts) in Chrome with an isolated system clipboard.
+- `test:installed` exercises [installed scenarios](docs/installed.md) in offline Chrome. It checks upgrades, script execution, storage, action replies and cold worker startup.
 - `test:firefox` runs those scenarios on Firefox 153 and on a newer pinned release. It also checks live reload, popup traces and [verification across declared targets](docs/verification.md#verify-every-declared-target).
