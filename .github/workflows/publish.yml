@@ -13,8 +13,11 @@ permissions:
   contents: read
 
 jobs:
-  publish:
+  check:
     if: github.repository == 'AryaLabsHQ/lapel' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/check.yml
+  publish:
+    needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -33,8 +36,7 @@ jobs:
         with:
           node-version: 24.22.1
           package-manager-cache: false
-      - run: bun install --frozen-lockfile
-      - run: bun run check
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Prepare the version PR or publish the reviewed version
         run: bun run tegami ci
         env:
