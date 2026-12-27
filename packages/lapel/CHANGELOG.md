@@ -1,3 +1,13 @@
+## @lapeljs/core@0.2.0
+
+### Verify installed Chrome extensions across upgrades
+
+Run a browser scenario against synthetic pages in offline Chrome. Upgrade a pinned previous ZIP in place, check the installed identity and compare local storage without exposing stored values. Exercise a cold worker, check automatic script execution and assert typed replies from the popup or a page.
+
+### Select and verify the operations a scenario covers
+
+Use `covers` to find an installed test by worker action or script. Inspection and changed-file planning show the registered tests. Check a successful result or a declared error from an authorized caller. Verification keeps each case’s evidence when another case fails and identifies operations that still lack browser evidence.
+
 ## @lapeljs/core@0.1.0
 
 ### Connect Chrome workers, popups and automatic scripts
