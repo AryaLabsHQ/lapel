@@ -1,0 +1,11 @@
+core:changelogs:
+  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: patch\n---\n\n### Build Manifest V3 browser extensions with Bun and Effect\n\nDeclare extension resources, connect actions to browser events and build with the Lapel CLI. Inspect the generated permissions and run browser tests against the packaged extension.\n"
+    filename: 2026-12-27-5b8c91.md
+    v: 0.0.0
+core:packages:
+  - changelogIds:
+      - 2026-12-27-5b8c91.md
+    id: npm:@lapeljs/core
+    updated: true
+npm:packages:
+  - id: npm:@lapeljs/core
