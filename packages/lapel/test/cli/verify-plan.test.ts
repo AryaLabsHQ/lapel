@@ -19,6 +19,17 @@ function run(cwd: string, status: number, ...args: string[]) {
   return JSON.parse(child.stdout.toString())
 }
 
+test("verify help explains browser defaults, selection and planning", () => {
+  const result = Bun.spawnSync([process.execPath, cli, "verify", "--help"])
+  expect(result.exitCode).toBe(0)
+  const help = Bun.stripANSI(result.stdout.toString())
+  expect(help).toMatch(/--target .*defaults to Chrome/)
+  expect(help).toMatch(/--clean .*all registered tests/)
+  expect(help).toMatch(/--changed .*changes since --base/)
+  expect(help).toMatch(/--base .*Git ref or commit/)
+  expect(help).toMatch(/--plan .*without building or running tests/)
+})
+
 test("verification modes require an explicit, unambiguous scope", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "verify-options-"))
   for (const flags of [

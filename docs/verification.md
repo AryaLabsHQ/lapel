@@ -24,6 +24,14 @@ bun lapel verify --all --clean --json
 
 Running `bun lapel verify --all` is shorthand for `bun lapel verify --all --clean`. Choose either `--all` or `--target`. Lapel runs the targets in sequence. Start with the overall `status`, `revision` and `targets`. Read each entry in `results` as a separate verification report, including its own diagnostics, browser version, archive digest and receipts. A change to the source, target declarations or Git base during the run invalidates the set. Only a passed result for every declared browser completes the check.
 
+Top-level `diagnostics` cover the whole run and can be empty even when a browser is blocked. Read `results[].diagnostics` for each target’s blocker. To summarize a saved `--all --json` report, run
+
+```sh
+jq '.results[] | {target, status, codes: [.diagnostics[].code]}' report.json
+```
+
+In each plan, `plan.coverage.missingBrowser` lists affected popup commands missing a toolbar fixture. `plan.coverage.unverifiedTriggers` lists affected shortcuts or menus missing a browser scenario. Empty lists describe registration coverage only. Check the executed result’s `status` and `evidence` before claiming a pass.
+
 To exercise these commands on a disposable Markdown It copy, run `bun run test:firefox` at the repository root. The Linux runner checks that Safari is blocked alongside two passing browsers. It then limits the disposable copy to Chrome and Firefox to verify a clean run and a real source edit against a temporary Git baseline.
 
 ## Verify on prepared runners

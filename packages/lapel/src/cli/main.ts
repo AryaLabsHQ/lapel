@@ -218,16 +218,37 @@ const verify = Command.make(
   "verify",
   {
     entry,
-    target: Flag.Literals("target", targetNames).pipe(Flag.optional),
+    target: Flag.Literals("target", targetNames).pipe(
+      Flag.optional,
+      Flag.withDescription("Select one browser (defaults to Chrome). Incompatible with --all"),
+    ),
     all: Flag.Boolean("all").pipe(
       Flag.withDefault(false),
       Flag.withDescription("Verify all declared browser targets sequentially"),
     ),
     json,
-    clean: Flag.Boolean("clean").pipe(Flag.withDefault(false)),
-    changed: Flag.Boolean("changed").pipe(Flag.withDefault(false)),
-    base: Flag.String("base").pipe(Flag.optional),
-    plan: Flag.Boolean("plan").pipe(Flag.withDefault(false)),
+    clean: Flag.Boolean("clean").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Select all registered tests for each chosen browser (default with --all)",
+      ),
+    ),
+    changed: Flag.Boolean("changed").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Select tests affected by changes since --base instead of using --clean",
+      ),
+    ),
+    base: Flag.String("base").pipe(
+      Flag.optional,
+      Flag.withDescription("Local Git ref or commit required with --changed, such as HEAD"),
+    ),
+    plan: Flag.Boolean("plan").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Show selected tests and coverage gaps without building or running tests",
+      ),
+    ),
     runner: Flag.String("runner").pipe(
       Flag.optional,
       Flag.withDescription("Absolute path to a trusted local adapter for isolated verification"),
