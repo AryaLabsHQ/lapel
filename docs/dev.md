@@ -74,7 +74,7 @@ Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. The event 
 | `loaded`         | Source digest of the last build accepted by the browser                                          |
 | `artifactSha256` | SHA-256 of the accepted installation's file inventory, including Chrome's temporary manifest key |
 | `extensionId`    | The ID in this isolated browser                                                                  |
-| `contexts`       | Last revision observed for each host that has run, which can include an earlier revision         |
+| `contexts`       | Last revision seen per host. Safari shows `worker` only once the current build reports.          |
 | `stale`          | The running extension cannot currently prove the requested revision                              |
 
 Before the first success, fields that require a build or installation are null. A successful build alone does not make a session current. Check that `stale` is false and `source`, `built`, and `loaded` agree. Browser tests refuse stale sessions. An edit observed during a test marks the receipt stale and delays the reload until that run finishes. Rerun the affected case after the next successful reload. Reload existing manual tabs to discard DOM changes made by old content scripts.
@@ -109,4 +109,4 @@ Each entry and target pair has its own private Unix socket. It supports status, 
 
 Closing the browser or sending Ctrl+C, SIGTERM or SIGHUP ends the session and removes its socket, private installation and temporary profile. A forced kill can leave an owner-only directory behind. Lapel refuses to take it over. Use the exact `/tmp/lapel-<uid>-<hash>` directory named by the diagnostic. Verify that the previous dev process has stopped and that the directory belongs to your account before moving it aside.
 
-If the private socket is missing or refuses a connection, `check --json` can still report a fresh plan with `session: null` and a `sessionDiagnostic`. Local test layers can run independently when the connection fails before dispatch. Traces require a live session on every target. Focused `toolbar` and legacy `chrome` tests require a live session on Chrome and Firefox. Safari returns `LAPEL_SAFARI_TOOLBAR` with or without a session. The `browser` layer runs independently.
+If the private socket is missing or refuses a connection, `check --json` can still report a fresh plan with `session: null` and a `sessionDiagnostic`. Local test layers can run independently when the connection fails before dispatch. Traces require a live session on every target. Focused `toolbar` tests require a live session on Chrome and Firefox. On Safari they return `LAPEL_SAFARI_TOOLBAR` with or without a session. Legacy `chrome` tests run only on Chrome and require a live session there. The `browser` layer runs independently.
