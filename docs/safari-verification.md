@@ -2,11 +2,11 @@
 
 A green installation check and a blocked verification can both be correct. Start with the overall `status`. Then open `results` for the browser, `checks` for installation, `receipts` for each layer and `diagnostics` for the next step.
 
-| Environment | What it can establish |
-| --- | --- |
-| Linux, isolated display per run | Chrome and Firefox extension UI, shortcuts, menus and clipboard outcomes with their native drivers |
+| Environment                              | What it can establish                                                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Linux, isolated display per run          | Chrome and Firefox extension UI, shortcuts, menus and clipboard outcomes with their native drivers      |
 | macOS with [SafariDriver](dev.md#safari) | Desktop Safari installation, replacement on edit and teardown. Story, Scene and Play use test services. |
-| Separate macOS WebKit test app | How the packaged code behaves in Apple's extension engine under the host's permissions and input policy |
+| Separate macOS WebKit test app           | How the packaged code behaves in Apple's extension engine under the host's permissions and input policy |
 
 SafariDriver controls web content in an [isolated automation window](https://developer.apple.com/documentation/safari-developer-tools/webdriver). Lapel cannot identify and operate Safari's extension toolbar, send a browser shortcut or select a browser menu there. For Markdown It the toolbar and seven browser cases stay `blocked` with grade `not-run`, even if `checks.safari` passed. The nine local cases can pass with grade `simulated`. A release decision that requires Safari UI coverage needs a separate check in a disposable Mac profile. See [temporary installation](tooling.md#build-for-safari-on-macos).
 
