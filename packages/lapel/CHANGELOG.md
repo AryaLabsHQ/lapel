@@ -1,7 +1,4 @@
----
-packages:
-  "npm:@lapeljs/core": patch
----
+## @lapeljs/core@0.0.1
 
 ### Build Manifest V3 browser extensions with Bun and Effect
 
