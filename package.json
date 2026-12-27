@@ -8,7 +8,7 @@
     "examples/*"
   ],
   "scripts": {
-    "test:dev": "bun packages/lapel/test/cli/dev/browser.ts && bun packages/lapel/test/cli/browser.ts && bun packages/lapel/test/cli/tests-browser.ts && bun packages/lapel/test/cli/trace-browser.ts && bun packages/lapel/test/cli/verify-browser.ts && bun tests/benchmark.ts 1",
+    "test:dev": "bun packages/lapel/test/cli/dev/browser.ts && bun packages/lapel/test/cli/dev/replan.browser.ts && bun packages/lapel/test/cli/browser.ts && bun packages/lapel/test/cli/tests-browser.ts && bun packages/lapel/test/cli/trace-browser.ts && bun packages/lapel/test/cli/verify-browser.ts && bun tests/benchmark.ts 1",
     "bench:agent": "bun tests/benchmark.ts",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun run lint && bun run test",
@@ -18,7 +18,7 @@
     "build:example": "bun run examples/shortcut/build.ts",
     "test:native": "bun tests/browser/native.ts",
     "test:installed": "bun tests/browser/installed/run.ts",
-    "test:runtime": "bun packages/lapel/test/ui/browser.ts && bun packages/lapel/test/panel/browser.ts && bun packages/lapel/test/shadow/browser.ts && bun tests/browser/runtime-build.ts && bun tests/browser/run.ts runtime",
+    "test:runtime": "bun packages/lapel/test/ui/browser.ts && bun packages/lapel/test/panel/browser.ts && bun packages/lapel/test/panel/state-browser.ts && bun packages/lapel/test/shadow/browser.ts && bun tests/browser/runtime-build.ts && bun tests/browser/run.ts runtime",
     "test:browser": "bun run build:example && bun tests/browser/run.ts shortcut && bun tests/browser/chrome-resources/browser.ts && bun tests/browser/worker-actions/browser.ts && bun tests/browser/navigation/browser.ts",
     "test:firefox": "bun tests/browser/firefox-run.ts",
     "test:webkit": "bun tests/browser/webkit.ts",

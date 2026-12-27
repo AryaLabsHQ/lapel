@@ -1,10 +1,21 @@
 import { Equal, Schema } from "effect"
 import { validId } from "../resource.ts"
+import { ActionId, Control, PageControl } from "./controls.ts"
+import {
+  fixturePageFields,
+  fixtureResponse,
+  fixtureSteps,
+  fixtureUrl,
+  isPlainPage,
+} from "./fixture-protocol.ts"
+
+export { ControlKind } from "./controls.ts"
 
 export const BrowserService = Schema.Literals([
   "background",
   "clipboard",
   "extension",
+  "fixture",
   "keyboard",
   "menu",
   "page",
@@ -14,26 +25,7 @@ export const BrowserService = Schema.Literals([
 export type BrowserService = typeof BrowserService.Type
 
 const Id = Schema.String.check(Schema.makeFilter(validId))
-const ActionId = Schema.String.check(
-  Schema.makeFilter((id) => {
-    const parts = id.split("/")
-    return parts.length === 2 && parts.every(validId)
-  }),
-)
 export const Covers = Schema.Array(Schema.Union([Id, ActionId])).check(Schema.isUnique())
-
-function fixtureUrl(value: string) {
-  const url = URL.parse(value)
-  return url &&
-    (url.protocol === "http:" || url.protocol === "https:") &&
-    !url.username &&
-    !url.password &&
-    !value.includes("#") &&
-    !value.includes("*") &&
-    (value === url.href || value === url.origin)
-    ? url
-    : undefined
-}
 
 const Origin = Schema.String.check(
   Schema.makeFilter((value) => fixtureUrl(value)?.origin === value),
@@ -61,15 +53,14 @@ const failure = { ...rpc, error: Schema.Json, success: Schema.optionalKey(Schema
 const Page = Schema.Struct({
   html: Text,
   url: Schema.optionalKey(Schema.String),
-  responses: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ url: Schema.String, json: Schema.Json })),
-  ),
+  ...fixturePageFields,
+  responses: Schema.optionalKey(Schema.Array(fixtureResponse)),
 })
 
 function validRoutes(input: typeof Page.Type) {
-  if (input.url === undefined) return input.responses === undefined
+  if (input.url === undefined) return input.responses === undefined && isPlainPage(input)
   const document = fixtureUrl(input.url)
-  if (!document) return false
+  if (!document || (input.decoy && new URL(input.decoy.url).href === document.href)) return false
   const seen = new Set([document.href])
   for (const response of input.responses ?? []) {
     const route = fixtureUrl(response.url)
@@ -86,6 +77,7 @@ const Fields = Schema.Record(
 
 // One request per operation. Only the driver observes actual values and checks assertions.
 const steps = [
+  ...fixtureSteps,
   Schema.Struct({ op: Schema.Literal("extension.installPrevious") }),
   Schema.Struct({ op: Schema.Literal("extension.upgrade") }),
   Schema.Struct({ op: Schema.Literal("extension.expectSameId") }),
@@ -93,8 +85,14 @@ const steps = [
     Schema.makeFilter(validRoutes),
   ),
   Schema.Struct({ op: Schema.Literal("page.navigate"), ...Page.fields }).check(
-    Schema.makeFilter(validRoutes),
+    Schema.makeFilter((input) => !input.decoy && validRoutes(input)),
   ),
+  Schema.Struct({ op: Schema.Literal("popup.control"), control: Control }),
+  Schema.Struct({
+    op: Schema.Literal("page.control"),
+    host: Schema.optionalKey(Text),
+    control: PageControl,
+  }).check(Schema.makeFilter(({ host, control }) => !("command" in control) || !!host)),
   Schema.Struct({ op: Schema.Literal("page.expectScript"), script: Id }),
   Schema.Struct({ op: Schema.Literal("page.expectAction"), script: Id, ...success }),
   Schema.Struct({ op: Schema.Literal("page.expectAction"), script: Id, ...failure }),
@@ -126,6 +124,8 @@ const steps = [
     op: Schema.Literal("storage.seed"),
     values: Schema.Record(Schema.NonEmptyString, Schema.Json).check(Schema.isMinProperties(1)),
   }),
+  Schema.Struct({ op: Schema.Literal("storage.expectAll"), values: Schema.JsonObject }),
+  Schema.Struct({ op: Schema.Literal("storage.expectAbsent"), key: Schema.NonEmptyString }),
   Schema.Struct({
     op: Schema.Literal("storage.expectRaw"),
     key: Schema.NonEmptyString,
@@ -175,7 +175,12 @@ export function isFixturePage(
   installation: Installation,
 ) {
   const url = step.url && fixtureUrl(step.url)
-  return !!url && installation.origins.includes(url.origin) && validRoutes(step)
+  return (
+    !!url &&
+    installation.origins.includes(url.origin) &&
+    validRoutes(step) &&
+    (!step.decoy || installation.origins.includes(new URL(step.decoy.url).origin))
+  )
 }
 
 const decodeRecord = Schema.decodeUnknownOption(RecordValue, { onExcessProperty: "error" })

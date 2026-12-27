@@ -39,6 +39,10 @@
     "source": "src/chrome/storage.ts",
     "signature": "Browser.Storage<A>(key: string, { schema, version, migrations }: Browser.StorageOptions<A>)"
   },
+  "Browser.Storage.persistent": {
+    "source": "src/chrome/persistent.ts",
+    "signature": "Browser.Storage.persistent<A extends object, ReadError, WriteError>(options: { readonly cold: NoInfer<A>; readonly read: Effect.Effect<A, ReadError>; readonly write: (snapshot: Readonly<A>) => Effect.Effect<void, WriteError>; readonly retryIdempotentWrite?: { readonly schedule: Schedule<unknown, NoInfer<WriteError>>; readonly while: (error: NoInfer<WriteError>) => boolean; }; })"
+  },
   "Browser.Storage.record": {
     "source": "src/chrome/storage.ts",
     "signature": "Browser.Storage.record<const F extends Browser.StorageFields>(name: string, { area, fields }: Browser.StorageRecordOptions<F>)"
@@ -69,35 +73,159 @@
   },
   "BrowserTest.Background": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.Background: \"background\""
+    "signature": "BrowserTest.Background: \"background\"",
+    "methods": ["background.expectRunning()", "background.terminate()"]
   },
   "BrowserTest.Clipboard": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.Clipboard: \"clipboard\""
+    "signature": "BrowserTest.Clipboard: \"clipboard\"",
+    "methods": ["clipboard.expectText(text: string, options?: Match)"]
   },
   "BrowserTest.Extension": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.Extension: \"extension\""
+    "signature": "BrowserTest.Extension: \"extension\"",
+    "methods": ["extension.expectSameId()", "extension.installPrevious()", "extension.upgrade()"]
   },
   "BrowserTest.Keyboard": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.Keyboard: \"keyboard\""
+    "signature": "BrowserTest.Keyboard: \"keyboard\"",
+    "methods": [
+      "keyboard.press(command: Resource<{ name: string; }> & { shortcut: Effect.Effect<() => Effect.Effect<string | undefined, Browser.PopupError, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<string | undefined, Browser.PopupError, never>, () => Effect.Effect<string | undefined, Browser.PopupError, never>>; }, options?: { readonly keys?: string; })"
+    ]
   },
   "BrowserTest.Menu": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.Menu: \"menu\""
+    "signature": "BrowserTest.Menu: \"menu\"",
+    "methods": ["menu.choose(menu: MenuItem, options: Omit<Request<\"menu.choose\">, \"menu\">)"]
+  },
+  "BrowserTest.Network": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Network: \"fixture\"",
+    "methods": [
+      "network.expectPending(route: { readonly method: \"DELETE\" | \"GET\" | \"PATCH\" | \"POST\" | \"PUT\"; readonly url: string; })",
+      "network.service(route: { readonly url: string; readonly json: Schema.Json; readonly status?: number; readonly unavailable?: never; readonly method: \"DELETE\" | \"GET\" | \"PATCH\" | \"POST\" | \"PUT\"; readonly stall?: never; } | { readonly url: string; readonly unavailable: true; readonly status?: never; readonly json?: never; readonly method: \"DELETE\" | \"GET\" | \"PATCH\" | \"POST\" | \"PUT\"; readonly stall?: never; } | { readonly method: \"DELETE\" | \"GET\" | \"PATCH\" | \"POST\" | \"PUT\"; readonly url: string; readonly stall: true; readonly status?: never; readonly json?: never; readonly unavailable?: never; })"
+    ]
   },
   "BrowserTest.Page": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.Page: \"page\""
+    "signature": "BrowserTest.Page: \"page\"",
+    "methods": [
+      "page.navigate(input: Request<\"page.navigate\">)",
+      "page.open(input: Request<\"page.open\">)",
+      "doc.button(name: string, options?: Match)",
+      "doc.byRole(role: string, name: string, options?: Match)",
+      "doc.click(selector: string, options?: Frame)",
+      "doc.expectAbsent(selector: string, options?: Frame)",
+      "doc.expectAction<P, S, E>(script: Script, method: Method<P, S, E>, args: NoInfer<([P] extends [void] ? { readonly payload?: P; } : { readonly payload: P; }) & ({ readonly success: S; readonly error?: never; } | ([E] extends [never] ? never : { readonly error: E; readonly success?: never; }))>)",
+      "doc.expectActive()",
+      "doc.expectAttached(selector: string, options?: Frame)",
+      "doc.expectNoOverflow()",
+      "doc.expectScreenshot(name: string, options?: Compare)",
+      "doc.expectScript(script: Script)",
+      "doc.expectSize(size: Size)",
+      "doc.fetch(url: string)",
+      "doc.history(input: Request<\"page.history\">)",
+      "doc.locator(selector: string)",
+      "doc.media(media: { readonly colorScheme?: \"dark\" | \"light\" | \"no-preference\"; readonly reducedMotion?: \"no-preference\" | \"reduce\"; })",
+      "doc.overlay(host: string)",
+      "doc.permission(permission: { readonly name: \"notifications\"; readonly state: \"denied\" | \"granted\"; })",
+      "doc.press(key: string)",
+      "doc.screenshot(name: string)",
+      "doc.selectText(selector: string, options?: Frame)",
+      "doc.switch(name: string, options?: Match)",
+      "doc.time(time: number)",
+      "doc.viewport(viewport: { readonly width: number; readonly height: number; })",
+      "doc.locator(...).click(options?: Journey)",
+      "doc.locator(...).drag(options: Args<\"drag\">)",
+      "doc.locator(...).expectAbsent()",
+      "doc.locator(...).expectBox(options: Args<\"expectBox\">)",
+      "doc.locator(...).expectChecked(value?: boolean)",
+      "doc.locator(...).expectDisabled(value?: boolean)",
+      "doc.locator(...).expectFocused(value?: boolean)",
+      "doc.locator(...).expectMinTarget(size: Size)",
+      "doc.locator(...).expectNoOverflow()",
+      "doc.locator(...).expectNoText(text: string, options?: { readonly ignoreCase?: boolean; })",
+      "doc.locator(...).expectScreenshot(name: string, options?: Compare)",
+      "doc.locator(...).expectSelected(value?: boolean)",
+      "doc.locator(...).expectSingleLine()",
+      "doc.locator(...).expectText(text: string, options?: Match)",
+      "doc.locator(...).expectUrl(url: string)",
+      "doc.locator(...).expectValue(value: string)",
+      "doc.locator(...).expectVisible(options?: { readonly timeoutMs?: number; })",
+      "doc.locator(...).fill(text: string)",
+      "doc.locator(...).hover()",
+      "doc.locator(...).pointerDown()",
+      "doc.locator(...).pointerUp()",
+      "doc.locator(...).press(key: string, options?: Journey)",
+      "doc.locator(...).screenshot(name: string)",
+      "doc.locator(...).type(text: string)"
+    ]
   },
   "BrowserTest.Popup": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.Popup: \"popup\""
+    "signature": "BrowserTest.Popup: \"popup\"",
+    "methods": [
+      "popup.button(name: string, options?: Match)",
+      "popup.byRole(role: string, name: string, options?: Match)",
+      "popup.click(selector: string)",
+      "popup.close()",
+      "popup.endPreview()",
+      "popup.expectAction<P, S, E>(method: Method<P, S, E>, args: NoInfer<([P] extends [void] ? { readonly payload?: P; } : { readonly payload: P; }) & ({ readonly success: S; readonly error?: never; } | ([E] extends [never] ? never : { readonly error: E; readonly success?: never; }))>)",
+      "popup.expectFontsLoaded(families: readonly string[])",
+      "popup.expectNoLoopingAnimations()",
+      "popup.expectNoOverflow()",
+      "popup.expectScreenshot(name: string, options?: Compare)",
+      "popup.expectSize(size: Size)",
+      "popup.expectText(selector: string, text: string, options?: Match)",
+      "popup.locator(selector: string)",
+      "popup.open(panel: Panel)",
+      "popup.press(key: string)",
+      "popup.preview(options: Args<\"preview\">)",
+      "popup.screenshot(name: string)",
+      "popup.switch(name: string, options?: Match)",
+      "popup.locator(...).click(options?: Journey)",
+      "popup.locator(...).expectAbove(other: { readonly [reference]: Locator; })",
+      "popup.locator(...).expectAbsent()",
+      "popup.locator(...).expectAttribute(attribute: string, value: string, options?: Match)",
+      "popup.locator(...).expectCaret(index: number)",
+      "popup.locator(...).expectChecked(value?: boolean)",
+      "popup.locator(...).expectColor(property: string, greater: \"blue\" | \"red\", less: \"blue\" | \"red\")",
+      "popup.locator(...).expectDisabled(value?: boolean)",
+      "popup.locator(...).expectFocused(value?: boolean)",
+      "popup.locator(...).expectFont(family: string)",
+      "popup.locator(...).expectMaxPadding(pixels: number)",
+      "popup.locator(...).expectMinTarget(size: Size)",
+      "popup.locator(...).expectNoOverflow()",
+      "popup.locator(...).expectNoText(text: string, options?: { readonly ignoreCase?: boolean; })",
+      "popup.locator(...).expectNoTransition(property: string)",
+      "popup.locator(...).expectScreenshot(name: string, options?: Compare)",
+      "popup.locator(...).expectSelected(value?: boolean)",
+      "popup.locator(...).expectSingleLine()",
+      "popup.locator(...).expectText(text: string, options?: Match)",
+      "popup.locator(...).expectValue(value: string)",
+      "popup.locator(...).expectVisible(options?: { readonly timeoutMs?: number; })",
+      "popup.locator(...).fill(text: string)",
+      "popup.locator(...).hover()",
+      "popup.locator(...).pointerDown()",
+      "popup.locator(...).pointerUp()",
+      "popup.locator(...).press(key: string, options?: Journey)",
+      "popup.locator(...).screenshot(name: string)",
+      "popup.locator(...).type(text: string)"
+    ]
   },
   "BrowserTest.Storage": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.Storage: \"storage\""
+    "signature": "BrowserTest.Storage: \"storage\"",
+    "methods": [
+      "storage.checkpoint(keys: readonly string[])",
+      "storage.expect<A>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\" | \"worker\", () => Effect.Effect<A, Browser.StorageError, never>, () => Effect.Effect<A, Browser.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\" | \"worker\", (input: A) => Effect.Effect<void, Browser.StorageError, never>, (input: A) => Effect.Effect<void, Browser.StorageError, never>>; [storageCodec]: { key: string; version: number; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Browser.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Browser.StorageError, never>; }; }, expected: NoInfer<A>)",
+      "storage.expectAbsent(key: string)",
+      "storage.expectAll(values: Schema.JsonObject)",
+      "storage.expectFields<A extends object>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\" | \"worker\", () => Effect.Effect<A, Browser.StorageError, never>, () => Effect.Effect<A, Browser.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\" | \"worker\", (input: A) => Effect.Effect<void, Browser.StorageError, never>, (input: A) => Effect.Effect<void, Browser.StorageError, never>>; [storageCodec]: { key: string; version: number; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Browser.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Browser.StorageError, never>; }; }, fields: Fields<NoInfer<A>>, options?: { readonly contains?: readonly StringKey<NoInfer<A>>[]; })",
+      "storage.expectRaw(key: string, path: readonly (string | number)[], expected: Schema.Json)",
+      "storage.expectUnchanged(handle: BrowserTest.StorageCheckpoint, options?: { readonly for?: Input; })",
+      "storage.seed(values: Schema.JsonObject)"
+    ]
   },
   "BrowserTest.action": {
     "source": "src/chrome/testing.ts",
@@ -113,7 +241,7 @@
   },
   "BrowserTest.scenario": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.scenario<const U extends Readonly<Record<string, \"background\" | \"clipboard\" | \"extension\" | \"keyboard\" | \"menu\" | \"page\" | \"popup\" | \"storage\">>>(name: string, spec: ScenarioTarget & { readonly source?: string; readonly uses: U; readonly run: (api: Resolved<U>) => Effect.Effect<unknown, unknown, Scope>; }): BrowserScenario"
+    "signature": "BrowserTest.scenario<const U extends Readonly<Record<string, \"background\" | \"clipboard\" | \"extension\" | \"fixture\" | \"keyboard\" | \"menu\" | \"page\" | \"popup\" | \"storage\">>>(name: string, spec: ScenarioTarget & { readonly source?: string; readonly uses: U; readonly run: (api: Resolved<U>) => Effect.Effect<unknown, unknown, Scope>; }): BrowserScenario"
   },
   "BrowserTest.scriptHost": {
     "source": "src/chrome/worker-host.ts",
@@ -167,6 +295,10 @@
     "source": "src/chrome/shadow.ts",
     "signature": "Chrome.Overlay<const Id extends string>(id: Id, props: Chrome.AutomaticContentScriptProps)"
   },
+  "Chrome.Popup": {
+    "source": "src/chrome/panel.ts",
+    "signature": "Chrome.Popup<const Id extends string>(id: Id, props: Browser.PopupProps)"
+  },
   "Chrome.Tabs.removed": {
     "source": "src/chrome/events.ts",
     "signature": "Chrome.Tabs.removed: EventSource<{ windowId: number; isWindowClosing: boolean; tabId: number; }>"
@@ -211,6 +343,22 @@
     "source": "src/compiler.ts",
     "signature": "Firefox.compile(graph: Extension.Graph): Effect.Effect<Plan, PlanError, never>"
   },
+  "Panel.command": {
+    "source": "src/chrome/panel-state.ts",
+    "signature": "Panel.command<P extends Input, S, E, const Ok, const Err, const A extends ArgsInput = Fields<P>>(action: PopupAction<P, S, E>, options: Mapping<NoInfer<P>, NoInfer<S>, NoInfer<E>, Ok, Err, A> & { readonly mode?: Mode; })"
+  },
+  "Panel.commands": {
+    "source": "src/chrome/panel.ts",
+    "signature": "Panel.commands<M extends Schema.Top, const U extends Record<string, Readonly<Record<string, Handle<\"popup\", unknown, unknown>>>> = Empty, const A extends Record<string, unknown> = Empty, const Q extends readonly (\"popup\" extends \"popup\" ? PanelQuery<\"Panel\"> : never)[] = readonly []>(message: M, table: { readonly [K in keyof U]: CommandSpec<\"popup\", U[K], AsArgs<A[K & string]>, NoInfer<M[\"Type\"]>>; } & { readonly [K in keyof A]: { readonly uses: Readonly<Record<string, Handle<\"popup\", unknown, unknown>>>; readonly args?: A[K]; readonly run: unknown; }; }, options: { readonly onDefect: (command: keyof U & string) => NoInfer<M[\"Type\"]>; readonly queries?: Q; }): Services<\"popup\", \"Panel\", M, keyof U & string, A, Q[number][\"Identifier\"]>"
+  },
+  "Panel.mutation": {
+    "source": "src/chrome/panel-state.ts",
+    "signature": "Panel.mutation<P extends Input, S, E, const Ok, const Err, const A extends ArgsInput = Fields<P>>(action: Method<P, S, E>, options: Mapping<NoInfer<P>, NoInfer<S>, NoInfer<E>, Ok, Err, A> & { readonly invalidates: readonly MutationTarget[]; readonly afterRefetch?: Input; })"
+  },
+  "Panel.query": {
+    "source": "src/chrome/panel-state.ts",
+    "signature": "Panel.query<const Name extends string, P extends Input, S, E, const Secret extends boolean = false>(name: Name, action: Method<P, S, E>, options?: { readonly poll?: Poll<NoInfer<S>>; readonly redact?: Secret; readonly staleTime?: Input; })"
+  },
   "Safari.Target": {
     "source": "src/target.ts",
     "signature": "Safari.Target(): { readonly name: \"safari\"; }"
@@ -219,9 +367,22 @@
     "source": "src/compiler.ts",
     "signature": "Safari.compile(graph: Extension.Graph): Effect.Effect<Plan, PlanError, never>"
   },
+  "Test.Fixture.Network": {
+    "source": "src/testing/browser.ts",
+    "signature": "Test.Fixture.Network: \"fixture\""
+  },
+  "Test.Fixture.compose": {
+    "source": "src/testing/fixture.ts",
+    "signature": "Test.Fixture.compose(...parts: readonly Test.Fixture.Part[])",
+    "methods": ["fixture.setup({ extension, network, storage }: Setup)"]
+  },
   "Test.chrome": {
     "source": "src/testing.ts",
     "signature": "Test.chrome(id: string, source: string, fixture: { readonly html: string; readonly click: string; readonly expect: { readonly selector: string; readonly text: string; readonly clipboardAttempts?: number; }; })"
+  },
+  "Test.expectChecked": {
+    "source": "src/testing/checked.ts",
+    "signature": "Test.expectChecked(locator: Locator.Locator, checked?: boolean): Locator.Locator"
   },
   "Test.forTargets": {
     "source": "src/testing.ts",

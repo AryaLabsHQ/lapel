@@ -7,6 +7,7 @@ import { type Plan, PlanError, plan, type ScriptPlan } from "../plan.ts"
 import { directKey } from "../safari/direct.ts"
 import type { TargetName } from "../target.ts"
 import { withAssets } from "./assets.ts"
+import { BrowserInputs } from "./inputs.ts"
 import { writeOutput } from "./output.ts"
 
 export class BuildError extends Data.TaggedError("BuildError")<{
@@ -55,6 +56,7 @@ function contentEntry(script: ScriptPlan, direct: readonly string[]) {
 
 async function bundle(
   files: Map<string, string>,
+  inputs: Set<string> | undefined,
   target: TargetName,
   file: string,
   source: string,
@@ -122,11 +124,17 @@ async function bundle(
   ) {
     throw new Error(`${file} must bundle into a single self-contained script`)
   }
+  if (inputs) for (const path of Object.keys(result.metafile.inputs)) inputs.add(path)
   files.set(file, await artifact.text())
   if (css) files.set("popup.css", await css.text())
 }
 
-async function compile(graph: Plan, revision?: string, nonce?: string) {
+async function compile(
+  graph: Plan,
+  inputs: Set<string> | undefined,
+  revision?: string,
+  nonce?: string,
+) {
   const files = new Map<string, string>()
   files.set("manifest.json", `${JSON.stringify(graph.manifest, null, 2)}\n`)
   const target = graph.target.name
@@ -148,7 +156,7 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
       start(worker.setup${graph.worker.entries ? `(${JSON.stringify(graph.worker.entries)})` : ""})
     `
       : ""
-    await bundle(files, target, workerFile, routes + worker, revision, nonce)
+    await bundle(files, inputs, target, workerFile, routes + worker, revision, nonce)
   }
   const invocations = new Map<string, string>()
   for (const route of [...graph.commands, ...graph.menus]) {
@@ -166,6 +174,7 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
     }
     await bundle(
       files,
+      inputs,
       target,
       script.file,
       contentEntry(script, direct),
@@ -182,6 +191,7 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
     const setup = native ? "setupPanel(panel)" : "panel.setup"
     await bundle(
       files,
+      inputs,
       target,
       "popup.js",
       `
@@ -251,8 +261,9 @@ export const build = Effect.fn("Lapel.build")(function* (
     })
   }
   const onError = (cause: unknown) => new BuildError({ outdir, cause, message: String(cause) })
+  const inputs = yield* BrowserInputs
   const files = yield* Effect.tryPromise({
-    try: () => compile(graph, devRevision, devTraceNonce),
+    try: () => compile(graph, inputs, devRevision, devTraceNonce),
     catch: onError,
   })
   yield* Effect.try({

@@ -1,9 +1,16 @@
 import { Schema } from "effect"
+import { ControlKind, PageControlKind, PopupControlKind } from "../testing/controls.ts"
 import { BrowserOperation } from "../testing/protocol.ts"
 import type { BrowserSession, StepObservation } from "./browser-driver.ts"
+import { storageExpectation } from "./journey.ts"
+import { VisualReceipt } from "./visual-protocol.ts"
 
 export const Observation = Schema.Struct({
   op: BrowserOperation,
+  control: Schema.optionalKey(ControlKind),
+  overlay: Schema.optionalKey(Schema.Literal(true)),
+  state: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 256 }))),
+  visual: Schema.optionalKey(VisualReceipt),
   probe: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   changed: Schema.optionalKey(Schema.Boolean),
   resource: Schema.optionalKey(Schema.String),
@@ -27,20 +34,42 @@ export function expected(
   target: Exclude<BrowserSession["target"], "safari">,
   op: BrowserOperation,
   installed: boolean,
+  control?: ControlKind,
 ): Exclude<StepObservation, { mode: "blocked" }> | undefined {
   const firefox = target === "firefox"
   if (installed && firefox) return
+  // A separate CDP capture session can resize a narrow page. The page driver
+  // uses the existing Playwright session for the actual capture.
+  if (
+    installed &&
+    op === "page.control" &&
+    (control === "screenshot" || control === "expectScreenshot")
+  )
+    return playwright
   switch (op) {
     case "extension.installPrevious":
     case "extension.upgrade":
     case "extension.expectSameId":
+    case "page.control":
+    case "popup.control":
     case "page.expectScript":
     case "page.expectAction":
     case "popup.expectAction":
       return installed ? cdp : undefined
+    case "page.permission":
+    case "fixture.service":
+    case "page.history":
+    case "page.viewport":
+    case "page.media":
+    case "page.time":
+    case "page.fetch":
     case "storage.seed":
     case "storage.checkpoint":
       return installed ? fixture : undefined
+    case "fixture.expectPending":
+    case "page.expectActive":
+    case "storage.expectAll":
+    case "storage.expectAbsent":
     case "storage.expectRaw":
     case "storage.expectUnchanged":
       return installed ? playwright : undefined
@@ -72,28 +101,72 @@ export function expected(
   }
 }
 
+const pageControl = Schema.is(PageControlKind)
+const popupControl = Schema.is(PopupControlKind)
+const visualReceipt = Schema.is(VisualReceipt)
+
+function validControl({ op, control, overlay, visual, resource, probe, state }: Observation) {
+  if (op === "page.control" ? !pageControl(control) : !popupControl(control) || overlay)
+    return false
+  if (
+    resource !== undefined &&
+    ((control !== "click" && control !== "press") || (op === "page.control" && !overlay))
+  )
+    return false
+  if (control === "screenshot" || control === "expectScreenshot") {
+    if (
+      !visualReceipt(visual) ||
+      (control === "expectScreenshot") !== (visual.baselineSha256 !== undefined)
+    )
+      return false
+  } else if (visual !== undefined) return false
+  if (probe === undefined && state === undefined && control === "expectText") return true
+  switch (control) {
+    case "expectText":
+    case "expectValue":
+    case "expectChecked":
+    case "expectDisabled":
+    case "expectSelected":
+    case "expectVisible":
+    case "expectAbsent":
+      return (
+        probe !== undefined &&
+        state !== undefined &&
+        Number.isSafeInteger(probe) &&
+        Number.isSafeInteger(state) &&
+        probe > 0 &&
+        state > 0 &&
+        probe <= 256 &&
+        state <= 256
+      )
+    default:
+      return probe === undefined && state === undefined
+  }
+}
+
 export function validObservation(
   { target, native }: Pick<BrowserSession, "target" | "native">,
-  { op, mode, mechanism, probe, caller, changed, reply }: Observation,
+  observation: Observation,
   installed = false,
 ) {
+  const { op, mode, mechanism, probe, caller, changed, reply, control, overlay, state, visual } =
+    observation
   if (target === "safari") return false
   if ((op === "page.expectAction") !== (caller !== undefined)) return false
   if ((op === "page.expectAction" || op === "popup.expectAction") !== (reply !== undefined))
     return false
   if (
     changed !== undefined &&
-    (!installed ||
-      (op !== "page.expectAttached" &&
-        op !== "storage.expect" &&
-        op !== "storage.expectFields" &&
-        op !== "storage.expectRaw"))
+    (!installed || (op !== "page.expectAttached" && !storageExpectation(op)))
   )
     return false
-  const expectedStep = expected(target, op, installed)
+  const expectedStep = expected(target, op, installed, control)
   if (!expectedStep || mode !== expectedStep.mode || mechanism !== expectedStep.mechanism)
     return false
   if (mode === "native" && !native) return false
+  if (op === "popup.control" || op === "page.control") return validControl(observation)
+  if (control !== undefined || overlay !== undefined || state !== undefined || visual !== undefined)
+    return false
   return op === "page.expectAttached" || op === "page.expectAbsent"
     ? probe !== undefined && Number.isSafeInteger(probe) && probe > 0
     : probe === undefined

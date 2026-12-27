@@ -2,6 +2,8 @@ import { type Effect, Schema, type Scope } from "effect"
 import type { TargetName } from "./target.ts"
 
 export * as BrowserTest from "./testing/browser.ts"
+export { expectChecked } from "./testing/checked.ts"
+export * as Fixture from "./testing/fixture.ts"
 
 export const localLayers = ["story", "scene", "play", "worker"] as const
 export const testLayers = [...localLayers, "chrome", "toolbar", "browser"] as const

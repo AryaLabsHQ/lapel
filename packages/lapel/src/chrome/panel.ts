@@ -1,8 +1,16 @@
-import { Cause, Context, Effect, Layer, type Schema } from "effect"
+import { Cause, Context, Duration, Effect, Layer, type Schema } from "effect"
 import { Command, Component, type View } from "effect/ui"
 import type { BrowserHost, Html } from "effect/ui/html"
 import * as Binding from "../binding.ts"
 import { make, PlanError, Registry, validId } from "../resource.ts"
+import {
+  command,
+  type MutationTarget,
+  mutation,
+  type PanelQuery,
+  queries,
+  querySetup,
+} from "./panel-state.ts"
 import type { Mount, PopupSetup } from "./popup.ts"
 
 type Empty = Record<never, never>
@@ -18,6 +26,8 @@ type CommandSpec<
   readonly uses: U
   readonly args?: A
   readonly mode?: Command.Mode
+  readonly invalidates?: readonly MutationTarget[]
+  readonly afterRefetch?: Duration.Input
   readonly run: (
     api: Binding.Resolved<U, H>,
     args: Command.ArgsOf<A>,
@@ -66,7 +76,8 @@ type Services<
   M extends Schema.Top,
   K extends string,
   A extends Record<string, unknown>,
-> = Commands<Id, M, Service<`${Id}/${K}`>, H> & {
+  Q,
+> = Commands<Id, M, Service<`${Id}/${K}`> | Q, H> & {
   readonly [Name in K]: Command.Service<
     Service<`${Id}/${Name}`>,
     `${Id}/${Name}`,
@@ -133,6 +144,7 @@ export function panelMethods<const Id extends string, H extends Host>(
     M extends Schema.Top,
     const U extends Record<string, Uses> = Empty,
     const A extends Record<string, unknown> = Empty,
+    const Q extends readonly (H extends "popup" ? PanelQuery<Id> : never)[] = readonly [],
   >(
     message: M,
     // Infer uses and args separately so each handler sees its own decoded inputs.
@@ -141,25 +153,60 @@ export function panelMethods<const Id extends string, H extends Host>(
     } & {
       readonly [K in keyof A]: { readonly uses: Uses; readonly args?: A[K]; readonly run: unknown }
     },
-    options: { readonly onDefect: (command: keyof U & string) => NoInfer<M["Type"]> },
-  ): Services<H, Id, M, keyof U & string, A> {
+    options: {
+      readonly onDefect: (command: keyof U & string) => NoInfer<M["Type"]>
+      readonly queries?: Q
+    },
+  ): Services<H, Id, M, keyof U & string, A, Q[number]["Identifier"]> {
     if (typeof options?.onDefect !== "function")
       throw new Error(`${id} needs an onDefect message handler`)
     const definitions: Definition<H>[] = []
     const layers: Layer.Layer<Service<`${Id}/${keyof U & string}`>, never, Binding.Bindings>[] = []
+    const queryLayers: Layer.Layer<never, never, Binding.Bindings>[] = []
+    for (const query of options.queries ?? []) {
+      const setup = query?.[querySetup]
+      if (host !== "popup" || setup?.owner !== owner)
+        throw new Error(`${id} requires its own queries`)
+      if (
+        Object.hasOwn(table, setup.id.slice(id.length + 1)) ||
+        definitions.some((item) => item.id === setup.id)
+      )
+        throw new Error(`Duplicate panel service: ${setup.id}`)
+      definitions.push({ id: setup.id, uses: setup.uses })
+      queryLayers.push(setup.layer)
+    }
     const services = Object.keys(table).map((name) => {
       const spec = table[name]
       if (!validId(name) || !spec || typeof spec.run !== "function" || !spec.uses)
         throw new Error(`Invalid command: ${id}/${name}`)
       if (spec.mode !== undefined && !["concurrent", "switch", "queue"].includes(spec.mode))
         throw new Error(`Invalid command mode: ${id}/${name}`)
+      const targets = [...new Set(spec.invalidates)]
+      const holds = targets.map((target) => {
+        if (!options.queries?.some((query) => Object.is(query, target)))
+          throw new Error(`Undeclared query for ${id}/${name}`)
+        return target[querySetup].hold
+      })
       const key = `${id}/${name}` as const
       // No args defaults to the empty field set in both Command.Service and AsArgs.
       const service = Command.Service<Service<typeof key>>()(key, {
         args: (spec.args ?? {}) as AsArgs<A[string]>,
         success: message,
         mode: spec.mode,
+        invalidates: () => targets,
+        optimistic: () => holds,
       })
+      if (spec.afterRefetch !== undefined) {
+        const budget = Duration.fromInput(spec.afterRefetch)
+        if (
+          budget._tag === "None" ||
+          Number.isNaN(spec.afterRefetch) ||
+          Duration.isNegative(budget.value)
+        )
+          throw new Error(`Invalid afterRefetch duration: ${key}`)
+        const issue = service.make
+        service.make = (...args) => Command.afterRefetch(issue(...args), budget.value)
+      }
       definitions.push({ id: key, uses: spec.uses, ...(host === "content" && { run: spec.run }) })
       const build = CommandGrants.use((grants) =>
         Binding.resolve(spec.uses, host).pipe(
@@ -184,11 +231,11 @@ export function panelMethods<const Id extends string, H extends Host>(
       layers.push(service.toLayer(build))
       return [name, service]
     })
-    const layer = Layer.mergeAll(Layer.empty, ...layers)
+    const layer = Layer.mergeAll(Layer.empty, ...layers, ...queryLayers)
     // The loop created one service per key. Object.fromEntries loses that correspondence.
     return Object.assign(Object.fromEntries(services), {
       [wiring]: { id, owner, message, definitions, layer },
-    }) as Services<H, Id, M, keyof U & string, A>
+    }) as Services<H, Id, M, keyof U & string, A, Q[number]["Identifier"]>
   }
 
   function implement<
@@ -246,6 +293,13 @@ export function Popup<const Id extends string>(id: Id, props: PopupProps) {
     }),
   )
   return Object.assign(panel, panelMethods(id, panel, "popup"), {
+    command,
     mount: (run: Mount) => new MountImplementation(panel, run),
   })
+}
+
+/** Add worker queries and mutations without bundling their runtime into portable popups. */
+export function ChromePopup<const Id extends string>(id: Id, props: PopupProps) {
+  const panel = Popup(id, props)
+  return Object.assign(panel, { query: queries(id, panel), mutation })
 }

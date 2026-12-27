@@ -4,12 +4,15 @@ import { type Storage as LocalStorage, storageCodec } from "../chrome/storage.ts
 import type { Method, methods } from "../chrome/worker-actions.ts"
 import type { ScriptRegistration } from "../registration.ts"
 import type { Resource } from "../resource.ts"
+import { commandId, type PanelCommand, pageControls, popupControls } from "./controls.ts"
+import { documentFixtures, fixtureApi } from "./fixture-session.ts"
 import { type BrowserService, BrowserStep, type Installation, isFixturePage } from "./protocol.ts"
 import { BrowserScenario, Driver, type Execute } from "./session.ts"
 
 export type { Installation } from "./protocol.ts"
 
 export const Page = "page" as const
+export const Network = "fixture" as const
 export const Keyboard = "keyboard" as const
 export const Clipboard = "clipboard" as const
 export const Storage = "storage" as const
@@ -59,11 +62,14 @@ const decodeStep = Schema.decodeUnknownEffect(BrowserStep, strict)
 const decodeScenario = Schema.decodeUnknownOption(BrowserScenario, strict)
 const invalid = (operation: Step) => new ScenarioError({ operation, reason: "InvalidStep" })
 
-function services(execute: Execute, installation?: Installation) {
+function services(execute: Execute, { installation, covers }: BrowserScenario) {
+  const scripts = new Set<string>()
   let live = true
   let busy = false
   let document: symbol | undefined
+  let origin: string | undefined
   let popup: Panel | undefined
+  let preview = false
   let phase: "pending" | "previous" | "upgraded" | "current" = installation?.previous
     ? "pending"
     : "current"
@@ -72,21 +78,67 @@ function services(execute: Execute, installation?: Installation) {
 
   function allowed(step: BrowserStep) {
     if (phase === "pending") return step.op === "extension.installPrevious"
+    if (step.op === "popup.control" || step.op === "page.control") {
+      const { control } = step
+      if ("command" in control) {
+        if (preview || phase === "previous" || !covers?.includes(control.command)) return false
+        const owner = control.command.split("/")[0]
+        if (!owner || (step.op === "popup.control" ? owner !== popup?.id : !scripts.has(owner)))
+          return false
+      }
+    }
     switch (step.op) {
       case "extension.installPrevious":
         return false
       case "extension.upgrade":
-        return phase === "previous"
+        return phase === "previous" && !preview
       case "extension.expectSameId":
         return phase === "upgraded"
       case "page.open":
       case "page.navigate":
         if (!installation) return step.url === undefined
         if (step.op === "page.open" ? document !== undefined : document === undefined) return false
-        return isFixturePage(step, installation)
+        return !popup && isFixturePage(step, installation)
+      case "fixture.expectPending":
+      case "fixture.service":
+        return !!installation?.origins.includes(new URL(step.route.url).origin)
+      case "page.expectActive":
+        return !!installation && !!document
+      case "page.history":
+      case "page.fetch":
+        return (
+          !!installation &&
+          !!document &&
+          new URL(step.url).origin === origin &&
+          (step.op === "page.fetch" || !popup)
+        )
+      case "page.permission":
+        return !!installation && !!document && !popup && !!origin?.startsWith("https://")
+      case "page.viewport":
+      case "page.media":
+      case "page.time":
+      case "page.control":
+        return !!installation && !!document && !popup
+      case "popup.open":
+        return !installation || (!!document && !popup)
+      case "popup.control": {
+        if (!installation || !popup) return false
+        const { control } = step
+        if (control.kind === "preview") return !preview
+        if (control.kind === "endPreview") return preview
+        return true
+      }
+      case "popup.close":
+      case "popup.click":
+      case "popup.expectText":
+        return !installation || (!!popup && !preview)
+      case "popup.expectAction":
+        return !!installation && !!popup && !preview && phase !== "previous"
       case "page.expectScript":
       case "page.expectAction":
-      case "popup.expectAction":
+        return !!installation && !!document && !popup && phase !== "previous"
+      case "storage.expectAll":
+      case "storage.expectAbsent":
       case "storage.seed":
       case "storage.expectRaw":
       case "storage.checkpoint":
@@ -98,6 +150,9 @@ function services(execute: Execute, installation?: Installation) {
   }
 
   function send(step: BrowserStep | FieldRequest, current?: symbol) {
+    // After suspension the caller's generator frame is gone. The worker reads
+    // the lazy stack only if the driver rejects this operation.
+    const site = new Error()
     return Effect.suspend(() => {
       const operation = step.op
       if (!live) return Effect.fail(new ScenarioError({ operation, reason: "Closed" }))
@@ -110,10 +165,14 @@ function services(execute: Execute, installation?: Installation) {
         Effect.flatMap((request) => {
           if (!allowed(request)) return Effect.fail(invalid(operation))
           // Even a failed navigation may already have destroyed the old world.
-          if (operation === "page.navigate" || operation === "extension.upgrade")
+          if (
+            operation === "page.navigate" ||
+            operation === "page.history" ||
+            operation === "extension.upgrade"
+          )
             document = undefined
           if (operation === "popup.close" || operation === "extension.upgrade") popup = undefined
-          return Effect.suspend(() => execute(request)).pipe(
+          return Effect.suspend(() => execute(request, site)).pipe(
             Effect.mapError(
               (cause) =>
                 new ScenarioError({
@@ -127,6 +186,11 @@ function services(execute: Execute, installation?: Installation) {
             ),
             Effect.tap(
               Effect.sync(() => {
+                if (request.op === "page.expectScript") scripts.add(request.script)
+                if (request.op === "popup.control") {
+                  if (request.control.kind === "preview") preview = true
+                  if (request.control.kind === "endPreview") preview = false
+                }
                 if (operation === "extension.installPrevious") phase = "previous"
                 if (operation === "extension.upgrade") phase = "upgraded"
                 if (operation === "extension.expectSameId") phase = "current"
@@ -185,30 +249,53 @@ function services(execute: Execute, installation?: Installation) {
   function load(op: "page.open" | "page.navigate", input: Request<"page.open">) {
     return send({ ...input, op }).pipe(
       Effect.map(() => {
-        const current = Symbol()
-        document = current
-        const locate =
-          (op: "page.selectText" | "page.click" | "page.expectAttached" | "page.expectAbsent") =>
-          (selector: string, options: Frame = {}) =>
-            send({ ...options, op, selector }, current)
-        return {
-          selectText: locate("page.selectText"),
-          click: locate("page.click"),
-          expectAttached: locate("page.expectAttached"),
-          expectAbsent: locate("page.expectAbsent"),
-          expectScript: (script: Script) =>
-            send({ op: "page.expectScript", script: script.id }, current),
-          expectAction: <P, S, E>(
-            script: Script,
-            method: Method<P, S, E>,
-            args: ActionArgs<P, S, E>,
-          ) => expectAction(script, method, args, current),
-        }
+        scripts.clear()
+        origin = input.url && new URL(input.url).origin
+        return activate()
       }),
     )
   }
 
+  type Active = ReturnType<typeof documentApi> & {
+    readonly history: (input: Request<"page.history">) => Effect.Effect<Active, ScenarioError>
+  }
+
+  function activate(): Active {
+    const current = Symbol()
+    document = current
+    return {
+      ...documentApi(current),
+      history: (input) =>
+        send({ ...input, op: "page.history" }, current).pipe(Effect.map(activate)),
+    }
+  }
+
+  function documentApi(current: symbol) {
+    const locate =
+      (op: "page.selectText" | "page.click" | "page.expectAttached" | "page.expectAbsent") =>
+      (selector: string, options: Frame = {}) =>
+        send({ ...options, op, selector }, current)
+    const controls = (host?: string) =>
+      pageControls((control) =>
+        send({ op: "page.control", control, ...(host !== undefined && { host }) }, current),
+      )
+    return {
+      ...controls(),
+      overlay: (host: string) => controls(host),
+      ...documentFixtures(send, current),
+      selectText: locate("page.selectText"),
+      click: locate("page.click"),
+      expectAttached: locate("page.expectAttached"),
+      expectAbsent: locate("page.expectAbsent"),
+      expectScript: (script: Script) =>
+        send({ op: "page.expectScript", script: script.id }, current),
+      expectAction: <P, S, E>(script: Script, method: Method<P, S, E>, args: ActionArgs<P, S, E>) =>
+        expectAction(script, method, args, current),
+    }
+  }
+
   const api = {
+    fixture: fixtureApi(send),
     extension: {
       installPrevious: () => send({ op: "extension.installPrevious" }),
       upgrade: () => send({ op: "extension.upgrade" }),
@@ -227,6 +314,7 @@ function services(execute: Execute, installation?: Installation) {
         send({ ...options, op: "menu.choose", menu: menu.id }),
     },
     popup: {
+      ...popupControls((control) => send({ op: "popup.control", control })),
       open: (panel: Panel) =>
         Effect.gen(function* () {
           yield* send({ op: "popup.open", popup: panel.id })
@@ -248,6 +336,8 @@ function services(execute: Execute, installation?: Installation) {
         send({ ...options, op: "clipboard.expectText", text }),
     },
     storage: {
+      expectAll: (values: Schema.JsonObject) => send({ op: "storage.expectAll", values }),
+      expectAbsent: (key: string) => send({ op: "storage.expectAbsent", key }),
       seed: (values: Schema.JsonObject) => send({ op: "storage.seed", values }),
       expectRaw: (key: string, path: Request<"storage.expectRaw">["path"], expected: Schema.Json) =>
         send({ op: "storage.expectRaw", key, path, expected }),
@@ -304,6 +394,7 @@ function services(execute: Execute, installation?: Installation) {
   return {
     api,
     complete() {
+      if (preview) return Effect.fail(invalid("popup.control"))
       if (phase === "pending") return Effect.fail(invalid("extension.installPrevious"))
       if (phase === "previous") return Effect.fail(invalid("extension.upgrade"))
       if (phase === "upgraded") return Effect.fail(invalid("extension.expectSameId"))
@@ -317,6 +408,9 @@ function services(execute: Execute, installation?: Installation) {
 
 type Uses = Readonly<Record<string, BrowserService>>
 type Api = ReturnType<typeof services>["api"]
+export type Document = Effect.Success<ReturnType<Api["page"]["open"]>>
+export type StorageDriver = Api["storage"]
+export type Popup = Api["popup"]
 type Resolved<U extends Uses> = { readonly [K in keyof U]: Api[U[K]] }
 type ScenarioTarget =
   | {
@@ -329,6 +423,7 @@ type ScenarioTarget =
       readonly installation: Installation
       readonly covers?: readonly (
         | InstalledTarget
+        | PanelCommand
         | Pick<Method<unknown, unknown, unknown>, "id" | "from" | "rpc">
       )[]
     }
@@ -345,7 +440,7 @@ export function scenario<const U extends Uses>(
   const run: BrowserScenario["run"] = Effect.gen(function* () {
     const execute = yield* Driver
     const { api, complete } = yield* Effect.acquireRelease(
-      Effect.sync(() => services(execute, registration.installation)),
+      Effect.sync(() => services(execute, registration)),
       (session) => Effect.sync(() => session.close()),
     )
     // Every binding is checked against BrowserService during registration.
@@ -359,7 +454,9 @@ export function scenario<const U extends Uses>(
     layer: "browser",
     ...(spec.source !== undefined && { source: spec.source }),
     ...(spec.installation !== undefined && { installation: spec.installation }),
-    ...(spec.covers !== undefined && { covers: spec.covers.map((ref) => ref.id).sort() }),
+    ...(spec.covers !== undefined && {
+      covers: spec.covers.map((ref) => ("id" in ref ? ref.id : commandId(ref))).sort(),
+    }),
     uses: [...new Set(bindings.map(([, service]) => service))].sort(),
     run,
   })

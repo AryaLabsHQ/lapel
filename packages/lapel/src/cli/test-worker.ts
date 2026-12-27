@@ -2,11 +2,12 @@ import { realpathSync } from "node:fs"
 import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isDeepStrictEqual } from "node:util"
-import { Effect, Exit, Schema, type Scope } from "effect"
+import { Effect, Schema, type Scope } from "effect"
 import { validId } from "../resource.ts"
 import { targetNames } from "../target.ts"
 import { BrowserScenario, runScenario } from "../testing/session.ts"
 import { localLayers, ToolbarFixture, testLayers } from "../testing.ts"
+import { effectResult } from "./failure-effect.ts"
 import { appliesTo, TargetName, TestRef, TestTargets } from "./protocol.ts"
 import { sourceRevision } from "./revision.ts"
 import { watchParent } from "./worker.ts"
@@ -143,25 +144,29 @@ else {
     else if (item.layer === "browser") {
       if (item.name !== task?.name) continue
       let pending = false
+      let failedSite: Error | undefined
       const exit = await Effect.runPromiseExit(
-        runScenario(item, (step) =>
+        runScenario(item, (step, site) =>
           Effect.tryPromise(async () => {
             if (pending) throw new Error("Overlapping browser operations")
             pending = true
             try {
               const reply = new Promise<unknown>((resolve) => process.once("message", resolve))
               process.send?.({ step })
-              if ((await reply) !== true) throw new Error("Browser operation failed")
+              if ((await reply) !== true) {
+                failedSite ??= site
+                throw new Error("Browser operation failed")
+              }
             } finally {
               pending = false
             }
           }),
         ),
       )
-      results.push(Exit.isSuccess(exit))
+      results.push(effectResult(exit, item.source ?? pathToFileURL(path).href, failedSite))
     } else {
       const exit = await Effect.runPromiseExit(Effect.scoped(item.run))
-      results.push(Exit.isSuccess(exit))
+      results.push(effectResult(exit, item.source ?? pathToFileURL(path).href))
     }
   }
   process.send(results)

@@ -8,6 +8,8 @@ import { launchBrowser } from "./dev/browser.ts"
 import { Diagnostic, type TestRef } from "./protocol.ts"
 import type { Catalog } from "./report.ts"
 import { runFixture } from "./test-chrome.ts"
+import { visualBudget } from "./visual.ts"
+import type { VisualReceipt } from "./visual-protocol.ts"
 
 export type StepObservation =
   | { readonly mode: "native"; readonly mechanism: "x11" }
@@ -16,6 +18,7 @@ export type StepObservation =
       readonly mechanism: "playwright" | "cdp" | "webdriver" | "bidi"
       readonly probe?: number
       readonly changed?: boolean
+      readonly visual?: VisualReceipt
     }
   | { readonly mode: "fixture"; readonly mechanism: "fixture" }
   | { readonly mode: "blocked" }
@@ -155,6 +158,8 @@ export async function openBrowser(
     }
     const version = browser.version()
     const shared = guardChromeProfile(() => profile.close())
+    // Installed cases use separate profiles but contribute to one runner reply.
+    const budget = visualBudget()
     return {
       target,
       version,
@@ -171,7 +176,7 @@ export async function openBrowser(
         }
         const { installedScenario } = await import("./installed-scenario.ts")
         if (!nodes) throw new Error("Expected an installed resource catalog")
-        return installedScenario(unpacked, test, test.installation, nodes, version)
+        return installedScenario(unpacked, test, test.installation, nodes, version, budget)
       },
       [Symbol.asyncDispose]: close,
     }

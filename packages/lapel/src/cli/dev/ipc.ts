@@ -36,6 +36,7 @@ export const Status = Schema.Struct({
   source: Schema.NullOr(Revision),
   built: Schema.NullOr(Revision),
   loaded: Schema.NullOr(Revision),
+  accepted: Schema.optionalKey(Revision),
   extensionId: Schema.NullOr(Schema.String),
   artifactSha256: Schema.NullOr(Revision),
   stale: Schema.Boolean,

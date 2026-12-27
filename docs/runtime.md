@@ -56,7 +56,7 @@ A sibling call such as `read()` stays in the same script. Lapel exposes `Page.Re
 
 ## Render a popup with Effect UI
 
-If you already have a renderer, [mount it with a scoped Effect](chrome.md#mount-the-popup). The example below uses Effect UI to connect a command to the page.
+If you already have a renderer, [mount it with a scoped Effect](chrome.md#mount-the-popup). The example below uses Effect UI to connect a command to the page. For a single action, [map the reply with `Panel.command`](panel-state.md#map-an-action-to-a-message). To watch a Chrome worker, declare the popup with `Chrome.Popup` and [reconcile reads after writes](panel-state.md#watch-a-read-and-reconcile-a-write).
 
 Declare the popup alongside the page. Lapel uses `entry` to load the component and `title` for the toolbar action. Add `styles: ["./popup.css"]` here if you have a stylesheet. Style paths use the same base as entries. The build emits one local stylesheet and links it from the generated HTML. The optional pure annotation lets Bun omit the unused popup and its UI services from the content script when both entries import the same resource module.
 
@@ -193,6 +193,8 @@ Add `{ copy: CopyAndSave }` to `uses` in either a page action or a popup command
 For a format change, supply decoders for earlier versions. For example, with `Browser.Storage("size", { version: 2, schema: Schema.NumberFromString, migrations: { 1: Schema.Number } })`, a call to the bound `read()` decodes either version to a number. Only an explicit `write(16)` persists the current format. Each migration decodes a single previous version directly to the current value type. Handle `StorageError.reason` to distinguish a missing record, a newer version or damaged data.
 
 ## Read existing local storage keys
+
+If worker callbacks need a synchronous value before the first read finishes, [wrap the record in a persistent cell](persistent-state.md) and choose a safe starting value.
 
 Use `Browser.Storage.record` for an extension that already stores individual keys without a version wrapper. The record name identifies the declaration. The field names are the actual local storage keys. Each must start with an ASCII letter and use only letters, digits, hyphens and underscores. Declare each key once, including across versioned and raw storage.
 

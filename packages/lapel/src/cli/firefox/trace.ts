@@ -9,6 +9,7 @@ export function firefoxTraces(nonce: string) {
   const prefix = tracePrefix + nonce
   return {
     last: buffer.last,
+    clearRuns: buffer.clearRuns,
     contexts: buffer.contexts,
     record(line: string) {
       if (line.length > 2048 || !line.startsWith(`console.debug: "${prefix}`)) return

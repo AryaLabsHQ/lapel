@@ -2,6 +2,7 @@ import { Data, Effect, Schema } from "effect"
 import * as Binding from "../binding.ts"
 import { api } from "../browser/platform.ts"
 import { make, PlanError, validId } from "../resource.ts"
+import { persistent } from "./persistent.ts"
 
 const Version = Schema.Int.check(Schema.isGreaterThan(0))
 const validVersion = Schema.is(Version)
@@ -118,6 +119,8 @@ export function Storage<A>(key: string, { schema, version, migrations = {} }: St
   })
   return Object.assign(owner, { read, write, [storageCodec]: { key, version, encode, decode } })
 }
+
+Storage.persistent = persistent
 
 export type StorageFields = Readonly<Record<string, Schema.Codec<unknown, unknown>>>
 

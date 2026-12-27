@@ -10,6 +10,8 @@ bun lapel verify --clean --json
 
 Use a local Git ref or commit that exists in this checkout. For work on top of a local commit, `--base HEAD` includes edits and untracked project sources. Run from the entry directory or pass the definition after `verify`. A Chrome or Firefox development session can stay open. Stop Safari development before verifying Safari. See [browser scenarios](browser-tests.md) for native input requirements and the Docker command for Markdown It.
 
+For [installed Chrome scenarios](installed.md), run `bun lapel verify --offline --json` with the [local Docker runner](offline.md). Use [focused visual tests](visual.md) during development and verify the full ZIP before shipping.
+
 ## Verify every declared target
 
 Verification defaults to Chrome. Use `--target` for one browser or `--all` for every declared target. In [Markdown It](../examples/markdown-it/extension.ts), `--all --plan` covers Chrome, Firefox and Safari without starting a browser. Execution runs each check on the current host unless you [provide a runner](#verify-on-prepared-runners).
@@ -30,11 +32,11 @@ If `--all` stops before checking a browser, look for a top-level `code` and `nex
 jq 'if .code then {code, phase, next} else (., .results[]?) | {target: (.target // "all"), status, codes: [.diagnostics[]?.code]} end' report.json
 ```
 
-In each plan, `plan.coverage.missingBrowser` lists affected popup commands missing a toolbar fixture. `plan.coverage.unverifiedTriggers` lists affected shortcuts or menus missing a browser scenario. Empty lists describe registration coverage only. Check the executed result’s `status` and `evidence` before claiming a pass.
+In each plan, `plan.coverage.missingBrowser` lists affected popup commands without a matching browser registration. `plan.coverage.unverifiedTriggers` lists affected shortcuts or menus missing a browser scenario. Empty lists describe registration coverage only. Check the executed result’s `status` and `evidence` before claiming a pass.
 
-For [Chrome workers and automatic scripts](chrome.md), compare `plan.hostPermissions.reasons.before` and `after` alongside API permissions. A missing base graph gives `null` for the host deltas. The plan lists affected entries and actions in `coverage.unverifiedEntries` and `coverage.unverifiedActions` before any tests run.
+For [Chrome workers and automatic scripts](chrome.md), compare `plan.hostPermissions.reasons.before` and `after` alongside API permissions. A missing base graph gives `null` for the host deltas. Before execution, `plan.coverage` lists affected entries in `unverifiedEntries`, worker actions in `unverifiedActions` and Chrome UI commands in `unverifiedCommands`.
 
-Use an [installed scenario](installed.md) to verify these operations in offline Chrome. A test can declare several resources in `covers`. Each declaration needs an observed result on the current package. After execution, look for `VerifyUnverifiedEntries` and `VerifyUnverifiedActions` in the diagnostics. These list gaps that can remain after the selected cases pass. A direct action reply checks the caller and result. Verifying cold startup also requires terminating the worker and observing it wake after a single trigger.
+Use an [installed scenario](installed.md) to verify these operations in offline Chrome. A test can declare several resources in `covers`. Each declaration needs an observed result on the current package. After execution, look for `VerifyUnverifiedEntries`, `VerifyUnverifiedActions` and `VerifyUnverifiedCommands` in the diagnostics. These gaps can remain after the selected cases pass. A [command journey](journeys.md) needs a named input and a changed result. An automatic query can still appear here even when a test confirms its output. A direct action reply checks the caller and result. Verifying cold startup also requires terminating the worker and observing it wake after a single trigger.
 
 To exercise these commands on a disposable Markdown It copy, run `bun run test:firefox` at the repository root. The Linux runner checks that Safari is blocked alongside two passing browsers. It then limits the disposable copy to Chrome and Firefox to verify a clean run and a real source edit against a temporary Git baseline.
 
@@ -90,9 +92,11 @@ For example, adding a keyboard command that calls an existing action creates a n
 
 Each entry under `receipts` records a test group. Its `proof` links the run to the target, browser version, source revision, catalog digest, ZIP digest and Git base. Read individual scenario steps to distinguish an OS key from browser automation or a simulated interaction. The `evidence` array records which required trigger and subsequent outcome matched. A popup can have working toolbar evidence alongside individual commands that still lack browser registrations. Check `plan.coverage.missingBrowser` before claiming command coverage.
 
-Read the scenario name alongside the resource ID. Two cases can cover the same action. If an upgrade fails and a fresh installation passes, the group fails and the report keeps both results. For direct worker calls, `reply` distinguishes a successful value from a declared failure. An expected failure can pass a case without demonstrating a successful operation.
+Read the scenario name alongside the resource ID. If a case fails, check [`receipts[].failures`](diagnostics.md) for the failing step and a focused rerun command. Two cases can cover the same action. If an upgrade fails and a fresh installation passes, the group fails and the report keeps both results. For direct worker calls, `reply` distinguishes a successful value from a declared failure. An expected failure can pass a case without demonstrating a successful operation.
 
-A changed run also requires a matching `Test.toolbar` fixture for each command in `plan.coverage.directPopupCommands`. Chrome also accepts its legacy `Test.chrome` fixture. A change to a file that defines several commands may leave the specific command unknown. A known base can identify a command whose graph entry changed. On an unknown base, review the missing list for every command you edited.
+A changed run requires a matching browser registration for each command in `plan.coverage.directPopupCommands`. Register `Test.toolbar` for the command, or on Chrome list it in an installed scenario’s `covers` and verify its [command journey](journeys.md). Chrome also accepts the legacy `Test.chrome` fixture. A fixture can satisfy the registration requirement while `VerifyUnverifiedCommands` still reports a missing installed interaction.
+
+A change to a file that defines several commands may leave the specific command unknown. A known base can identify a command whose graph entry changed. On an unknown base, review the missing list for every command you edited.
 
 ## Compare with a Git base
 

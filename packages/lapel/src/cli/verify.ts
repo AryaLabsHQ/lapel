@@ -28,6 +28,8 @@ import {
   saveBaseline,
   type VerificationPlan,
 } from "./change-select.ts"
+import { type Focus, focusPlan } from "./focused.ts"
+import { type OfflineOptions, runOffline } from "./offline.ts"
 import { assess, receiptGrade, receiptStatus, requirements, type Status } from "./proof.ts"
 import {
   Diagnostic,
@@ -162,7 +164,8 @@ interface VerifyOptions {
   readonly target: TargetName
   readonly base: string | undefined
   readonly plan: boolean
-  readonly runner?: string
+  readonly runner?: string | OfflineOptions
+  readonly focus?: Focus
   readonly signal?: AbortSignal
   readonly inputs?: RunnerInputs
 }
@@ -218,17 +221,20 @@ const chromeSetup =
 
 export async function verify(
   entry: string,
-  { base, target, plan: planOnly, runner, signal, inputs: shared }: VerifyOptions,
+  { base, target, plan: planOnly, runner, focus, signal, inputs: shared }: VerifyOptions,
 ) {
-  const nativeSetup = runner
-    ? target === "safari"
-      ? "Check the interaction by hand on the isolated Mac. Repeating with --runner cannot automate Safari extension actions."
-      : "Check the prepared Linux runner's isolated display and input tools before repeating the command with --runner."
-    : {
-        chrome: chromeSetup,
-        firefox: firefoxNativeSetup,
-        safari: safariNativeSetup,
-      }[target]
+  const offline = typeof runner === "object"
+  const nativeSetup = offline
+    ? "Check the local Docker engine and the packaged Chrome fixtures, then rerun with --offline."
+    : runner
+      ? target === "safari"
+        ? "Check the interaction by hand on the isolated Mac. Repeating with --runner cannot automate Safari extension actions."
+        : "Check the prepared Linux runner's isolated display and input tools before repeating the command with --runner."
+      : {
+          chrome: chromeSetup,
+          firefox: firefoxNativeSetup,
+          safari: safariNativeSetup,
+        }[target]
   const root = dirname(entry)
   const revision = sourceRevision(entry)
   const checks: Partial<Record<Check, Outcome>> = {
@@ -246,10 +252,11 @@ export async function verify(
   let browser: Pick<BrowserSession, "target" | "version" | "native"> | null = null
   let plan: VerificationPlan | null = null
   let catalogSha256: string | null = null
+  let selection: ReturnType<typeof focusPlan> | undefined
   let required: ReturnType<typeof requirements> = []
   let evidence: ReturnType<typeof assess>["evidence"] = []
   let phase: Check = "typecheck"
-  let status: Status | "planned" = "failed"
+  let status: Status | "planned" | "unaffected" = "failed"
   let stale = false
   let execution: Awaited<ReturnType<typeof runAdapter>> | undefined
   let inputs = shared
@@ -323,6 +330,12 @@ export async function verify(
       base === undefined
         ? cleanPlan(entry, target, catalog)
         : changePlan(entry, base, target, catalog)
+    if (focus) {
+      if (!offline || !inputs || planOnly || target !== "chrome" || base !== undefined)
+        throw new Error("Invalid browser selection")
+      selection = focusPlan(entry, inputs, catalog, plan, focus, runner)
+      plan = selection.plan
+    }
     required = requirements(catalog, plan)
     if (
       target === "safari" &&
@@ -347,7 +360,10 @@ export async function verify(
       checks.typecheck = "passed"
     }
 
-    if (planOnly) {
+    if (selection && !plan.affected.tests.length) {
+      // Skipping unaffected tests establishes no fresh proof for this revision.
+      status = "unaffected"
+    } else if (planOnly) {
       status = "planned"
     } else {
       if (!artifact) throw new Error("Missing archive")
@@ -363,7 +379,18 @@ export async function verify(
           stale = true
           throw new Error("Runner inputs changed")
         }
-        execution = await runAdapter(runner, inputs, catalog, plan, artifact.sha256, signal)
+        execution = offline
+          ? await runOffline(
+              entry,
+              runner,
+              inputs,
+              catalog,
+              plan,
+              artifact.sha256,
+              signal,
+              selection?.dependencyDigest,
+            )
+          : await runAdapter(runner, inputs, catalog, plan, artifact.sha256, signal)
         browser = execution.browser
       }
       await using session = runner
@@ -440,9 +467,11 @@ export async function verify(
             phase,
             resource: id,
             message: `The ${layer} scenario group did not pass.`,
-            next: runner
-              ? "Inspect the failed case on the prepared runner before repeating the command with --runner."
-              : nextStep.scenarios,
+            next: offline
+              ? "Check receipts[].failures for the owner rerun. Reuse your original --id and fixture inputs to repeat the same selection. Add --capture-failures --artifacts <fresh-folder> to save failure screenshots locally."
+              : runner
+                ? "Inspect the failed case on the prepared runner before repeating the command with --runner."
+                : nextStep.scenarios,
           })
         }
       }
@@ -463,7 +492,7 @@ export async function verify(
         } catch {
           stale = true
         }
-        if (!stale) saveBaseline(entry, target, catalog)
+        if (!stale && !focus) saveBaseline(entry, target, catalog)
       }
       // Leaving this block disposes the browser. A teardown failure belongs
       // to the driver, even after a successful catalog refresh.
@@ -504,7 +533,8 @@ export async function verify(
         !shared &&
         !execution &&
         !isDeepStrictEqual(inputs, await runnerInputs(entry))) ||
-      (!!plan?.base && resolveBase(entry, plan.base.ref) !== plan.base.commit)
+      (!!plan?.base && resolveBase(entry, plan.base.ref) !== plan.base.commit) ||
+      selection?.stale() === true
   } catch {
     stale = true
   }
@@ -517,10 +547,11 @@ export async function verify(
       message:
         "Sources, registrations, runner inputs or the Git base changed or became unreadable during verification.",
       next: runner
-        ? "Repeat the same command with --runner on a stable revision."
+        ? "Repeat the same command on a stable revision."
         : `Run lapel verify --target ${target} --clean --json on a stable revision.`,
     })
   }
+  if (!stale && status === "passed") selection?.accept()
   if (!stale && frameMenus.length)
     diagnostics.push({
       code: "VerifySafariFrameMenu",
@@ -533,9 +564,10 @@ export async function verify(
       next: "Check the menu in the intended frame and verify its effect there. A main-page result cannot establish frame access.",
     })
   return {
-    ok: status === "passed" || status === "planned",
+    ok: status === "passed" || status === "planned" || status === "unaffected",
     status,
-    clean: base === undefined,
+    clean: base === undefined && !focus,
+    ...(focus && { focus, baseline: selection?.baseline ?? null }),
     target,
     revision,
     stale,

@@ -4,7 +4,22 @@ import { createConnection, type Socket } from "node:net"
 import { basename, dirname, join, resolve } from "node:path"
 import type { TargetName } from "../../target.ts"
 import { schemaVersion } from "../version.ts"
-import type { Command } from "./ipc.ts"
+import type { Command, Status } from "./ipc.ts"
+
+// Older dev sessions only accepted a plan when the browser loaded a new build.
+export function currentSession(
+  session: Partial<Record<keyof typeof Status.Type, unknown>>,
+  revision: string,
+) {
+  return (
+    session.stale === false &&
+    session.source === revision &&
+    (session.accepted ?? session.loaded) === revision &&
+    typeof session.loaded === "string" &&
+    /^[a-f0-9]{64}$/.test(session.loaded) &&
+    session.built === session.loaded
+  )
+}
 
 // Use a short, shared absolute path so different invocations agree even with different TMPDIRs.
 // The directory doubles as an exclusive lock. Never unlink a preexisting or stale endpoint.

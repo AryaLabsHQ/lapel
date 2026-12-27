@@ -26,6 +26,19 @@ export function requirements(
   plan: Pick<VerificationPlan, "affected">,
 ) {
   const affected = new Set(plan.affected.ids)
+  // A selected installed case must establish all the commands it declares,
+  // including commands whose source did not change.
+  const installed = plan.affected.tests.filter(
+    (test) => test.layer === "browser" && test.installation,
+  )
+  const commands = new Set(
+    nodes
+      .filter(({ type }) => type === "Browser.PopupCommand" || type === "Chrome.ContentCommand")
+      .map(({ id }) => id),
+  )
+  const covered = new Set(
+    installed.flatMap((test) => test.covers?.filter((id) => commands.has(id)) ?? []),
+  )
   const result: Requirement[] = []
   const browserCases = plan.affected.tests.flatMap((test) =>
     test.layer === "browser" && test.name
@@ -34,7 +47,7 @@ export function requirements(
   )
   for (const node of nodes) {
     const { id, type } = node
-    if (!affected.has(id)) continue
+    if (!affected.has(id) && !covered.has(id)) continue
     if (type === "Browser.Command" || type === "Browser.ContextMenu") {
       result.push({
         id,
@@ -45,8 +58,13 @@ export function requirements(
     }
     const required = installedRequirement(node)
     if (!required) continue
-    const registrations = plan.affected.tests.filter(
-      (test) => test.layer === "browser" && test.installation && matchesId(test, id),
+    // A case owned by a different resource can still exercise this host's
+    // control. The receipt must establish the host and command independently.
+    const registrations = installed.filter(
+      (test) =>
+        matchesId(test, id) ||
+        ((required === "popup.open" || required === "page.expectScript") &&
+          test.covers?.some((key) => covered.has(key) && key.startsWith(`${id}/`))),
     )
     for (const test of registrations) {
       if (test.name)
@@ -289,6 +307,10 @@ const guidance = {
   "keyboard.press": nativeGuidance,
   "menu.choose": nativeGuidance,
   "worker.run": "Observe a cold worker restart or check an installed worker action reply.",
+  "popup.command":
+    "Declare the popup command in covers and check a change after its named click or keypress.",
+  "overlay.command":
+    "Confirm the script, then check a change after the overlay command’s named click or keypress.",
   "worker.action": "Check this exact action reply from an authorized installed popup or document.",
   "page.expectScript": "Check script execution and a subsequent outcome in the same document.",
 }
@@ -301,6 +323,7 @@ export function assess(
     missingBrowser,
     unverifiedEntries,
     unverifiedActions,
+    unverifiedCommands,
   }: VerificationPlan["coverage"],
 ) {
   const phase = "scenarios"
@@ -328,7 +351,7 @@ export function assess(
       phase,
       resource: id,
       message: "The changed popup command has no matching browser registration.",
-      next: "Register Test.toolbar for this command in lapel.tests.ts, then rerun verification.",
+      next: "Cover this command in an installed scenario or register Test.toolbar for it in lapel.tests.ts.",
     })
   }
   if (!receipts.length)
@@ -364,6 +387,16 @@ export function assess(
       related: actions,
       message: "No installed scenario established a reply for these worker actions.",
       next: guidance["worker.action"],
+    })
+
+  const commands = unverifiedCommands?.filter((id) => !verified.has(id))
+  if (commands?.length)
+    diagnostics.push({
+      code: "VerifyUnverifiedCommands",
+      phase,
+      related: commands,
+      message: "These commands lack a verified user interaction.",
+      next: "For interactive commands, name the click or keypress and check the resulting UI or storage change. Check automatic reads separately at startup or on navigation.",
     })
 
   const statuses = new Set<Status>(receipts.map((receipt) => receipt.status))

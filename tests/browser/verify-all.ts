@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { assertNativeVerification } from "../../examples/markdown-it/test/native.ts"
+import type { TestReceipt } from "../../packages/lapel/src/cli/tests.ts"
 import { agentProject, commitFixture } from "../agent-project.ts"
 
 // Keep the example intact for this check. Linux must preserve both real
@@ -81,10 +82,16 @@ export function verifyBoth(project: ReturnType<typeof agentProject>, cli: string
         JSON.stringify({
           diagnostics: failure.diagnostics,
           results: failure.results?.map(
-            (item: { target: string; diagnostics: unknown; status: string }) => ({
+            (item: {
+              target: string
+              diagnostics: unknown
+              status: string
+              receipts: readonly TestReceipt[]
+            }) => ({
               target: item.target,
               status: item.status,
               diagnostics: item.diagnostics,
+              failures: item.receipts?.flatMap((receipt) => receipt.failures ?? []),
             }),
           ),
         }) + child.stderr.toString(),

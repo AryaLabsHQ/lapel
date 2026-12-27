@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { Effect } from "effect"
-import { build } from "../../build/index.ts"
+import { build, plan } from "../../build/index.ts"
+import { BrowserInputs } from "../../build/inputs.ts"
 import { isTargetName } from "../../target.ts"
 import { inspect } from "../discovery.ts"
 import { load } from "../load.ts"
@@ -10,13 +11,14 @@ import { Diagnostic } from "../protocol.ts"
 import { assertInputs, digest, snapshot } from "../revision.ts"
 import { testRefs } from "../tests.ts"
 import { watchParent } from "../worker.ts"
+import { inventory } from "./inputs.ts"
 
 function missingImport(cause: unknown) {
   return cause instanceof ResolveMessage && cause.code === "ERR_MODULE_NOT_FOUND"
 }
 
 using _parent = watchParent()
-const [entry, outdir, devRevision, target] = process.argv.slice(2)
+const [entry, outdir, devRevision, target, mode] = process.argv.slice(2)
 const devTraceNonce = process.env.LAPEL_DEV_TRACE_NONCE
 delete process.env.LAPEL_DEV_TRACE_NONCE
 if (!entry || !outdir || !devRevision || !isTargetName(target))
@@ -24,21 +26,26 @@ if (!entry || !outdir || !devRevision || !isTargetName(target))
 await Effect.runPromise(
   Effect.gen(function* () {
     const extension = yield* load(entry)
+    const browser = new Set<string>()
+    const replan = mode === "replan"
     const [graph, tests] = yield* Effect.all(
       [
-        build(extension, {
-          outdir,
-          publicDir: join(dirname(entry), "public"),
-          devRevision,
-          target,
-          ...(devTraceNonce && { devTraceNonce }),
-        }),
+        replan
+          ? plan(extension, target)
+          : build(extension, {
+              outdir,
+              publicDir: join(dirname(entry), "public"),
+              devRevision,
+              target,
+              ...(devTraceNonce && { devTraceNonce }),
+            }).pipe(Effect.provideService(BrowserInputs, browser)),
         Effect.promise(() => testRefs(entry).catch(() => null)),
       ],
       { concurrency: 2 },
     )
+    let source: ReturnType<typeof snapshot>
     try {
-      const source = snapshot(entry, outdir)
+      source = snapshot(entry, outdir)
       if (source.revision !== devRevision) {
         process.send?.("rescan")
         return
@@ -54,7 +61,11 @@ await Effect.runPromise(
     const inspection = tests
       ? { ...inspect(graph, entry, tests), ok: true, revision: devRevision }
       : null
-    process.send?.({ hash: digest(readFileSync(join(outdir, ".lapel"))), inspection })
+    process.send?.({
+      hash: replan ? null : digest(readFileSync(join(outdir, ".lapel"))),
+      inventory: replan ? null : inventory(entry, source, browser),
+      inspection,
+    })
   }).pipe(
     Effect.tapError(({ cause }) =>
       Effect.sync(() => {

@@ -33,7 +33,7 @@ bun lapel check --target firefox --changed --json
 bun lapel trace --target firefox --last --json
 ```
 
-Keep `--target firefox` on each command. Omitting it selects Chrome. After an edit, wait for `reloaded` and refresh the page. Firefox uses the declared add-on ID to retain local extension storage across reloads. Restart the session if you change that ID. Closing the session discards the profile.
+Keep `--target firefox` on each command. Omitting it selects Chrome. After an extension edit, wait for `reloaded` and refresh the page. A `replanned` event means the test plan changed without an extension reload. Firefox uses the declared add-on ID to retain local extension storage across reloads. Restart the session if you change that ID. Closing the session discards the profile.
 
 Use `--headless` for unattended development. To test native input and clipboard behavior, run `bun run test:firefox` from the Lapel repository root with Docker running. Firefox requires the [isolated runner](browser-tests.md#keep-native-input-isolated) for automated `toolbar` and `browser` cases. A manual session can still capture a trace when you use the popup yourself.
 
@@ -65,25 +65,30 @@ A forced kill (`SIGKILL`) prevents cleanup. If a new run reports `LAPEL_DRIVER_U
 
 ## Read the event stream
 
-Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. The event names are `building`, `loaded`, `reloaded`, `failed` for a build failure, and `rejected` for a recoverable installation failure. Recoverable failures include a diagnostic and leave the watcher running. On Safari, an installation failure ends the session with a final `ok: false` diagnostic, normally `LAPEL_SAFARI_INSTALL`, with no `event` field.
+Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. A build starts with `building`. The browser reports `loaded` on the first installation and `reloaded` on a replacement. A `replanned` event updates the tests without a build or installation. Watch for `failed` on a build or catalog error and `rejected` on a recoverable installation failure. Recoverable failures include a diagnostic and leave the watcher running. On Safari, an installation failure ends the session with a final `ok: false` diagnostic, normally `LAPEL_SAFARI_INSTALL`, with no `event` field.
 
 | Field            | Meaning                                                                                          |
 | ---------------- | ------------------------------------------------------------------------------------------------ |
 | `source`         | Last readable digest of tracked files, or null before the first successful scan                  |
 | `built`          | Source digest of the last successful build, even if the browser rejected it                      |
 | `loaded`         | Source digest of the last build accepted by the browser                                          |
+| `accepted`       | Project revision the session can test against the installed code, absent before the first load   |
 | `artifactSha256` | SHA-256 of the accepted installation's file inventory, including Chrome's temporary manifest key |
 | `extensionId`    | The ID in this isolated browser                                                                  |
 | `contexts`       | Last revision seen per host. Safari shows `worker` only once the current build reports.          |
 | `stale`          | The running extension cannot currently prove the requested revision                              |
 
-Before the first success, fields that require a build or installation are null. A successful build alone does not make a session current. Check that `stale` is false and `source`, `built`, and `loaded` agree. Browser tests refuse stale sessions. An edit observed during a test marks the receipt stale and delays the reload until that run finishes. Rerun the affected case after the next successful reload. Reload existing manual tabs to discard DOM changes made by old content scripts.
+Before the first success, fields that require a build or installation are null. A successful build alone does not make a session current. Check that `stale` is false, `source` matches `accepted` and `built` matches `loaded`. Browser tests refuse stale sessions. An edit observed during a test marks the receipt stale and delays the update until that run finishes. Rerun the affected case after the next `reloaded` or `replanned` event. Reload existing manual tabs to discard DOM changes made by old content scripts.
 
 If a save interrupts a source scan, the browser keeps the last accepted build. Lapel marks the session stale and checks again automatically, even when the files return to their previous contents. Failed scans delay further rebuild attempts by up to 30 seconds. A completed test keeps its counts and reports `stale: true` when the source cannot be verified.
 
 ## Reuse the accepted plan
 
-The watcher follows [imported workspace sources](agent.md#read-the-change-report) across package boundaries. The session keeps the inspection report for the build the browser accepted. When the source still matches, `inspect --json` can reuse that report and `check --changed --json` computes changes against your last successful check. The check reads a fresh source snapshot before updating the baseline. Its `planOrigin` field indicates whether the plan came from the accepted development build (`dev`) or an independent planner process (`fresh`). A broken test catalog still lets the browser load an otherwise valid build. Fix the catalog before relying on inspection or tests.
+The watcher follows [imported workspace sources](agent.md#read-the-change-report) across package boundaries. The session keeps the inspection report for the installed extension and the latest accepted tests. When the source still matches, `inspect --json` can reuse that report and `check --changed --json` computes changes against your last successful check. The check reads a fresh source snapshot before updating the baseline. Its `planOrigin` field indicates whether the plan came from the accepted development build (`dev`) or an independent planner process (`fresh`). A broken test catalog still lets the browser load an otherwise valid build. Fix the catalog before relying on inspection or tests.
+
+If you edit only `lapel.tests.ts` or an existing JavaScript or TypeScript module used exclusively by the tests, Lapel checks the plan in a fresh process. If the extension plan and tracked build inputs are unchanged, `replanned` advances `accepted` and clears earlier traces. The browser keeps its extension, storage and open tabs. The installed revision (`loaded`) and `artifactSha256` stay the same. A broken catalog during this update leaves the session stale until you fix it.
+
+Compare new test receipts with `accepted` and [trace revisions](trace.md#read-the-events) with `loaded`. Replanning runs no tests. Rerun the affected cases even if their names stayed the same. Adding or deleting files, changing public assets or editing code shared with the extension triggers a build. For example, changing one stylesheet used by both a popup’s `@import` and a shadow root’s text import reloads the extension. Refresh the fixture page to see the new shadow styles.
 
 Use `check --json` for a fresh full plan. Clean verification always runs independently of this session. If the connection drops before an incremental check returns, Lapel cannot tell whether the baseline advanced. It reports an error so you can request a full check explicitly.
 
@@ -95,7 +100,7 @@ bun lapel test --id Panel/CopyPage --layer play --json
 
 Use `story`, `scene` or `play` to run UI cases without opening a popup. The [worker layer](chrome.md#test-a-lost-reply) also runs locally. With a current development session, the command can use a fresh Bun process that already loaded framework code. Lapel keeps up to two such processes ready when the project registers several local test layers. Each worker loads your project for a single request and exits after the run. Test state never carries into the next invocation. Without a session, these layers still work independently.
 
-Check the reported revision, case count and `stale` flag. A failed or stale receipt exits nonzero. Wait for a successful reload before using a stale result to decide what to test again. If the connection drops after dispatch, Lapel reports an unconfirmed outcome and leaves the decision to rerun with you.
+Check the reported revision, case count and `stale` flag. A failed or stale receipt exits nonzero. After an edit, wait for `reloaded` or `replanned` with `stale: false` before rerunning the case. If the connection drops after dispatch, Lapel reports an unconfirmed outcome and leaves the decision to rerun with you.
 
 ## Isolation and recovery
 

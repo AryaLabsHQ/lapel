@@ -4,16 +4,23 @@ import type { TargetName } from "../target.ts"
 import type { BrowserStep, Installation } from "../testing/protocol.ts"
 import { interact } from "./browser-chrome.ts"
 import type { ScenarioDriver, StepObservation } from "./browser-driver.ts"
+import { chromeControl } from "./chrome-controls.ts"
+import { controlFailure } from "./control-failure.ts"
 import { launchBrowser } from "./dev/browser.ts"
+import { fixtureNetwork } from "./fixture-network.ts"
 import { expectAction } from "./installed-action.ts"
 import { type InstalledPackage, installedPackage } from "./installed-package.ts"
 import { installedPage } from "./installed-page.ts"
-import { installationResources } from "./installed-proof.ts"
+import { installationResources, validCommand } from "./installed-proof.ts"
+import { isInput } from "./journey.ts"
 import * as Observation from "./observations.ts"
+import { overlayControl } from "./overlay-controls.ts"
+import { waitForPaint } from "./overlay-controls-scope.ts"
 import { Diagnostic, installationIssue, type TestRef } from "./protocol.ts"
 import type { Catalog } from "./report.ts"
 import { storageCheckpoints } from "./storage-checkpoints.ts"
 import { openToolbar } from "./test-chrome.ts"
+import { captureVisual, type VisualBudget } from "./visual.ts"
 
 // Request interception cannot isolate an extension worker, WebSocket or
 // browser API. Require an externally isolated network namespace as well.
@@ -35,6 +42,7 @@ export async function installedScenario(
   installation: Installation,
   nodes: typeof Catalog.Type.nodes,
   version: string,
+  visuals: VisualBudget,
 ): Promise<ScenarioDriver> {
   requireOffline("chrome")
   const resources = installationResources(nodes)
@@ -52,6 +60,8 @@ export async function installedScenario(
       throw new Error("Installed scenario browser changed")
     context.setDefaultTimeout(5000)
     await context.route(/^https?:/, (route) => route.abort())
+    const network = await fixtureNetwork(context, installation, () => active?.id)
+    cleanup.defer(() => network.close())
     const pkg = await installedPackage(context, unpacked, installation)
     active = pkg
     const storage = test.uses?.includes("storage")
@@ -60,6 +70,8 @@ export async function installedScenario(
     let page: Awaited<ReturnType<typeof installedPage>> | undefined
     let popup: Awaited<ReturnType<typeof openToolbar>> | undefined
     let panel: string | undefined
+    let preview = false
+    const scripts = new Set<string>()
     let started = !pkg.previous
     let cold: "stopped" | "triggered" | undefined
     page = await installedPage(context, pkg, installation)
@@ -75,10 +87,63 @@ export async function installedScenario(
         throw new Error("Unexpected installed action caller")
     }
 
+    async function interactWithControl(
+      step: Extract<BrowserStep, { op: "popup.control" | "page.control" }>,
+    ): Promise<StepObservation> {
+      const { control } = step
+      if ("command" in control && control.command) {
+        if (
+          preview ||
+          pkg.previous ||
+          (step.op === "page.control" && !step.host) ||
+          !validCommand(
+            resources,
+            test,
+            control.command,
+            step.op === "popup.control" ? { panel } : { scripts },
+          )
+        )
+          throw new Error("Unexpected control owner")
+      }
+      if (isInput(control.kind)) await storage?.baseline()
+      let png: Uint8Array | undefined
+      if (step.op === "popup.control") {
+        if (!popup) throw new Error("Popup unavailable")
+        if ((control.kind === "preview" && preview) || (control.kind === "endPreview" && !preview))
+          throw new Error("Unexpected preview transition")
+        const target = popup
+        try {
+          if (control.kind === "screenshot" || control.kind === "expectScreenshot")
+            await waitForPaint(target)
+          png = await chromeControl(target, step.control)
+        } catch (error) {
+          throw await controlFailure(step, error, target, visuals)
+        }
+        if (control.kind === "preview" || control.kind === "endPreview")
+          preview = control.kind === "preview"
+      } else {
+        if (!page || popup) throw new Error("Expected an active document")
+        const target = page.active()
+        try {
+          png = await overlayControl(target, step.control, step.host)
+        } catch (error) {
+          throw await controlFailure(step, error, target, visuals)
+        }
+      }
+      if (control.kind !== "screenshot" && control.kind !== "expectScreenshot")
+        return Observation.cdp
+      if (!png) throw new Error("Missing screenshot")
+      const source = step.op === "page.control" ? Observation.playwright : Observation.cdp
+      return { ...source, visual: await captureVisual(control, png, visuals) }
+    }
+
     async function execute(step: BrowserStep): Promise<StepObservation> {
       if (!page || (!started && step.op !== "extension.installPrevious"))
         throw new Error("Expected an installed extension")
       if (cold === "stopped") {
+        // Opening a second tab first could wake the worker before the intended trigger.
+        if (step.op === "page.open" && step.decoy)
+          throw new Error("Open the decoy before termination")
         if (step.op !== "page.open" && step.op !== "page.navigate" && step.op !== "popup.open")
           throw new Error("Expected a cold worker trigger")
         cold = "triggered"
@@ -89,6 +154,12 @@ export async function installedScenario(
       )
         throw new Error("Confirm the cold worker before issuing a second trigger")
       switch (step.op) {
+        case "fixture.expectPending":
+        case "fixture.service":
+          return network.step(step)
+        case "page.control":
+        case "popup.control":
+          return interactWithControl(step)
         case "extension.installPrevious":
           if (started || !pkg.previous) throw new Error("Unexpected previous extension")
           started = true
@@ -98,7 +169,9 @@ export async function installedScenario(
           const retired = page
           page = undefined
           await retired[Symbol.asyncDispose]()
+          scripts.clear()
           await storage?.beforeUpgrade()
+          await network.retire()
           await pkg.upgrade()
           await storage?.afterUpgrade()
           page = await installedPage(context, pkg, installation)
@@ -110,6 +183,7 @@ export async function installedScenario(
         case "background.terminate":
           if (popup) throw new Error("Close the popup before termination")
           await pkg.terminate()
+          await network.retire()
           cold = "stopped"
           return Observation.cdp
         case "background.expectRunning":
@@ -127,6 +201,7 @@ export async function installedScenario(
         }
         case "popup.click":
         case "popup.expectText":
+          if (preview) throw new Error("Expected the actual toolbar")
           if (step.op === "popup.click") await storage?.baseline()
           if (
             !popup ||
@@ -136,7 +211,7 @@ export async function installedScenario(
           return step.op === "popup.click" ? Observation.fixture : Observation.cdp
         case "popup.expectAction": {
           const target = popup
-          if (!target) throw new Error("Popup unavailable")
+          if (!target || preview) throw new Error("Popup unavailable")
           authorize(step.action, panel)
           await expectAction(step, (request) =>
             target.evaluate(
@@ -146,13 +221,15 @@ export async function installedScenario(
           return Observation.cdp
         }
         case "popup.close":
-          if (!popup) throw new Error("Popup unavailable")
+          if (!popup || preview) throw new Error("Expected the actual toolbar")
           await popup[Symbol.asyncDispose]()
           popup = undefined
           panel = undefined
           return Observation.cdp
         case "storage.seed":
         case "storage.checkpoint":
+        case "storage.expectAll":
+        case "storage.expectAbsent":
         case "storage.expectRaw":
         case "storage.expectUnchanged":
         case "storage.expect":
@@ -174,15 +251,22 @@ export async function installedScenario(
         case "keyboard.press":
         case "menu.choose":
           throw new Error("Native input is unavailable")
-        default:
-          if (popup) throw new Error("Close the popup before using the document")
-          if (step.op === "page.open" || step.op === "page.navigate") await storage?.baseline()
+        default: {
+          if (popup && step.op !== "page.fetch" && step.op !== "page.expectActive")
+            throw new Error("Close the popup before using the document")
+          if (step.op === "page.open" || step.op === "page.navigate") {
+            scripts.clear()
+            await storage?.baseline()
+          }
           if (step.op === "page.expectScript" || step.op === "page.expectAction") {
             if (!resources.get(step.script)?.automatic)
               throw new Error("Expected an automatic script")
             if (step.op === "page.expectAction") authorize(step.action, step.script)
           }
-          return page.step(step)
+          const result = await page.step(step)
+          if (step.op === "page.expectScript") scripts.add(step.script)
+          return result
+        }
       }
     }
     return {

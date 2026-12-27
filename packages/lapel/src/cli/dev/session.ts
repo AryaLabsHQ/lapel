@@ -11,7 +11,7 @@ import { chromeLoader, type Loader } from "./install.ts"
 
 export interface DevSession extends AsyncDisposable {
   readonly loader: Loader
-  readonly traces: Pick<ReturnType<typeof traceBuffer>, "last" | "contexts"> & {
+  readonly traces: Pick<ReturnType<typeof traceBuffer>, "last" | "contexts" | "clearRuns"> & {
     loaded?(id: string): void
   }
   readonly closed: Promise<unknown>

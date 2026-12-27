@@ -1,0 +1,15 @@
+body {
+  width: 240px;
+  height: 100px;
+}
+
+p {
+  width: 200px;
+  height: 32px;
+  background-color: red;
+  transition: background-color 600ms linear;
+}
+
+p.saved {
+  background-color: blue;
+}
