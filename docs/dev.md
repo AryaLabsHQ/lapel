@@ -37,9 +37,35 @@ Keep `--target firefox` on each command. Omitting it selects Chrome. After an ed
 
 Use `--headless` for unattended development. To test native input and clipboard behavior, run `bun run test:firefox` from the Lapel repository root with Docker running. Firefox requires the [isolated runner](browser-tests.md#keep-native-input-isolated) for automated `toolbar` and `browser` cases. A manual session can still capture a trace when you use the popup yourself.
 
+## Safari
+
+Use a dedicated macOS environment with Safari 27 or later and [Remote Automation](https://developer.apple.com/documentation/webkit/testing-with-webdriver-in-safari) already enabled. SafariDriver requires a visible automation window and supports one session at a time. Finish any other WebDriver session first. Lapel never enables automation or takes over a running driver.
+
+Start with Safari closed, preferably in a fresh disposable guest. An ordinary Safari instance, including one restored at login, can reject the automation session and leave SafariDriver waiting until Lapel reports `LAPEL_DRIVER_UNAVAILABLE`. On a dedicated test machine, save your work and quit Safari yourself before retrying. Lapel never quits an existing Safari instance for you.
+
+From `examples/markdown-it`, start the watcher and wait for `loaded` with `stale: false`.
+
+```sh
+bun lapel dev --target safari --json
+```
+
+Run these checks from another terminal in the same directory.
+
+```sh
+bun lapel check --target safari --changed --json
+bun lapel test --target safari --id Panel/OpenShortcuts --layer play --json
+bun lapel trace --target safari --last --json
+```
+
+A successful reload removes the previous extension and installs the next build. Use the new `extensionId` and `loaded` revision. Extension storage may reset. A failed build keeps the watcher running. An unconfirmed installation or removal ends the session because Lapel cannot establish which files are active.
+
+The Play case checks Markdown It’s shortcut settings UI with test services. SafariDriver cannot operate the toolbar, menus or native shortcuts. An empty or [unavailable trace](trace.md#privacy) cannot confirm a user action. Stop the watcher with Ctrl+C before running `bun lapel verify --target safari --clean --json` or [installing a temporary extension by hand](tooling.md#build-for-safari-on-macos).
+
+A forced kill (`SIGKILL`) prevents cleanup. If a new run reports `LAPEL_DRIVER_UNAVAILABLE`, check whether a driver is still running. End only a session you know belongs to the stopped command. If you cannot establish ownership, use a fresh disposable environment.
+
 ## Read the event stream
 
-Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. The event names are `building`, `loaded`, `reloaded`, `failed` for a build failure, and `rejected` for an installation failure. Recoverable failures include a diagnostic and leave the watcher running.
+Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. The event names are `building`, `loaded`, `reloaded`, `failed` for a build failure, and `rejected` for a recoverable installation failure. Recoverable failures include a diagnostic and leave the watcher running. On Safari, an installation failure ends the session with a final `ok: false` diagnostic, normally `LAPEL_SAFARI_INSTALL`, with no `event` field.
 
 | Field            | Meaning                                                                                          |
 | ---------------- | ------------------------------------------------------------------------------------------------ |
@@ -77,10 +103,10 @@ Each build runs in a fresh Bun process. If Bun cannot resolve an import, Lapel r
 
 The watcher polls the same content digest as the CLI, including tracked relative imports outside the project. Restart after dependency installation, changes to your local Lapel checkout or configuration changes outside the tracked inputs. The project revision identifies the tracked project sources. Use the artifact digest to compare built bytes.
 
-Machine mode writes to `.lapel/dev` on Chrome and `.lapel/firefox/dev` on Firefox. Interactive text mode uses `dist` and `dist-firefox`, respectively. A custom `--outdir` applies to both. Chrome reads a separate private copy for each candidate. A temporary public key keeps its ID and storage stable across successful reloads. On rejection, the previous copy remains available and Lapel restores the previous accepted output if it can safely replace the generated directory. Use `build` or `zip` for a production artifact.
+Machine mode writes to `.lapel/dev` on Chrome, `.lapel/firefox/dev` on Firefox and `.lapel/safari/dev` on Safari. Interactive text mode uses `dist`, `dist-firefox` and `dist-safari`, respectively. A custom `--outdir` applies to all three. Chrome reads a separate private copy for each candidate. A temporary public key keeps its ID and storage stable across successful reloads. On rejection, the previous copy remains available and Lapel restores the previous accepted output if it can safely replace the generated directory. Use `build` or `zip` for a production artifact.
 
 Each entry and target pair has its own private Unix socket. It supports status, inspection, incremental checks, registered tests and the latest trace. Chrome debugging stays on Playwright's private pipe. The [trace debugger](trace.md#read-the-events) can keep the service worker alive longer. Firefox uses a temporary loopback connection for WebDriver BiDi.
 
 Closing the browser or sending Ctrl+C, SIGTERM or SIGHUP ends the session and removes its socket, private installation and temporary profile. A forced kill can leave an owner-only directory behind. Lapel refuses to take it over. Use the exact `/tmp/lapel-<uid>-<hash>` directory named by the diagnostic. Verify that the previous dev process has stopped and that the directory belongs to your account before moving it aside.
 
-If the private socket is missing or refuses a connection, `check --json` can still report a fresh plan with `session: null` and a `sessionDiagnostic`. Local test layers can run independently when the connection fails before dispatch. Focused `toolbar` and legacy `chrome` tests and traces require a live session. The `browser` layer runs independently.
+If the private socket is missing or refuses a connection, `check --json` can still report a fresh plan with `session: null` and a `sessionDiagnostic`. Local test layers can run independently when the connection fails before dispatch. Traces require a live session on every target. Focused `toolbar` and legacy `chrome` tests require a live session on Chrome and Firefox. Safari returns `LAPEL_SAFARI_TOOLBAR` with or without a session. The `browser` layer runs independently.

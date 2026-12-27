@@ -85,7 +85,7 @@ Use these rules when sharing declarations with Safari.
 
 - **Shortcuts.** Safari uses the `mac` suggestion when present. Use `shortcutOverrides.safari.mac` to change it for Safari alone. In a popup’s `uses`, wrap the keyboard settings binding with `Browser.whenSupported(Browser.Capability.openShortcuts, Browser.openShortcuts)`. It resolves to `undefined` on Safari, so hide the link there. The command’s `.shortcut` binding still reads the assigned key.
 - **Clipboard.** A Safari content script needs a user gesture to write. Inspection marks that binding with `requiresUserGesture: true`. Shortcuts and menus run the selected action during script injection to preserve the gesture. Inspection reports `script-injection` for these routes. Popup calls to a page use `document-rpc` and cannot transfer a clipboard gesture. Write from the focused popup instead. Only a popup write requests `clipboardWrite`. Handle [clipboard errors](runtime.md#share-a-binding-across-hosts) without automatically retrying.
-- **Testing.** Run Story, Scene and Play cases locally and use [`verify --all --clean --plan --json`](verification.md#verify-every-declared-target) to inspect the required checks. Safari has no Lapel driver for development, traces or installed tests. Verification that needs the driver reports `LAPEL_DRIVER_UNAVAILABLE`.
+- **Testing.** Story, Scene and Play run without Safari. Use [SafariDriver](dev.md#safari) for development and installation checks. [Verification](verification.md#verify-every-declared-target) reports a blocked result for interactions that require native input.
 
 ### Share resources and handle differences
 
@@ -119,6 +119,7 @@ Run `bun lapel inspect --target firefox --json` on the modified starter. Look un
 - `LAPEL_TARGET_UNDECLARED` means the requested browser is missing from `targets`. Check the default if you left out `--target`.
 - `LAPEL_TARGET_UNSUPPORTED` identifies a requirement the browser cannot satisfy, such as an unconditional `shortcut.chromeos`. Check `target`, `capability`, `resource` and `field` when present.
 - `LAPEL_FIREFOX_ID` and `LAPEL_FIREFOX_DATA_COLLECTION` point to invalid Firefox options.
+- For `LAPEL_DRIVER_UNAVAILABLE` on Safari, check the [SafariDriver prerequisites](dev.md#safari) and finish any other WebDriver session.
 - For `LAPEL_DRIVER_UNAVAILABLE` on Firefox, check the browser version and [executable path](dev.md#develop-in-desktop-firefox).
 - `LAPEL_FIREFOX_DISPLAY` means the operation needs the [isolated Firefox runner](browser-tests.md#keep-native-input-isolated). An ordinary desktop session supports manual interaction and traces.
 

@@ -15,13 +15,22 @@ const decode = Schema.decodeUnknownOption(Schema.Union([TraceEvent, TraceContext
   onExcessProperty: "error",
 })
 
+interface Stamp {
+  readonly time: number
+  readonly sequence: number
+}
+
+// Safari sends each event independently. Preserve emission order when
+// observations from one host share a millisecond but arrive out of order.
+const compare = (a: Stamp, b: Stamp) => a.time - b.time || a.sequence - b.sequence
+
 export function traceBuffer() {
   const contexts = new Map<string, TraceContext>()
   const runs = new Map<
     string,
-    { started?: number; events: Array<{ time: number; event: TraceEvent }>; truncated: boolean }
+    { started?: Stamp; events: Array<Stamp & { event: TraceEvent }>; truncated: boolean }
   >()
-  function record(value: unknown, time: number) {
+  function record(value: unknown, time: number, sequence = 0) {
     const parsed = decode(value)
     if (Option.isNone(parsed)) return
     const event = parsed.value
@@ -38,7 +47,7 @@ export function traceBuffer() {
     }
     if (event.root) {
       if (run.started !== undefined) return
-      run.started = time
+      run.started = { time, sequence }
     }
     if (run.events.length === maxTraceEvents) {
       run.truncated = true
@@ -46,13 +55,16 @@ export function traceBuffer() {
       if (!event.root) return
       run.events.pop()
     }
-    run.events.push({ time, event })
+    run.events.push({ time, sequence, event })
   }
   function last(): TraceReport | null {
     // A long-running command finishing after a newer one must not steal --last.
-    const [run] = [...runs.values()].sort((a, b) => (b.started ?? 0) - (a.started ?? 0))
+    const pending = { time: -Infinity, sequence: 0 }
+    const [run] = [...runs.values()].sort((a, b) =>
+      compare(b.started ?? pending, a.started ?? pending),
+    )
     if (run?.started === undefined) return null
-    const events = run.events.sort((a, b) => a.time - b.time).map(({ event }) => event)
+    const events = run.events.sort(compare).map(({ event }) => event)
     const root = events.find((e) => e.root)
     if (!root) return null
     return { trace: root.trace, revision: root.revision, events, truncated: run.truncated }
@@ -137,8 +149,12 @@ export async function lastTrace(entry: string, target: TargetName = "chrome") {
     throw new Diagnostic({
       code: "LAPEL_TRACE_EMPTY",
       phase: "trace",
-      message: "No command or binding has run in this development session.",
-      next: `Open the extension and use a command, then run bun lapel trace --target ${target} --last --json.`,
+      target,
+      message: "No command or binding trace was observed in this development session.",
+      next:
+        target === "safari"
+          ? "Check session.contexts with bun lapel check --target safari --changed --json. SafariDriver cannot trigger extension actions."
+          : `Open the extension and use a command, then run bun lapel trace --target ${target} --last --json.`,
     })
   const status = await sessionStatus(entry, target)
   const stale =

@@ -5,7 +5,7 @@ import type { ToolbarFixture } from "../testing.ts"
 import { chromeScenario } from "./browser-chrome.ts"
 import type { NativeDisplay } from "./chrome-native.ts"
 import { launchBrowser } from "./dev/browser.ts"
-import { Diagnostic, safariUnavailable, type TestRef } from "./protocol.ts"
+import { Diagnostic, type TestRef } from "./protocol.ts"
 import type { Catalog } from "./report.ts"
 import { runFixture } from "./test-chrome.ts"
 
@@ -15,7 +15,7 @@ export interface ScenarioDriver extends AsyncDisposable {
 }
 
 export interface BrowserSession extends AsyncDisposable {
-  readonly target: "chrome" | "firefox"
+  readonly target: TargetName
   readonly version: string
   readonly native: boolean
   scenario(): Promise<ScenarioDriver>
@@ -44,7 +44,10 @@ export async function openBrowser(
   native: boolean,
   menus: Menus,
 ): Promise<BrowserSession> {
-  if (target === "safari") throw safariUnavailable("safari")
+  if (target === "safari") {
+    const { safariSession } = await import("./browser-safari.ts")
+    return safariSession(unpacked)
+  }
   if (target === "firefox") {
     const { firefoxSession } = await import("./browser-firefox.ts")
     return firefoxSession(unpacked, menus)

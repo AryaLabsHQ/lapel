@@ -1,4 +1,5 @@
-import { play, scene, story, toolbar } from "lapel/testing"
+import { forTargets, play, scene, story, toolbar } from "lapel/testing"
+import { targets } from "./extension.ts"
 import browser from "./test/Browser.cases.ts"
 import * as cases from "./test/Panel.cases.ts"
 
@@ -19,5 +20,8 @@ export default [
     expect: { selector: "pre", text: "## Morning", clipboardAttempts: 1 },
   }),
   play("Panel/StartPicker", source, cases.pickerReady),
+  ...targets.map((target) =>
+    forTargets([target.name], play("Panel/OpenShortcuts", source, cases.shortcutSettings(target))),
+  ),
   ...browser,
 ]

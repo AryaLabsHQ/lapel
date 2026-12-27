@@ -4,10 +4,50 @@ import { join } from "node:path"
 import { assertNativeVerification } from "../../examples/markdown-it/test/native.ts"
 import { agentProject, commitFixture } from "../agent-project.ts"
 
+// Keep the example intact for this check. Linux must preserve both real
+// results and the reason it cannot install the third browser's archive.
+function verifyMatrix(cwd: string, cli: string) {
+  const result = Bun.spawnSync([process.execPath, cli, "verify", "--all", "--clean", "--json"], {
+    cwd,
+  })
+  assert.equal(result.exitCode, 1, result.stderr.toString())
+  const report = JSON.parse(result.stdout.toString())
+  assert.equal(report.ok, false)
+  assert.equal(report.status, "blocked")
+  assert.equal(report.stale, false)
+  assert.deepEqual(report.targets, ["chrome", "firefox", "safari"])
+  assert.equal(report.results.length, 3)
+  const [chrome, firefox, safari] = report.results
+  assertNativeVerification(chrome, "chrome")
+  assertNativeVerification(firefox, "firefox")
+  for (const item of report.results) assert.equal(item.revision, report.revision)
+  assert.equal(safari.target, "safari")
+  assert.equal(safari.status, "blocked")
+  assert.equal(safari.checks.archive, "passed")
+  assert.equal(safari.checks.catalog, "passed")
+  assert.equal(safari.checks.safari, "blocked")
+  assert.equal(safari.checks.scenarios, "not-run")
+  assert.equal(safari.browser, null)
+  assert.deepEqual(safari.receipts, [])
+  assert.equal(safari.diagnostics.length, 1)
+  assert.equal(safari.diagnostics[0].code, "LAPEL_DRIVER_UNAVAILABLE")
+  console.log("Linux verified Chrome and Firefox and reported Safari unavailable")
+}
+
 // Run only on an agentProject copy in the offline dual-browser image. Its
 // private repository provides a real, immutable baseline with no Git remote.
 export function verifyBoth(project: ReturnType<typeof agentProject>, cli: string) {
   const cwd = project.path
+  verifyMatrix(cwd, cli)
+  // Exercise a fully passing local matrix and a Git-relative change against
+  // just the two browsers installed on this runner.
+  const entry = join(cwd, "extension.ts")
+  const original = readFileSync(entry, "utf8")
+  const source = original
+    .replace('import * as Safari from "lapel/safari"', "")
+    .replace("Safari.Target(),", "")
+  assert.notEqual(source, original)
+  writeFileSync(entry, source)
   const commit = commitFixture(
     project,
     "extension.ts",
@@ -56,8 +96,6 @@ export function verifyBoth(project: ReturnType<typeof agentProject>, cli: string
   assertNativeVerification(clean.results[0], "chrome")
   assertNativeVerification(clean.results[1], "firefox")
   assert.notEqual(clean.results[0].artifact.sha256, clean.results[1].artifact.sha256)
-  const entry = join(cwd, "extension.ts")
-  const source = readFileSync(entry, "utf8")
   const edit = source.replace("Markdown It", "Markdown It (matrix)")
   assert.notEqual(edit, source)
   try {
@@ -105,7 +143,6 @@ export function verifyDisplayless(cli: string) {
     file,
     `
     import { Effect } from "effect"
-    import { forTargets } from "lapel/testing"
     ${source.replace("export default [", 'export default [forTargets(["firefox"],story(id,source,Effect.fail("broken"))),')}
   `,
   )

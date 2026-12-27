@@ -256,6 +256,30 @@ test("dev tracing changes no permissions, and production builds are byte identic
   expect(bundles.map(read)).toEqual(before)
 })
 
+test("an empty Safari trace retains the selected target in CLI output", async () => {
+  using tmp = mkdtempDisposableSync(join(import.meta.dir, "trace-"))
+  const entry = join(tmp.path, "extension.ts")
+  const close = await listen(entry, async () => null, "safari")
+  try {
+    const cli = join(import.meta.dir, "../../src/cli/lapel.ts")
+    const child = Bun.spawn(
+      [process.execPath, cli, "trace", entry, "--target", "safari", "--last", "--json"],
+      { stdout: "pipe", stderr: "inherit" },
+    )
+    const result = await new Response(child.stdout).json()
+    expect(await child.exited).toBe(1)
+    expect(result).toMatchObject({
+      command: "trace",
+      ok: false,
+      target: "safari",
+      code: "LAPEL_TRACE_EMPTY",
+      phase: "trace",
+    })
+  } finally {
+    close()
+  }
+})
+
 test("the session reports an empty trace, a current one and a retained stale trace after reload", async () => {
   using tmp = mkdtempDisposableSync(join(import.meta.dir, "trace-"))
   const entry = join(tmp.path, "extension.ts")
@@ -275,7 +299,9 @@ test("the session reports an empty trace, a current one and a retained stale tra
         },
   )
   try {
-    await expect(lastTrace(entry)).rejects.toMatchObject({ fields: { code: "LAPEL_TRACE_EMPTY" } })
+    await expect(lastTrace(entry)).rejects.toMatchObject({
+      fields: { code: "LAPEL_TRACE_EMPTY", target: "chrome" },
+    })
     const trace = installTrace({ host: "popup", revision })
     await Effect.runPromise(trace.observe("binding", "A", Effect.void))
     expect((await lastTrace(entry)).stale).toBe(false)

@@ -1,15 +1,22 @@
 import { test } from "bun:test"
 import { Effect } from "effect"
+import { targets } from "../extension.ts"
 import {
   emptyCopy,
   failedCopy,
   pickerReady,
   play,
   scene,
+  shortcutSettings,
   storageDefect,
   story,
   unreachable,
 } from "./Panel.cases.ts"
+
+for (const target of targets) {
+  test(`Play handles assigned and unassigned shortcuts in ${target.name}`, () =>
+    Effect.runPromise(shortcutSettings(target)))
+}
 
 test("Story ignores duplicate work and clears the warning after a successful save", () =>
   Effect.runPromise(story))

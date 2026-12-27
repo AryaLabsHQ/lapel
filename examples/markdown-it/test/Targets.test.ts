@@ -7,18 +7,33 @@ import { Extension } from "lapel"
 import { build } from "lapel/build"
 import * as Chrome from "lapel/chrome"
 import * as Firefox from "lapel/firefox"
+import * as Safari from "lapel/safari"
 import definition from "../extension.ts"
 
 const project = Extension.at(definition, import.meta.resolve("../extension.ts"))
 const root = join(import.meta.dir, "..")
 const publicDir = join(root, "public")
 
-test("both targets share the same copy, selection and picker routes before compilation", async () => {
+test("all targets share the same copy, selection and picker routes before compilation", async () => {
   const graph = await Effect.runPromise(Extension.plan(project))
-  expect(graph.targets.map(({ target }) => target.name).sort()).toEqual(["chrome", "firefox"])
+  expect(graph.targets.map(({ target }) => target.name).sort()).toEqual([
+    "chrome",
+    "firefox",
+    "safari",
+  ])
   for (const view of graph.targets) {
     expect(view).not.toHaveProperty("manifest")
-    expect(view.omissions).toEqual([])
+    expect(view.omissions).toMatchObject(
+      view.target.name === "safari"
+        ? [
+            {
+              capability: "openShortcuts",
+              resource: "Panel/OpenShortcuts",
+              field: "OpenShortcuts.uses.open",
+            },
+          ]
+        : [],
+    )
     expect(view.commands).toMatchObject([{ name: "copy-as-markdown", action: "Page/CopyPage" }])
     expect(view.menus).toMatchObject([
       { contexts: ["page", "frame"], action: "Page/CopyPage" },
@@ -45,7 +60,18 @@ test("both targets share the same copy, selection and picker routes before compi
   }
   const chrome = await Effect.runPromise(Chrome.compile(graph))
   const firefox = await Effect.runPromise(Firefox.compile(graph))
+  const safari = await Effect.runPromise(Safari.compile(graph))
   expect(chrome.bindings).toEqual(firefox.bindings)
+  expect(safari.bindings).toEqual(
+    chrome.bindings
+      .filter(({ to }) => to !== "Popup/openShortcuts")
+      .map((edge) =>
+        edge.host === "content" && edge.to === "Clipboard/write"
+          ? { ...edge, requiresUserGesture: true }
+          : edge,
+      ),
+  )
+  expect(safari.manifest.permissions).toEqual(chrome.manifest.permissions)
   expect(chrome.manifest.permissions).toEqual([
     "activeTab",
     "clipboardWrite",
@@ -62,7 +88,7 @@ test("both targets share the same copy, selection and picker routes before compi
   ])
 })
 
-for (const target of ["chrome", "firefox"] as const) {
+for (const target of ["chrome", "firefox", "safari"] as const) {
   test(`Markdown It packages the ${target} background script, popup, isolated script and icons`, async () => {
     using temp = mkdtempDisposableSync(join(tmpdir(), "lapel-markdown-"))
     const outdir = join(temp.path, "dist")
@@ -98,7 +124,7 @@ for (const target of ["chrome", "firefox"] as const) {
       expect(manifest).not.toHaveProperty("browser_specific_settings")
       expect(popup).toContain("chrome://extensions/shortcuts")
       expect(popup).not.toContain("openShortcutSettings")
-    } else {
+    } else if (target === "firefox") {
       expect(manifest.background).toEqual({ scripts: ["worker.js"] })
       expect(manifest).toMatchObject({
         browser_specific_settings: {
@@ -111,6 +137,12 @@ for (const target of ["chrome", "firefox"] as const) {
       })
       expect(manifest).not.toHaveProperty("minimum_chrome_version")
       expect(popup).toContain("openShortcutSettings")
+      expect(popup).not.toContain("chrome://extensions/shortcuts")
+    } else {
+      expect(manifest.background).toEqual({ scripts: ["worker.js"], persistent: false })
+      expect(manifest.browser_specific_settings).toEqual({ safari: { strict_min_version: "27.0" } })
+      expect(manifest).not.toHaveProperty("minimum_chrome_version")
+      expect(popup).not.toContain("openShortcutSettings")
       expect(popup).not.toContain("chrome://extensions/shortcuts")
     }
     for (const script of [read("worker.js"), popup, read("content/Page.js")]) {

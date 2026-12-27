@@ -53,16 +53,21 @@ const newTrace = () =>
   ).join("")
 type Detail = Omit<TraceEvent, keyof TraceContext>
 
+export function consoleTrace(nonce = "") {
+  return (event: TraceContext | TraceEvent) =>
+    console.debug(tracePrefix + nonce + JSON.stringify(event))
+}
+
 export function installTrace(
   context: TraceContext,
   commands: readonly string[] = [],
   logService?: typeof MessageLog.MessageLog,
-  nonce = "",
+  output = consoleTrace(),
 ) {
   const active = new Map<string, string>()
   const send = (event: TraceContext | TraceEvent) => {
     try {
-      console.debug(tracePrefix + nonce + JSON.stringify(event))
+      output(event)
     } catch {
       // Losing a dev observation must not turn a completed write into a failure.
     }

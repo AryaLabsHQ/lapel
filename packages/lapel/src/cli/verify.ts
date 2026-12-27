@@ -25,6 +25,7 @@ import {
 import { assess, receiptGrade, receiptStatus, requirements, type Status } from "./proof.ts"
 import { Diagnostic, firefoxNativeSetup, safariSetup } from "./protocol.ts"
 import { digest, sourceRevision } from "./revision.ts"
+import { safariNativeSetup } from "./safari/fixture.ts"
 import { runTests, type TestReceipt } from "./tests.ts"
 
 const nextStep = {
@@ -151,7 +152,11 @@ const chromeSetup =
   "Run lapel verify --clean --json on isolated Linux with Xvfb, xauth, xdotool, xclip and Playwright Chromium installed."
 
 export async function verify(entry: string, { base, target, plan: planOnly }: VerifyOptions) {
-  const nativeSetup = target === "firefox" ? firefoxNativeSetup : chromeSetup
+  const nativeSetup = {
+    chrome: chromeSetup,
+    firefox: firefoxNativeSetup,
+    safari: safariNativeSetup,
+  }[target]
   const root = dirname(entry)
   const revision = sourceRevision(entry)
   const checks: Partial<Record<Check, Outcome>> = {
@@ -292,7 +297,7 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
         const { id, layer } = first
         // A missing display blocks this fixture alone. Preserve earlier failures
         // and let later groups contribute their own receipts and evidence.
-        const blocked = target === "firefox" && layer === "toolbar" && !session.native
+        const blocked = target !== "chrome" && layer === "toolbar" && !session.native
         const receipt: TestReceipt = blocked
           ? {
               id,
@@ -359,6 +364,9 @@ export async function verify(entry: string, { base, target, plan: planOnly }: Ve
         }
         if (!stale) saveBaseline(entry, target, catalog)
       }
+      // Leaving this block disposes the browser. A teardown failure belongs
+      // to the driver, even after a successful catalog refresh.
+      phase = target
     }
   } catch (error) {
     const code = error instanceof Diagnostic ? error.fields.code : undefined

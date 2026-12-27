@@ -45,6 +45,7 @@ async function bundle(
   nonce?: string,
   scriptId?: string,
   commands: readonly string[] = [],
+  relayContent = true,
 ) {
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
@@ -53,11 +54,18 @@ async function bundle(
     host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
   if (revision !== undefined) {
     if (!Schema.is(Revision)(revision)) throw new Error("Expected a SHA-256 development revision")
+    const safari = target === "safari" && !!nonce
+    const output = safari
+      ? host === "content"
+        ? "safariContentTrace"
+        : `safariTrace(${JSON.stringify(nonce)},${relayContent})`
+      : `consoleTrace(${JSON.stringify(nonce)})`
     source = `
-      import {installTrace} from "../browser/trace.ts"
+      import {installTrace, consoleTrace} from "../browser/trace.ts"
+      ${safari ? 'import {safariTrace, safariContentTrace} from "../browser/safari-trace.ts"' : ""}
       ${host === "popup" ? 'import { MessageLog } from "effect/ui"' : ""}
       globalThis.__LAPEL_DEV_REVISION__=${JSON.stringify(revision)}
-      globalThis.__LAPEL_TRACE__=installTrace(${JSON.stringify({ host, revision })},${JSON.stringify(commands)},${host === "popup" ? "MessageLog.MessageLog" : "undefined"},${JSON.stringify(nonce)})
+      globalThis.__LAPEL_TRACE__=installTrace(${JSON.stringify({ host, revision })},${JSON.stringify(commands)},${host === "popup" ? "MessageLog.MessageLog" : "undefined"},${output})
       ${source}
     `
   }
@@ -155,6 +163,7 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
       nonce,
       undefined,
       graph.bindings.filter((edge) => edge.operation === "command").map((edge) => edge.to),
+      !workerFile,
     )
     files.set(
       "popup.html",
