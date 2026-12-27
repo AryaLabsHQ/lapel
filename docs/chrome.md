@@ -161,7 +161,7 @@ export default Reader.implement({
 
 Setup must finish synchronously. Fork ongoing work with `Effect.forkScoped` and return one handler per declared action. Returning `null` closes the scope without listening in that document. `Chrome.context` treats an unavailable incognito flag as private. In callbacks and after awaits, check `context.active()` before using the runtime. Detecting revocation closes the script scope.
 
-This example expects the article at `document_idle` and when the history event arrives. A dynamic site may render later. Observe its article container if needed. At `document_start` even the body may be missing. For a script without actions, use `{ uses, run }` with a void result, a setup Effect, or a [shadow mount](#mount-effect-ui-on-the-page).
+This example expects the article at `document_idle` and when the history event arrives. A dynamic site may render later. Observe its article container if needed. At `document_start` even the body may be missing. For a script without actions, use `{ uses, run }` with a void result or a setup Effect. For a [shadow mount](#mount-effect-ui-on-the-page), declare a separate `Chrome.Overlay`.
 
 ## Mount the popup
 
@@ -284,7 +284,7 @@ export default Overlay.implement({
 
 Lapel waits for the body, attaches the host and mounts Effect UI without updating the page head. Import each stylesheet as text. Viewport mounts let clicks through by default. Set `pointer-events: auto` on interactive controls.
 
-The shadow root is closed by default. With `mode: "open"`, page scripts can use `host.shadowRoot` to read rendered text, change controls and trigger clicks. Even with a closed root, the page can remove the host. Keep authorization checks in the worker.
+The shadow root is closed by default. With `mode: "open"`, page scripts can use `host.shadowRoot` to read rendered text, change controls and trigger clicks. Even with a closed root, the page can remove the host and observe keystrokes. Collect sensitive input in the extension popup and keep authorization checks in the worker.
 
 A replacement under the same script ID, host removal or runtime revocation tears down the mount, subscriptions and commands. A same-document navigation can leave the widget mounted.
 

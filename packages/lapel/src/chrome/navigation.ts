@@ -65,8 +65,15 @@ function observe(active: () => boolean, observer: Observer) {
     const marked = speculative && !speculative.aborted
     speculative = undefined
     if (pending) return clearPending()
-    if (!marked) observer.intent?.(url)
-    if (!signal.aborted && active()) observer.before?.(url)
+    try {
+      if (!marked) observer.intent?.(url)
+      if (!signal.aborted && active()) observer.before?.(url)
+    } catch (error) {
+      // Polling can discover the change inside settle. The URL is already
+      // recorded, so schedule only the resume and surface the callback defect.
+      schedule()
+      throw error
+    }
   }
   const settle = () => {
     task = undefined
@@ -86,37 +93,39 @@ function observe(active: () => boolean, observer: Observer) {
   }
   const finish = (event: Event) => {
     if (signal.aborted || !active()) return
+    schedule()
     observeUrl()
+    // A successful redirect can commit the original URL. A state-only edit
+    // also fires currententrychange but does not complete a pending move.
     if (pending && event.isTrusted && event.type !== "currententrychange") {
       clearPending()
       changed = true
     }
-    schedule()
   }
   const navigate = (event: NavigateEvent) => {
     if (!event.isTrusted || event.defaultPrevented || event.downloadRequest != null || !active())
       return
     const destination = event.destination.url
     if (destination === window.location.href) return
-    observer.intent?.(destination)
-    if (signal.aborted || !active()) return
     schedule()
     // For a 204 or attachment Chromium emits no terminal event. Only pause
     // these requests if the page intercepts the link and actually changes URL.
     if (!event.destination.sameDocument) {
       speculative = event.signal
-      return
+    } else {
+      speculative = undefined
+      clearPending()
+      pending = event
+      event.signal.addEventListener("abort", schedule, { once: true, signal })
     }
-    speculative = undefined
-    clearPending()
-    pending = event
-    event.signal.addEventListener("abort", schedule, { once: true, signal })
-    observer.before?.(destination)
+    observer.intent?.(destination)
+    if (pending === event && !signal.aborted && active()) observer.before?.(destination)
   }
 
   const navigation = window.navigation
   navigation?.addEventListener("navigate", navigate, options)
   navigation?.addEventListener("currententrychange", finish, options)
+  navigation?.addEventListener("navigatesuccess", finish, options)
   navigation?.addEventListener("navigateerror", finish, options)
   window.addEventListener("popstate", schedule, options)
   window.addEventListener("hashchange", schedule, options)

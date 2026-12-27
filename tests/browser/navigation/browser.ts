@@ -92,6 +92,19 @@ await page.evaluate(() => {
 })
 assert.equal(page.url(), `${origin}/profile`)
 assert.equal(await events(), "intent:/profile before:/profile after:/profile")
+await page.evaluate(async () => {
+  navigation.addEventListener(
+    "navigate",
+    (event) =>
+      event.intercept({
+        precommitHandler: async (controller) => controller.redirect(location.href),
+      }),
+    { once: true },
+  )
+  await navigation.navigate("#redirect").finished
+})
+assert.equal(page.url(), `${origin}/profile`)
+assert.equal(await events(), "intent:/profile before:/profile after:/profile")
 console.log(
-  `Chromium ${context.browser()?.version()} verified no-op responses, intercepted links and History API navigation`,
+  `Chromium ${context.browser()?.version()} verified no-op responses, intercepted links, History API navigation and precommit redirects`,
 )

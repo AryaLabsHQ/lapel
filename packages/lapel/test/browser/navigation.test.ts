@@ -35,7 +35,14 @@ const first = "https://example.test/first"
 const second = "https://example.test/second"
 const third = "https://example.test/third"
 
-function page(options: { legacy?: boolean; stream?: boolean; private?: boolean } = {}) {
+function page(
+  options: {
+    legacy?: boolean
+    stream?: boolean
+    private?: boolean
+    fail?: "intent" | "before"
+  } = {},
+) {
   vi.useFakeTimers()
   const location = { href: first }
   const target = events()
@@ -68,8 +75,14 @@ function page(options: { legacy?: boolean; stream?: boolean; private?: boolean }
         client = api.context
         yield* Effect.addFinalizer(() => Effect.sync(() => changes.push("closed")))
         yield* api.navigation.watch({
-          intent: (url) => intents.push(`${location.href} to ${url}`),
-          before: (url) => changes.push(`before ${url} at ${location.href}`),
+          intent: (url) => {
+            intents.push(`${location.href} to ${url}`)
+            if (options.fail === "intent") throw new Error("snapshot failed")
+          },
+          before: (url) => {
+            changes.push(`before ${url} at ${location.href}`)
+            if (options.fail === "before") throw new Error("pause failed")
+          },
           after: (url) => changes.push(`after ${url}`),
         })
         if (options.stream) {
@@ -127,6 +140,43 @@ test("a canceled move restores the old reader without publishing a speculative U
   attempt.abort()
   vi.advanceTimersByTime(1)
   expect(changes).toEqual([`before ${second} at ${first}`, `after ${first}`])
+})
+
+test("a successful redirect to the original URL resumes only after trusted completion", () => {
+  const { navigate, changes, history } = page()
+  navigate(second)
+  history.emit("currententrychange")
+  history.emit("navigatesuccess", { isTrusted: false })
+  vi.advanceTimersByTime(1)
+  expect(changes).toEqual([`before ${second} at ${first}`])
+  history.emit("navigatesuccess")
+  vi.advanceTimersByTime(1)
+  expect(changes).toEqual([`before ${second} at ${first}`, `after ${first}`])
+})
+
+test("a snapshot defect surfaces once and cannot cancel the commit check", () => {
+  const { navigate, changes, intents, location } = page({ fail: "intent" })
+  expect(() => navigate(second)).toThrow("snapshot failed")
+  location.href = second
+  vi.advanceTimersByTime(1)
+  expect(intents).toEqual([`${first} to ${second}`])
+  expect(changes).toEqual([`after ${second}`])
+})
+
+test("an observed change still resumes after a pause defect", () => {
+  const { changes, history, location } = page({ fail: "before" })
+  location.href = second
+  expect(() => history.emit("currententrychange")).toThrow("pause failed")
+  vi.advanceTimersByTime(1)
+  expect(changes).toEqual([`before ${second} at ${second}`, `after ${second}`])
+})
+
+test("polling reports a pause defect without losing the deferred resume", () => {
+  const { changes, location } = page({ legacy: true, fail: "before" })
+  location.href = second
+  expect(() => vi.advanceTimersByTime(1002)).toThrow("pause failed")
+  vi.advanceTimersByTime(2)
+  expect(changes).toEqual([`before ${second} at ${second}`, `after ${second}`])
 })
 
 test("a state-only update cannot release a slow same-document navigation", () => {
