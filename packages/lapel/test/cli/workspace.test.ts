@@ -302,6 +302,34 @@ test("workspace imports track CSS, local aliases and the current package config 
   expect(sourceRevision(entry)).not.toBe(after.revision)
 })
 
+test("overlapping workspace aliases track every candidate including Bun's more specific browser input", async () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "workspace-"))
+  const { entry, shared } = project(temp.path)
+  writeFileSync(entry, 'import label from "@fixture/shared"; console.log(label)')
+  writeFileSync(join(shared, "resource.ts"), 'export { default } from "@/ui/button"')
+  writeFileSync(
+    join(shared, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: { paths: { "@/*": ["./src/*"], "@/ui/*": ["./ui/*"] } },
+    }),
+  )
+  const folders = ["src/ui", "ui"]
+  for (const folder of folders) {
+    mkdirSync(join(shared, folder), { recursive: true })
+    writeFileSync(join(shared, folder, "button.ts"), `export default "${folder}-button"`)
+  }
+  const build = await Bun.build({ entrypoints: [entry], target: "browser" })
+  expect(await build.outputs[0]?.text()).toContain('"ui-button"')
+  for (const folder of folders) {
+    const before = snapshot(entry)
+    expect(before.importers[`../../packages/shared/${folder}/button.ts`]).toEqual([
+      "../../packages/shared/resource.ts",
+    ])
+    appendFileSync(join(shared, folder, "button.ts"), "\n// edited")
+    expect(sourceRevision(entry)).not.toBe(before.revision)
+  }
+})
+
 test("Git verification still rejects paths outside declared packages", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "workspace-"))
   const { entry } = project(temp.path)

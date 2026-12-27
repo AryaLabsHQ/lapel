@@ -57,7 +57,7 @@ export function sources(plan: Plan, entry: string) {
       // A binding can close over a sibling handler just like an inline run
       // or authorization policy. The plan includes nested bindings too.
       function separateBinding(id: string) {
-        if (!id.startsWith("Binding/")) return true
+        if (!id.startsWith("Binding/") && !id.startsWith("ContentUI/")) return true
         const binding = locations.get(owners?.get(id))
         return binding !== undefined && binding.file !== entryFile
       }

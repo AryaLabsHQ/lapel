@@ -101,12 +101,12 @@ export function impact(
   })
   // A file can declare a binding and also export a helper for unrelated callers.
   // Walk both import graphs before following resource edges, including removed links.
-  function importers(files: string[]) {
+  function importers(files: string[], scope: "resources" | "tests" = "resources") {
     const paths = new Set(files)
     for (const file of paths) {
       for (const graph of graphs) {
         if (!Object.hasOwn(graph.importers, file)) continue
-        const hosts = graph.hosts.get(file)
+        const hosts = scope === "resources" ? graph.hosts.get(file) : undefined
         for (const parent of graph.importers[file] ?? []) if (!hosts?.has(parent)) paths.add(parent)
       }
     }
@@ -161,6 +161,13 @@ export function impact(
     }
   }
   for (const id of ids) for (const caller of callers.get(id) ?? []) ids.add(caller)
+  // A test registered against one operation can exercise its siblings through
+  // a host fixture. Follow imports through the host for tests only, without
+  // treating the host, extension entry or other callers as edited.
+  if (tests.length && graphs.some(({ hosts }) => hosts.size)) {
+    const testPaths = importers(changed, "tests")
+    for (const test of tests) if (testPaths.has(test.file)) ids.add(test.id)
+  }
   // Rerun an existing action when a shortcut or menu starts targeting it.
   // Do this after traversing callers so unrelated triggers stay out of the result.
   const actions = new Set(

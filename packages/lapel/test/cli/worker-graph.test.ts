@@ -280,6 +280,135 @@ test("an inline authorization policy can depend on a sibling handler", async () 
   })
 }, 20_000)
 
+test("isolated handler edits reach tests importing the host without selecting all its entries", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = project(dir.path)
+  appendFileSync(entry, '\nimport "./worker.ts"\n')
+  writeFileSync(
+    join(dir.path, "host.ts"),
+    `
+    import * as Test from "@lapeljs/core/browser/testing"
+    import { Capture } from "./resources.ts"
+    import worker from "./worker.ts"
+    export const host = Test.workerHost(Capture, worker)
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "status.case.ts"),
+    `
+    import { worker } from "@lapeljs/core/testing"
+    import { Effect } from "effect"
+    import { Capture } from "./resources.ts"
+    import { host } from "./host.ts"
+    export default worker("Capture/Status", import.meta.url, Effect.gen(function* () {
+      yield* host.setup
+      yield* host.call(Capture.Pause, { enabled: false })
+      yield* host.call(Capture.Status)
+    }))
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "unrelated.ts"),
+    `
+    import { worker } from "@lapeljs/core/testing"
+    import { Effect } from "effect"
+    export default worker("Capture/Visit", import.meta.url, Effect.void)
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "lapel.tests.ts"),
+    `
+    import status from "./status.case.ts"
+    import visit from "./unrelated.ts"
+    export default [status, visit]
+  `,
+  )
+  const check = () => projectReport("check", entry, "changed")
+  expect(await check()).toMatchObject({ ok: true })
+  const base = { ref: "HEAD", commit: "1".repeat(40), ...snapshot(entry) }
+  saveBaseline(entry, "chrome", await loadInspection(entry, "chrome"))
+  appendFileSync(join(dir.path, "pause.ts"), "\n// change pause\n")
+  const delta = {
+    changed: ["pause.ts"],
+    affected: {
+      ids: ["Capture", "Capture/Pause", "Capture/Status", "Panel", "Panel/Pause"],
+      tests: [{ id: "Capture/Status", layer: "worker", file: "status.case.ts" }],
+    },
+  }
+  expect(await check()).toMatchObject(delta)
+  const plan = selectChanges(entry, "chrome", await loadInspection(entry, "chrome"), base)
+  expect(plan).toMatchObject(delta)
+  expect(plan.affected.ids).not.toContain("Capture/Visit")
+}, 20_000)
+
+test("a local ContentUI binding can capture a sibling overlay command", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = join(dir.path, "extension.ts")
+  writeFileSync(
+    entry,
+    `
+    import { Extension } from "@lapeljs/core"
+    import * as Chrome from "@lapeljs/core/chrome"
+    export const Notes = Chrome.Overlay("Notes", {
+      entry: "./notes.ts", injection: "automatic", world: "isolated",
+      matches: ["https://example.test/*"], runAt: "document_start",
+    })
+    export default Extension.make("App", { name: "App", version: "1" }, Notes)
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "save.ts"),
+    `
+    import { Effect } from "effect"
+    export const save = () => Effect.succeed({ _tag: "Done" })
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "show.ts"),
+    `
+    import { Effect } from "effect"
+    export const show = ({ notice }) => notice().pipe(Effect.as({ _tag: "Done" }))
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "notes.ts"),
+    `
+    import { ContentUI } from "@lapeljs/core/browser"
+    import { Effect, Schema } from "effect"
+    import { UiSchema } from "effect/ui"
+    import { Html } from "effect/ui/html"
+    import { Notes } from "./extension.ts"
+    import { save } from "./save.ts"
+    import { show } from "./show.ts"
+    const notice = ContentUI("Notice", {
+      uses: {}, run: (_, session) => save().pipe(Effect.andThen(Effect.sync(session.ready))),
+    })
+    const M = UiSchema.TaggedEnum({ Done: {} })
+    const commands = Notes.commands(M, {
+      Save: { uses: {}, run: save },
+      Show: { uses: { notice: notice.start }, run: show },
+    }, { onDefect: () => M.Done() })
+    const component = Html.component({
+      name: "Notes", model: Schema.Struct({}), message: M,
+    }).make({
+      init: ($) => $.set({}).run(commands.Show.make()),
+      update: { Done: ($) => $.model },
+      view: (h) => h.p("Notes"),
+    })
+    export default Notes.implement({
+      commands, component, mount: { type: "shadow", host: "note-overlay", root: "notes" },
+    })
+  `,
+  )
+  const check = () => projectReport("check", entry, "changed")
+  expect(await check()).toMatchObject({ ok: true })
+  appendFileSync(join(dir.path, "save.ts"), "\n// save changed\n")
+  expect(await check()).toMatchObject({
+    changed: ["save.ts"],
+    affected: { ids: expect.arrayContaining(["Notes/Show", "Notes/Save"]) },
+  })
+}, 20_000)
+
 for (const nested of [false, true]) {
   test(`a ${nested ? "nested" : "direct"} binding can capture a sibling handler`, async () => {
     using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))

@@ -180,11 +180,13 @@ function members(root: string, patterns: unknown[], project: string) {
         const { compiler } = owner
         if (compiler && !specifier.startsWith(".")) {
           const base = typeof compiler.baseUrl === "string" ? compiler.baseUrl : "."
-          const routes = mappedPaths(compiler.paths, specifier)
-          for (const route of routes) {
+          // A later, more specific alias can win in the browser bundle.
+          let matched = false
+          for (const route of mappedPaths(compiler.paths, specifier)) {
             const file = resolveModule(resolve(owner.dir, base, route), owner.dir)
-            if (file && add(file, member(file))) return
+            if (file && add(file, member(file))) matched = true
           }
+          if (matched) return
         }
       }
 
