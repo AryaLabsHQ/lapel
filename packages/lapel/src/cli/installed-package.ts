@@ -26,14 +26,32 @@ interface Version {
   readonly targetId?: string
 }
 
-async function observe<A>(read: () => A) {
-  const deadline = performance.now() + 4000
-  do {
+// The session's permanent listener updates the snapshot before each check.
+// Check immediately too: Chrome can emit the transition before its command replies.
+async function observe<A>(
+  session: CDPSession,
+  read: () => A,
+  event:
+    | "ServiceWorker.workerVersionUpdated"
+    | "Target.receivedMessageFromTarget" = "ServiceWorker.workerVersionUpdated",
+) {
+  const result = Promise.withResolvers<NonNullable<A>>()
+  const check = () => {
     const value = read()
-    if (value) return value
-    await Bun.sleep(20)
-  } while (performance.now() < deadline)
-  throw new Error("Could not confirm extension worker transition")
+    if (value) result.resolve(value)
+  }
+  const timer = setTimeout(
+    () => result.reject(new Error("Could not confirm extension worker transition")),
+    4000,
+  )
+  session.on(event, check)
+  try {
+    check()
+    return await result.promise
+  } finally {
+    session.off(event, check)
+    clearTimeout(timer)
+  }
 }
 
 async function manifest(root: string, upgrade: boolean) {
@@ -71,7 +89,7 @@ async function verifyScript(cdp: CDPSession, targetId: string, url: string, hash
       sessionId,
       message: JSON.stringify({ id: 1, method: "Debugger.enable" }),
     })
-    await observe(() => matched)
+    await observe(cdp, () => matched, "Target.receivedMessageFromTarget")
   } finally {
     cdp.off("Target.receivedMessageFromTarget", receive)
     await cdp.send("Target.detachFromTarget", { sessionId })
@@ -122,12 +140,13 @@ export async function installedPackage(
     })
     const lifecycle = await context.newCDPSession(page)
     const versions = new Map<string, Version>()
-    let cold: "stopped" | "triggered" | "running" | "interrupted" | undefined
+    let cold: "stopping" | "stopped" | "triggered" | "running" | "interrupted" | undefined
     let active: Version | undefined
     lifecycle.on("ServiceWorker.workerVersionUpdated", ({ versions: changes }) => {
       for (const version of changes) {
         versions.set(version.versionId, version)
         if (active?.versionId !== version.versionId) continue
+        if (cold === "stopping" && version.runningStatus === "stopped") cold = "stopped"
         if (cold === "stopped" && version.runningStatus !== "stopped") cold = "interrupted"
         if (
           cold === "triggered" &&
@@ -153,7 +172,16 @@ export async function installedPackage(
       await enabled(cdp, root, id, pkg.version)
       if (pkg.worker) {
         const url = `chrome-extension://${id}/${pkg.worker.file}`
-        const worker = await observe(() =>
+        // An old target can remain visible while Chrome retires its registration.
+        // Prove retirement before checking that only the replacement is live.
+        if (active) {
+          const old = active.versionId
+          await observe(lifecycle, () => {
+            const prior = versions.get(old)
+            return prior?.status === "redundant" && prior.runningStatus === "stopped"
+          })
+        }
+        const worker = await observe(lifecycle, () =>
           [...versions.values()].find(
             (v) =>
               v.scriptURL === url &&
@@ -172,15 +200,11 @@ export async function installedPackage(
           live[0]?.url !== url
         )
           throw new Error("Expected a fresh worker target")
-        if (active) {
-          const old = active.versionId
-          await observe(() => {
-            const prior = versions.get(old)
-            return prior?.status === "redundant" && prior.runningStatus === "stopped"
-          })
-        }
         await verifyScript(cdp, worker.targetId, url, pkg.worker.hash)
+        if (active && cold !== "stopped")
+          throw new Error("Previous worker restarted during replacement")
         active = worker
+        cold = undefined
       }
       return id
     }
@@ -191,8 +215,11 @@ export async function installedPackage(
       if (cold || !active || versions.get(active.versionId)?.runningStatus !== "running")
         throw new Error("Expected a running extension worker")
       const { versionId } = active
+      // Latch even a brief stop followed by a restart in the same event batch.
+      cold = "stopping"
       await lifecycle.send("ServiceWorker.stopWorker", { versionId })
-      await observe(() => versions.get(versionId)?.runningStatus === "stopped")
+      const state = await observe(lifecycle, () => cold !== "stopping" && cold)
+      if (state !== "stopped") throw new Error("Worker restarted during termination")
     }
 
     return {
@@ -215,10 +242,7 @@ export async function installedPackage(
         if (!previous || prior) throw new Error("No completed upgrade")
         await enabled(cdp, root, id, current.version)
       },
-      async terminate() {
-        await stop()
-        cold = "stopped"
-      },
+      terminate: stop,
       async beforeTrigger() {
         if (!cold) return
         // A queued event can immediately restart a stopped worker. Keep watching
@@ -241,6 +265,7 @@ export async function installedPackage(
         // for the exact stopped version can satisfy this observation.
         const { versionId } = active
         await observe(
+          lifecycle,
           () => cold === "running" && versions.get(versionId)?.runningStatus === "running",
         )
         cold = undefined

@@ -27,11 +27,16 @@ function run(args: string[], exit = 0, env: Record<string, string> = {}) {
     for (const value of [
       "prior-item",
       "PRIVATE_NO_QUEUE",
+      "PRIVATE_DUPLICATE",
+      "clicked-item",
+      "queueViewed",
+      "#collect",
       "ignored-item",
       "new-item",
       "hiddenAccount",
       "account-id",
       "Private article",
+      "Private shadow",
       "data-collector",
       "Pending items",
       "/read/article",
@@ -67,10 +72,26 @@ const byOp = (op: string) =>
   selected.scenarios[0].steps
     .filter((step: { op: string }) => step.op === op)
     .map((step: { changed?: boolean }) => step.changed)
-// A static paragraph and an already-paused queue are valid assertions, but
-// neither demonstrates a script outcome. The added marker and queue item do.
-assert.deepEqual(byOp("page.expectAttached"), [false, true])
-assert.deepEqual(byOp("storage.expectRaw"), [true, false, true])
+// Both selectors for the shadow paragraph and the ordinary paragraph match
+// fixture content. Only the added marker demonstrates a DOM change.
+assert.deepEqual(byOp("page.expectAttached"), [false, false, false, true])
+assert.deepEqual(byOp("storage.expectRaw"), [true, false, true, true, true])
+const steps = selected.scenarios[0].steps
+assert.deepEqual(
+  steps
+    .filter(({ op }: { op: string }) => op === "page.expectAction")
+    .map(({ reply }: { reply: string }) => reply),
+  ["success", "success", "failure"],
+)
+for (const [op, mechanism] of [
+  ["popup.click", "fixture"],
+  ["page.click", "playwright"],
+]) {
+  const index = steps.findIndex((step: { op: string }) => step.op === op)
+  assert.equal(steps[index]?.mechanism, mechanism)
+  assert.equal(steps[index + 1].op, "storage.expectRaw")
+  assert.equal(steps[index + 1].changed, true)
+}
 assert.deepEqual(
   selected.scenarios[0].steps.slice(0, 8).map(({ op }: { op: string }) => op),
   [

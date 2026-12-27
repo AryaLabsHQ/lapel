@@ -14,7 +14,12 @@ export const Capture = Chrome.Worker("Capture", {
   entry: "./worker.ts",
   permissions: { webNavigation: "Observe the neutral wake page" },
   actions: {
-    Add: Action.make({ from: [Reader], payload: Schema.String, success: Schema.Int }),
+    Add: Action.make({
+      from: [Reader],
+      payload: Schema.String,
+      success: Schema.Int,
+      error: Schema.Literal("PRIVATE_DUPLICATE"),
+    }),
     Resume: Action.make({ from: [Panel], success: Schema.Boolean, error: Schema.String }),
   },
 })

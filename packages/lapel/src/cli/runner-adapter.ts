@@ -1,14 +1,14 @@
 import { statSync } from "node:fs"
 import { isAbsolute } from "node:path"
 import type { Inspection, VerificationPlan } from "./change-select.ts"
-import { Diagnostic } from "./protocol.ts"
+import { Diagnostic, installationIssue } from "./protocol.ts"
 import { digest } from "./revision.ts"
 import { decodeRunnerReply, type RunnerJob } from "./runner-protocol.ts"
 import type { RunnerInputs } from "./verify-inputs.ts"
 
 export const jobLimit = 64 * 1024
 export const replyLimit = 1024 * 1024
-const deadline = 180_000
+export const runnerDeadlineMs = 180_000
 
 export async function readMessage(
   stream: ReadableStream<Uint8Array>,
@@ -74,7 +74,7 @@ async function exchange(
   const controller = new AbortController()
   const interrupted = Promise.withResolvers<never>()
   const cancel = () => interrupted.reject(invalid)
-  const timer = setTimeout(cancel, deadline)
+  const timer = setTimeout(cancel, runnerDeadlineMs)
   signal?.addEventListener("abort", cancel, { once: true })
   try {
     // Bound both process lifetime and pipe lifetime. A surviving descendant
@@ -159,6 +159,8 @@ export async function runAdapter(
   }
   const reply = await exchange(adapter, job, catalog, plan, signal)
   if (reply.status === "executed") return reply
+  if (reply.status === "blocked" && reply.code === "LAPEL_INSTALLATION_OFFLINE")
+    throw new Diagnostic({ ...installationIssue(reply.code), target: job.target })
   if (reply.status === "stale")
     throw new Diagnostic({
       code: "VerifyRunnerMismatch",

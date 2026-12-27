@@ -40,6 +40,7 @@ export const TestReceipt = Schema.Struct({
 export type TestReceipt = typeof TestReceipt.Type
 
 interface Selection {
+  readonly nextDeadline?: () => number
   readonly nodes?: typeof Catalog.Type.nodes
   readonly group?: boolean
   readonly outdir?: string
@@ -74,7 +75,8 @@ async function catalog(
   scenario?: {
     name: string
     installed: boolean
-    execute: (step: BrowserStep) => Promise<boolean>
+    timeout: number
+    execute: (step: BrowserStep, active: () => boolean) => Promise<boolean>
   },
 ) {
   const path = resolve(dirname(entry), "lapel.tests.ts")
@@ -93,7 +95,7 @@ async function catalog(
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
-      timeout: scenario?.installed ? 90_000 : 30_000,
+      timeout: scenario?.timeout ?? 30_000,
       killSignal: "SIGKILL",
       ipc(message, child) {
         if (selection?.tests && !ready && message === "ready") {
@@ -118,14 +120,14 @@ async function catalog(
             return
           }
           pending = scenario
-            .execute(request.value.step)
+            .execute(request.value.step, () => !invalid)
             .then((success) => {
               pending = undefined
               if (!invalid) child.send(success)
             })
             .catch(() => {
               invalid = true
-              child.kill()
+              if (child.exitCode === null && child.signalCode === null) child.kill()
             })
         } else {
           if (pending) invalid = true
@@ -135,6 +137,12 @@ async function catalog(
     },
   )
   const code = await child.exited
+  // An isolated case may have died while awaiting a browser operation. Let
+  // its private driver dispose the profile instead of waiting on a dead peer.
+  if (pending && scenario?.installed) {
+    invalid = true
+    throw invalidCatalog()
+  }
   await pending
   if (code !== 0 || invalid || messages.length !== 1) {
     throw invalidCatalog()
@@ -227,6 +235,7 @@ async function runScenario(
   const { name, uses } = ref
   if (!name || !uses) throw invalidCatalog()
   const installed = !!ref.installation
+  const deadline = selection.nextDeadline?.()
   const steps: (typeof Observation.Type)[] = []
   // WebDriver in Safari can install the build, but it cannot trigger an
   // extension action. Never grade its page commands as native input.
@@ -237,15 +246,21 @@ async function runScenario(
   let failedStep: string | undefined
   let blocked = false
   const detail: { previousSha256?: string } = {}
+  const timeout = () =>
+    Math.min(installed ? 90_000 : 30_000, Math.floor((deadline ?? Infinity) - performance.now()))
   try {
+    if (timeout() <= 0) throw invalidCatalog()
     await using driver = await session.scenario(ref, selection.nodes)
+    const remaining = timeout()
+    if (remaining <= 0) throw invalidCatalog()
     const result = await catalog(
       selection.entry,
       { ...selection, id: ref.id },
       {
         name,
         installed,
-        async execute(step) {
+        timeout: remaining,
+        async execute(step, active) {
           if (failedStep) return false
           // A successful effect from a different native input cannot prove this
           // registration. The browser starts each scenario with fresh storage.
@@ -264,19 +279,22 @@ async function runScenario(
             failedStep = step.op
             return false
           }
+          // Keep the outstanding operation for a child that dies mid-step.
+          // A late response during profile disposal cannot earn evidence.
+          failedStep = step.op
           try {
             const result = await driver.step(step)
+            if (!active()) return false
             if (result.mode === "blocked") {
               blocked = true
-              failedStep = step.op
               return false
             }
             steps.push(observed(step, result, session, installed))
             if (step.op === "extension.installPrevious" && ref.installation?.previous)
               detail.previousSha256 = ref.installation.previous.sha256
+            failedStep = undefined
             return true
           } catch {
-            failedStep = step.op
             return false
           }
         },
@@ -307,8 +325,14 @@ async function runScenario(
       const { code } = error.fields
       // Discovery already succeeded. A child that exited or timed out during
       // this case cannot invalidate the results of an independent scenario.
-      if (installed && code === "InvalidTestCatalog")
-        return { name, status: "failed", steps, failedStep: failedStep ?? "effect", ...detail }
+      if (code === "InvalidTestCatalog")
+        return {
+          name,
+          status: "failed",
+          steps: [...steps],
+          failedStep: failedStep ?? "effect",
+          ...detail,
+        }
       if (!installed || steps.length || !Schema.is(InstallationFailure)(code)) throw error
       const status = code === "LAPEL_INSTALLATION_OFFLINE" ? "blocked" : "failed"
       return { name, steps, status, failedStep: "session", code }

@@ -128,9 +128,9 @@ export function validateResources(
           case "Browser.Popup":
             return !!uses?.includes("popup")
           case "Browser.ContentScript":
-            return !!uses?.includes("page") && !!nodes.find((node) => node.id === key)?.automatic
+            return !!nodes.find((node) => node.id === key)?.automatic
           case "Chrome.WorkerAction":
-            return !primary && !!uses?.some((service) => service === "page" || service === "popup")
+            return !primary
           default:
             return false
         }
@@ -156,6 +156,18 @@ export function validateResources(
           message:
             "Installed scenarios require a reachable Chrome worker, automatic script or popup.",
           next: "Check the Chrome target, declared services and covered worker actions or resources. Native input requires a separate scenario.",
+        })
+      // A popup needs an active tab. Worker proof also starts with a document
+      // or its popup, whether it observes a cold wake or a direct action.
+      if (!uses.includes("page") || !installation.origins.length)
+        throw new Diagnostic({
+          code: "LAPEL_INSTALLATION_TARGET",
+          target,
+          phase: "test",
+          source: "lapel.tests.ts",
+          resource: id,
+          message: "Installed browser scenarios require a fixture page and an allowed origin.",
+          next: "Declare BrowserTest.Page in uses and list the fixture's HTTP or HTTPS origin in installation.origins. Call page.open with a URL on that origin.",
         })
       continue
     }

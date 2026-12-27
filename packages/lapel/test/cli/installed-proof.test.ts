@@ -106,6 +106,18 @@ function reject(ref: TestRef, result: Scenario) {
   expect(() => decode(ref, result)).toThrow(/^Invalid verification runner message$/)
 }
 
+test("offline setup advice is specific to installed Chrome jobs", () => {
+  const blocked = { job, status: "blocked", code: "LAPEL_INSTALLATION_OFFLINE" } as const
+  expect(decodeRunnerReply(blocked, job, [fresh], nodes)).toEqual(blocked)
+  expect(() => decodeRunnerReply({ ...blocked, cause: "PRIVATE" }, job, [fresh], nodes)).toThrow()
+  expect(() => decodeRunnerReply(blocked, job, [], nodes)).toThrow()
+  const { installation, ...ordinary } = panelTest
+  expect(installation.network).toBe("offline")
+  expect(() => decodeRunnerReply(blocked, job, [ordinary], nodes)).toThrow()
+  const other = { ...job, target: "firefox" } as const
+  expect(() => decodeRunnerReply({ ...blocked, job: other }, other, [fresh], nodes)).toThrow()
+})
+
 test("only the current package can establish startup, a popup outcome or a covered action", () => {
   const testRef = { ...prior, covers: ["Worker/Read", "Reader"] }
   const passed = scenario(
@@ -604,4 +616,95 @@ test("covering a panel from a worker keeps ordinary popup and command fixture re
       ],
     })
   }
+})
+
+test("a runner keeps a declared failure reply and ordinary popup evidence beside a failed upgrade", () => {
+  const upgradeCase = { ...prior, id: "Panel", name: "Upgrade" }
+  const deniedCase = { ...panelTest, name: "Denied", covers: ["Worker/Write"] }
+  const tests = [upgradeCase, deniedCase, ordinary]
+  const request = { ...job, selection: [0, 1, 2] }
+  const failed = {
+    ...scenario(previous, open, panel, text, close),
+    name: upgradeCase.name,
+    status: "failed",
+    failedStep: "extension.upgrade",
+  } as const
+  const call = { op: direct.op, resource: direct.resource, ...cdp } as const
+  const denial = { ...call, reply: "failure" } as const
+  const denied = { ...scenario(open, panel, text, denial, close), name: deniedCase.name }
+  const regular = { ...scenario(open, panel, text, close), name: ordinary.name }
+  const record = receipt({ ...upgradeCase, entry: "extension.ts", revision }, [false, true, true])
+  const read = (scenarios: readonly unknown[]) =>
+    decodeRunnerReply(
+      {
+        job: request,
+        platform: "linux",
+        status: "executed",
+        browser: { target: "chrome", version: "161.0.1", native: false },
+        receipts: [{ ...record, scenarios }],
+      },
+      request,
+      tests,
+      nodes,
+    )
+  const decoded = read([failed, denied, regular])
+  if (decoded.status !== "executed" || !decoded.receipts[0]) throw new Error("Missing runner group")
+  const result = decoded.receipts[0]
+  expect(result).toMatchObject({
+    attempted: 3,
+    passed: 2,
+    failedCases: [1],
+    scenarios: [failed, denied, regular],
+  })
+  const required = requirements(
+    { nodes },
+    {
+      affected: {
+        ids: ["Panel", "Worker/Write"],
+        actions: ["Worker/Write"],
+        tests,
+        permissions: [],
+      },
+    },
+  )
+  const assessment = assess(
+    required,
+    [{ ...result, status: receiptStatus(result, tests, revision) }],
+    {
+      ...noGaps,
+      unverifiedActions: ["Worker/Write"],
+    },
+  )
+  expect(assessment).toMatchObject({
+    status: "failed",
+    diagnostics: [],
+    evidence: [
+      {
+        id: "Worker/Write",
+        status: "passed",
+        scenario: "Denied",
+        outcome: "popup.expectAction",
+        caller: "Panel",
+        reply: "failure",
+      },
+      { id: "Panel", status: "failed", scenario: "Upgrade", grade: "not-run" },
+      { id: "Panel", status: "passed", scenario: "Denied", outcome: "popup.expectText" },
+      { id: "Panel", status: "passed", scenario: "Ordinary", outcome: "popup.expectText" },
+    ],
+  })
+  expect(JSON.stringify({ decoded, assessment })).not.toContain("https://site.test")
+  for (const scenarios of [
+    [failed, regular, denied],
+    [{ ...failed, previousSha256: revision }, denied, regular],
+    [failed, { ...denied, steps: [open, panel, text, { ...denial, error: "PRIVATE" }] }, regular],
+    [failed, { ...denied, steps: [open, panel, text, call] }, regular],
+    [
+      failed,
+      { ...denied, steps: [open, panel, text, { ...denial, resource: "Worker/Read" }] },
+      regular,
+    ],
+    [failed, { ...denied, steps: [open, panel, { ...text, reply: "failure" }, denial] }, regular],
+    [failed, denied, { ...regular, steps: [open, panel, text, denial] }],
+  ])
+    expect(() => read(scenarios)).toThrow(/^Invalid verification runner message$/)
 })

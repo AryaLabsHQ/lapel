@@ -22,6 +22,7 @@ export default Capture.implement({
             return yield* Effect.die("Missing queue state")
           const items = privateQueue.value
           if (paused.value) return items.length
+          if (items.includes(value)) return yield* Effect.fail("PRIVATE_DUPLICATE" as const)
           yield* write({ privateQueue: [...items, value] }).pipe(Effect.orDie)
           return items.length + 1
         }),

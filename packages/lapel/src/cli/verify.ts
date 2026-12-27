@@ -172,6 +172,7 @@ export async function runGroup(
   session: BrowserSession,
   catalog: Inspection,
   { id, layer }: TestRef,
+  nextDeadline?: () => number,
 ): Promise<TestReceipt> {
   const { revision, tests, target } = catalog
   if (toolbarUnavailable(session, layer))
@@ -195,6 +196,7 @@ export async function runGroup(
     tests,
     nodes: catalog.nodes,
     group: true,
+    ...(nextDeadline && { nextDeadline }),
   })
 }
 

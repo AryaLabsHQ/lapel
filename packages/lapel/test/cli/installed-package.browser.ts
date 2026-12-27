@@ -4,9 +4,11 @@ import { existsSync, mkdtempDisposableSync, writeFileSync } from "node:fs"
 import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { zipSync } from "fflate"
+import { waitFor } from "../../../../tests/browser/runtime-chrome.ts"
 import { launchBrowser } from "../../src/cli/dev/browser.ts"
 import { installedPackage } from "../../src/cli/installed-package.ts"
 import { digest } from "../../src/cli/revision.ts"
+import { openToolbar } from "../../src/cli/test-chrome.ts"
 
 // Run inside the disposable Chromium image with --network none.
 assert.equal(process.platform, "linux")
@@ -31,10 +33,13 @@ function files(
         name: "Installed",
         version,
         permissions: ["storage", "webNavigation"],
+        action: { default_popup: "popup.html" },
         key,
         background: { service_worker: name, type: value === "new" ? "module" : undefined },
       }),
     ),
+    "popup.html": Buffer.from('<script src="popup.js"></script>'),
+    "popup.js": Buffer.from('globalThis.reply = chrome.runtime.sendMessage("version")'),
     [name]: Buffer.from(`
       ${navigation ? "chrome.webNavigation.onCommitted.addListener(() => {})" : ""}
       chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
@@ -145,12 +150,56 @@ for (const file of ["worker.js", "background.js", undefined]) {
   await page.route("https://example.test/", (route) =>
     route.fulfill({ contentType: "text/html", body: "fixture" }),
   )
+  await page.goto("https://example.test/")
+  // This fixture listens only for messages. Its popup sends one at startup.
   await extension.terminate()
   await extension.beforeTrigger()
-  await page.goto("https://example.test/")
+  {
+    await using popup = await openToolbar(page, extension.id)
+    await extension.expectRunning()
+    assert.equal(await popup.evaluate("globalThis.reply"), "new · 日本語 🐦")
+  }
+  console.log("Installed popup message woke the worker and received its reply")
+  await extension.terminate()
+  await extension.beforeTrigger()
+  await page.reload()
   await assert.rejects(extension.expectRunning(), /Could not confirm extension worker transition/)
   await context.close()
   console.log("Navigation without a wake rejected")
+}
+
+{
+  // Hold only the stop acknowledgement. Chrome delivers both the stop and a
+  // message-driven restart before the driver resumes from its command.
+  await using context = await launchBrowser(true)
+  const page = await context.newPage()
+  const connect = context.newCDPSession.bind(context)
+  context.newCDPSession = async (target) => {
+    const session = await connect(target)
+    const send = session.send.bind(session)
+    let status: string | undefined
+    session.on("ServiceWorker.workerVersionUpdated", ({ versions }) => {
+      for (const worker of versions) {
+        if (worker.status === "activated") status = worker.runningStatus
+      }
+    })
+    session.send = async (method, params, options) => {
+      const result = await send(method, params, options)
+      if (method === "ServiceWorker.stopWorker") {
+        await waitFor("worker stop", async () => status === "stopped")
+        const reply = await page.evaluate(() => chrome.runtime.sendMessage("version"))
+        assert.equal(reply, "new · 日本語 🐦")
+        await waitFor("worker restart", async () => status === "running")
+      }
+      return result
+    }
+    return session
+  }
+  await using extension = await installedPackage(context, current, fixture)
+  await page.goto(`chrome-extension://${extension.id}/manifest.json`)
+  await assert.rejects(extension.terminate(), /Worker restarted during termination/)
+  await context.close()
+  console.log("Restart before the stop acknowledgement rejected")
 }
 
 // A manifest key can change Chrome's ID even though the install path is identical.

@@ -63,6 +63,8 @@ A `VerifyRunnerInputs` error means the Lapel package or lockfile could not be re
 
 The exchange accepts one JSON request up to 64 KiB and one JSON reply up to 1 MiB within three minutes. Exit zero means the runner returned a structured result, including a possible failure. A malformed reply, unexpected stdout, nonzero exit or timeout fails verification. Lapel discards stderr and never retries a job or falls back to a local browser.
 
+For a job with installed scenarios, the runner shares the first 150 seconds of its budget among the remaining browser cases, including time already spent preparing the build. It reserves the rest for cleanup and final checks. The scenario process has a 90-second limit for installed cases and a 30-second limit for ordinary ones. A crash or timeout fails that case and preserves completed observations. Look for the outstanding operation in `failedStep`, or `effect` when no step was pending. An expired budget prevents further browser cases from starting. The adapter deadline still applies to the entire exchange, including setup and teardown.
+
 Handle `SIGTERM` in the adapter and release its isolated job before exiting. On interruption or protocol failure Lapel gives the adapter two seconds to shut down before sending `SIGKILL`. Set an independent hard deadline on the worker in case the adapter or coordinator disappears. Inspect the isolated session before repeating an interrupted action.
 
 ## Read a result

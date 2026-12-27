@@ -121,7 +121,13 @@ export async function installedPage(
         (await page.evaluate(
           ({ html, selector }) => {
             try {
-              return !new DOMParser().parseFromString(html, "text/html").querySelector(selector)
+              const fixture = new DOMParser().parseFromString(html, "text/html")
+              // Playwright can match across open shadow roots. DOMParser leaves
+              // their contents inside inert templates, so absence is inconclusive.
+              return (
+                !fixture.querySelector("template[shadowrootmode]") &&
+                !fixture.querySelector(selector)
+              )
             } catch {
               return false
             }

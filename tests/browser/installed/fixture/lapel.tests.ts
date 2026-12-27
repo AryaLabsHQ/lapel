@@ -46,9 +46,16 @@ export default [
         yield* page.open({ url: `${origin}/neutral`, html: "<p>Wake</p>" })
         yield* background.expectRunning()
         yield* storage.expectRaw("woke", [], true)
+        const shadow = yield* page.navigate({
+          url: `${origin}/read/shadow`,
+          html: '<div><template shadowrootmode="open"><p>Private shadow</p></template></div>',
+        })
+        yield* shadow.expectScript(Reader)
+        yield* shadow.expectAttached("p")
+        yield* shadow.expectAttached("div p")
         const article = yield* page.navigate({
           url: `${origin}/read/article`,
-          html: "<p>Private article</p>",
+          html: '<p>Private article</p><button id="collect">Collect article</button>',
         })
         yield* article.expectScript(Reader)
         yield* article.expectAttached("p")
@@ -61,10 +68,18 @@ export default [
         yield* popup.expectText("#root", "Pending items")
         // Leave one declared action unobserved in the negative case.
         if (process.env.LAPEL_FIXTURE_SKIP_RESUME) return yield* popup.close()
+        yield* popup.click("button")
+        yield* storage.expectRaw("queueViewed", [], true)
         yield* popup.expectAction(Capture.Resume, { success: true })
         yield* popup.close()
         yield* article.expectAction(Reader, Capture.Add, { payload: "new-item", success: 2 })
+        yield* article.expectAction(Reader, Capture.Add, {
+          payload: "new-item",
+          error: "PRIVATE_DUPLICATE",
+        })
         yield* storage.expectRaw("privateQueue", [], ["prior-item", "new-item"])
+        yield* article.click("#collect")
+        yield* storage.expectRaw("privateQueue", [], ["prior-item", "new-item", "clicked-item"])
       }),
   }),
   ...(process.env.LAPEL_FIXTURE_SIBLINGS

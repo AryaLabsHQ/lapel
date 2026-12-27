@@ -40,7 +40,11 @@ const Browser = Schema.Struct({
 })
 type Browser = typeof Browser.Type
 const RunnerReply = Schema.Union([
-  Schema.Struct({ job: RunnerJob, status: Schema.Literal("blocked") }),
+  Schema.Struct({
+    job: RunnerJob,
+    status: Schema.Literal("blocked"),
+    code: Schema.optionalKey(Schema.Literal("LAPEL_INSTALLATION_OFFLINE")),
+  }),
   Schema.Struct({
     job: RunnerJob,
     status: Schema.Literal("failed"),
@@ -233,6 +237,12 @@ export function decodeRunnerReply(
     reply.value.status === "failed" &&
     reply.value.code?.startsWith("LAPEL_SAFARI_") &&
     job.target !== "safari"
+  )
+    return invalid()
+  if (
+    reply.value.status === "blocked" &&
+    reply.value.code &&
+    (job.target !== "chrome" || !tests.length || !tests.every((test) => test.installation))
   )
     return invalid()
   if (reply.value.status !== "executed") return reply.value

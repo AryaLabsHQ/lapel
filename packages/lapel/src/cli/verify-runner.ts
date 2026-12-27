@@ -6,7 +6,7 @@ import { needsNative, openBrowser } from "./browser-driver.ts"
 import { loadInspection } from "./change-select.ts"
 import { Diagnostic, type TestRef } from "./protocol.ts"
 import { digest, sourceRevision } from "./revision.ts"
-import { jobLimit, readMessage, replyLimit } from "./runner-adapter.ts"
+import { jobLimit, readMessage, replyLimit, runnerDeadlineMs } from "./runner-adapter.ts"
 import {
   decodeRunnerJob,
   decodeRunnerReply,
@@ -42,7 +42,21 @@ function select(tests: readonly TestRef[], selection: readonly number[]) {
   return selected
 }
 
+// An adapter returns every receipt in one message. Share the remaining time
+// between browser cases and reserve time for cleanup and the final input checks.
+// Local verification has no adapter deadline and keeps normal per-case limits.
+export function scenarioBudget(tests: readonly TestRef[], end: number) {
+  let remaining = tests.filter((test) => test.layer === "browser").length
+  return () => {
+    const now = performance.now()
+    const share = Math.max(0, end - now) / Math.max(1, remaining)
+    remaining--
+    return now + share
+  }
+}
+
 async function execute(entry: string, job: RunnerJob): Promise<RunnerReply> {
+  const finishCasesBy = performance.now() + runnerDeadlineMs - 30_000
   const { target, revision } = job
   const platform = process.platform
   if (platform !== runnerPlatform(target)) return { job, status: "blocked" }
@@ -83,10 +97,13 @@ async function execute(entry: string, job: RunnerJob): Promise<RunnerReply> {
   if (session.target !== target || !session.version) return { job, status: "failed" }
   const browser = { target, version: session.version, native: session.native }
   const receipts: TestReceipt[] = []
+  const nextDeadline = selected.some((test) => test.installation)
+    ? scenarioBudget(selected, finishCasesBy)
+    : undefined
   for (const group of groupTests(selected).values()) {
     const first = group[0]
     if (!first || sourceRevision(entry) !== revision) return stale("revision")
-    const receipt = await runGroup(entry, session, catalog, first)
+    const receipt = await runGroup(entry, session, catalog, first, nextDeadline)
     if (receipt.stale || receipt.revision !== revision) return stale("revision")
     receipts.push(receipt)
   }
@@ -117,11 +134,8 @@ export async function serve(entry: string) {
     const code = error instanceof Diagnostic ? error.fields.code : undefined
     if (code === "LAPEL_SOURCE_CHANGED" || code === "VerifyStale")
       return { job, status: "stale", field: "revision" }
-    if (
-      code === "LAPEL_DRIVER_UNAVAILABLE" ||
-      code === "LAPEL_FIREFOX_DISPLAY" ||
-      code === "LAPEL_INSTALLATION_OFFLINE"
-    )
+    if (code === "LAPEL_INSTALLATION_OFFLINE") return { job, status: "blocked", code }
+    if (code === "LAPEL_DRIVER_UNAVAILABLE" || code === "LAPEL_FIREFOX_DISPLAY")
       return { job, status: "blocked" }
     if (
       code === "VerifyRunnerInputs" ||
