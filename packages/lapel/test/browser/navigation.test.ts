@@ -24,7 +24,8 @@ function events() {
       signal?.addEventListener("abort", () => group.delete(listener))
     },
     emit(name: string, details: object = {}) {
-      for (const listener of listeners.get(name) ?? []) listener({ isTrusted: true, ...details })
+      for (const listener of listeners.get(name) ?? [])
+        listener({ type: name, isTrusted: true, ...details })
     },
     count: () => Array.from(listeners.values()).reduce((n, group) => n + group.size, 0),
   }
@@ -51,6 +52,7 @@ function page(options: { legacy?: boolean; stream?: boolean; private?: boolean }
     clearTimeout,
   })
   const changes: string[] = []
+  const intents: string[] = []
   const urls: string[] = []
   let client: ContentContext | undefined
   const reader = ChromeContentScript("Reader", {
@@ -66,6 +68,7 @@ function page(options: { legacy?: boolean; stream?: boolean; private?: boolean }
         client = api.context
         yield* Effect.addFinalizer(() => Effect.sync(() => changes.push("closed")))
         yield* api.navigation.watch({
+          intent: (url) => intents.push(`${location.href} to ${url}`),
           before: (url) => changes.push(`before ${url} at ${location.href}`),
           after: (url) => changes.push(`after ${url}`),
         })
@@ -86,13 +89,14 @@ function page(options: { legacy?: boolean; stream?: boolean; private?: boolean }
   const navigate = (url: string, trusted = true) => {
     const controller = new AbortController()
     history.emit("navigate", {
-      destination: { url },
+      destination: { url, sameDocument: true },
+      downloadRequest: null,
       signal: controller.signal,
       isTrusted: trusted,
     })
     return controller
   }
-  return { target, history, navigate, runtime, changes, urls, location, client }
+  return { target, history, navigate, runtime, changes, intents, urls, location, client }
 }
 
 test("navigation marks the old document immediately but only reports committed URLs in a later task", async () => {
@@ -125,6 +129,39 @@ test("a canceled move restores the old reader without publishing a speculative U
   expect(changes).toEqual([`before ${second} at ${first}`, `after ${first}`])
 })
 
+test("a state-only update cannot release a slow same-document navigation", () => {
+  const { navigate, changes, history, location } = page()
+  navigate(second)
+  history.emit("currententrychange")
+  vi.advanceTimersByTime(10_000)
+  expect(changes).toEqual([`before ${second} at ${first}`])
+  location.href = second
+  history.emit("currententrychange")
+  vi.advanceTimersByTime(1)
+  expect(changes).toEqual([`before ${second} at ${first}`, `after ${second}`])
+})
+
+test("a cross-document link only pauses on interception and snapshots the old URL once", () => {
+  const { history, location, changes, intents } = page()
+  const event = {
+    destination: { url: second, sameDocument: false },
+    signal: new AbortController().signal,
+  }
+  history.emit("navigate", { ...event, downloadRequest: "" })
+  history.emit("navigate", { ...event, downloadRequest: "file" })
+  expect(intents).toEqual([])
+  history.emit("navigate", { ...event, downloadRequest: null })
+  vi.advanceTimersByTime(30_000)
+  expect(changes).toEqual([])
+  expect(intents).toEqual([`${first} to ${second}`])
+  location.href = second
+  history.emit("currententrychange")
+  expect(changes).toEqual([`before ${second} at ${second}`])
+  vi.advanceTimersByTime(1)
+  expect(changes).toEqual([`before ${second} at ${second}`, `after ${second}`])
+  expect(intents).toHaveLength(1)
+})
+
 test("superseded moves deliver only the final page and ignore a late abort", () => {
   const { changes, navigate, history, location } = page()
   const firstMove = navigate(second)
@@ -153,9 +190,10 @@ test("restoring a frozen page resumes the reader that saw the outgoing navigatio
 })
 
 test("without the Navigation API, detect history edits, hash changes and traversal", () => {
-  const { changes, location, target } = page({ legacy: true })
+  const { changes, location, target, intents } = page({ legacy: true })
   location.href = second
   vi.advanceTimersByTime(1002)
+  expect(intents).toEqual([`${second} to ${second}`])
   location.href = `${second}#post`
   target.emit("hashchange")
   vi.advanceTimersByTime(1)

@@ -58,7 +58,10 @@ export function contentSetup(setup: Startup, scope: Scope.Closeable): Startup {
   // Chrome leaves the old isolated world alive on extension reload without
   // notifying it. A frozen document resumes its timers only on restoration.
   return Effect.gen(function* () {
-    yield* Effect.provideService(setup, ContentLifetime, { active, close: stop })
+    const page: Document & { readonly prerendering?: boolean } = globalThis.document
+    const pending = page?.prerendering === true
+    const initialize = Effect.provideService(setup, ContentLifetime, { active, close: stop })
+    if (!pending) yield* initialize
     if (!active()) return
     const controller = new AbortController()
     const options = { capture: true, signal: controller.signal }
@@ -77,5 +80,15 @@ export function contentSetup(setup: Startup, scope: Scope.Closeable): Startup {
       },
       options,
     )
+    if (pending) {
+      // Chrome can inject before this page owns the tab. A synthetic event must
+      // neither start the reader early nor consume its real activation listener.
+      const activate = (event: Event) => {
+        if (!event.isTrusted || page.prerendering !== false || !active()) return
+        page.removeEventListener("prerenderingchange", activate, true)
+        start(initialize, scope)
+      }
+      page.addEventListener("prerenderingchange", activate, options)
+    }
   })
 }

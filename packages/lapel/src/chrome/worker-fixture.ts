@@ -58,17 +58,19 @@ export function workerAction<P, S, E>(
     | ((input: P) => Effect.Effect<S, E>)
     | { readonly transportFailure: "inject" | "document" | "send" },
 ) {
-  if (typeof handler !== "function" && handler.transportFailure !== "send")
-    throw new FixtureError({
-      message: `Worker actions cannot simulate ${handler.transportFailure}`,
-    })
-  const routes = typeof handler === "function" ? [route(rpc, handler, undefined, from)] : []
+  if (typeof handler !== "function") {
+    if (handler.transportFailure !== "send")
+      throw new FixtureError({
+        message: `Worker actions cannot simulate ${handler.transportFailure}`,
+      })
+    return (input: P) => invokeWorker(rpc, input, () => Effect.fail("Worker unavailable"))
+  }
+  const routes = [route(rpc, handler, undefined, from)]
   return (input: P) =>
     invokeWorker(
       rpc,
       input,
-      (message) =>
-        acceptWorker(routes, message, popup, runtime) ?? Effect.fail("Worker unavailable"),
+      (message) => acceptWorker(routes, message, popup, runtime) ?? Effect.void,
     )
 }
 
@@ -148,7 +150,8 @@ export const worker = Effect.fnUntraced(function* <M extends Methods>(
           const fault = state.faults.shift()
           if (fault?._tag === "Send") return yield* Effect.fail("Worker unavailable")
           const response = acceptWorker([endpoint], message, sender, runtime)
-          if (!response) return yield* Effect.fail("Worker unavailable")
+          // Chrome resolves an unclaimed message to undefined when the listener exists.
+          if (!response) return undefined
           // Restarting the worker interrupts pending requests, including delayed replies.
           const fiber = yield* Effect.forkIn(deliver(response, fault), lifetime, {
             startImmediately: true,

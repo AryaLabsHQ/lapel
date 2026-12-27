@@ -21,7 +21,16 @@ export const context = Binding.handle<"content", ContentContext>(() => ({
 }))
 
 interface Observer {
-  /** Synchronous on navigate. Without the Navigation API this runs at first detection. */
+  /**
+   * Snapshot the old page synchronously, even for a link the site may intercept.
+   * A request can leave the document unchanged without any follow-up notification.
+   * Without a navigate event this runs at the first observed URL change.
+   */
+  readonly intent?: (destination: string) => void
+  /**
+   * Pause on a known same-document navigation, or at the first observed change
+   * for an intercepted link. Use intent to inspect the old page before interception.
+   */
   readonly before?: (destination: string) => void
   /** The actual URL in a later browser task, including the original URL after cancellation. */
   readonly after: (url: string) => void
@@ -40,24 +49,35 @@ function observe(active: () => boolean, observer: Observer) {
   const options = { capture: true, signal }
   let current = window.location.href
   let pending: NavigateEvent | undefined
-  let finished = false
+  let speculative: AbortSignal | undefined
+  let changed = false
   let task: number | undefined
 
+  const clearPending = () => {
+    pending?.signal.removeEventListener("abort", schedule)
+    pending = undefined
+  }
+  const observeUrl = () => {
+    const url = window.location.href
+    if (url === current) return
+    current = url
+    changed = true
+    const marked = speculative && !speculative.aborted
+    speculative = undefined
+    if (pending) return clearPending()
+    if (!marked) observer.intent?.(url)
+    if (!signal.aborted && active()) observer.before?.(url)
+  }
   const settle = () => {
     task = undefined
     if (signal.aborted || !active()) return
-    const url = window.location.href
-    // A slow navigation may still be in flight. Only resume the old reader
-    // once a cancellation, commit or back-forward cache restore is observable.
-    if (url === current && !finished && !pending?.defaultPrevented && !pending?.signal.aborted)
-      return
-    const leaving = pending
-    leaving?.signal.removeEventListener("abort", schedule)
-    pending = undefined
-    finished = false
-    current = url
-    if (!leaving) observer.before?.(url)
-    if (!signal.aborted && active()) observer.after(url)
+    observeUrl()
+    if (pending) {
+      if (!pending.defaultPrevented && !pending.signal.aborted) return
+      clearPending()
+    } else if (!changed) return
+    changed = false
+    if (!signal.aborted && active()) observer.after(current)
   }
 
   // A scheduler yield may still precede the History API updating location.
@@ -65,18 +85,32 @@ function observe(active: () => boolean, observer: Observer) {
     if (task === undefined && !signal.aborted && active()) task = window.setTimeout(settle, 0)
   }
   const finish = (event: Event) => {
-    if (pending && event.isTrusted) finished = true
+    if (signal.aborted || !active()) return
+    observeUrl()
+    if (pending && event.isTrusted && event.type !== "currententrychange") {
+      clearPending()
+      changed = true
+    }
     schedule()
   }
   const navigate = (event: NavigateEvent) => {
-    if (!event.isTrusted || event.defaultPrevented || !active()) return
+    if (!event.isTrusted || event.defaultPrevented || event.downloadRequest != null || !active())
+      return
     const destination = event.destination.url
     if (destination === window.location.href) return
-    pending?.signal.removeEventListener("abort", schedule)
-    pending = event
-    finished = false
-    event.signal.addEventListener("abort", schedule, { once: true, signal })
+    observer.intent?.(destination)
+    if (signal.aborted || !active()) return
     schedule()
+    // For a 204 or attachment Chromium emits no terminal event. Only pause
+    // these requests if the page intercepts the link and actually changes URL.
+    if (!event.destination.sameDocument) {
+      speculative = event.signal
+      return
+    }
+    speculative = undefined
+    clearPending()
+    pending = event
+    event.signal.addEventListener("abort", schedule, { once: true, signal })
     observer.before?.(destination)
   }
 

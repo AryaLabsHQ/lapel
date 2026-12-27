@@ -28,9 +28,13 @@ await using context = await chromium.launchPersistentContext("", {
   args: [`--disable-extensions-except=${outdir}`, `--load-extension=${outdir}`],
 })
 context.setDefaultTimeout(5000)
-const article = "https://fixture.test/article"
+const guide = "https://fixture.test/guide"
+const article = `${guide}/article`
 const foreign = "https://foreign.test/other"
 const pages = new Map([
+  [guide, "<title>Guide</title>"],
+  [`${guide}?`, "<title>Empty query</title>"],
+  [`${guide}?query`, "<title>Guide query</title>"],
   [article, "<title>Article</title>"],
   [foreign, "<title>Other</title>"],
 ])
@@ -70,15 +74,15 @@ await waitFor("worker restart", async () => status === "running")
 await popup.getByText("Article 1", { exact: true }).waitFor()
 assert.equal(await page.locator("html").getAttribute("data-mark"), "marked")
 
-// Neither an exact URL in a subframe nor a different URL in the same extension is the popup.
+// Chrome resolves an unclaimed message with undefined. Only a validated reply counts.
 await popup.evaluate((url) => {
   const frame = document.createElement("iframe")
   frame.src = url
   document.body.append(frame)
 }, popupURL)
-await popup.frameLocator("iframe").getByText("TransportError", { exact: true }).waitFor()
+await popup.frameLocator("iframe").getByText("TransportError/reply", { exact: true }).waitFor()
 await popup.goto(`${popupURL}?other`)
-await popup.getByText("TransportError", { exact: true }).waitFor()
+await popup.getByText("TransportError/reply", { exact: true }).waitFor()
 assert.equal(await page.locator("html").getAttribute("data-count"), "1")
 await popup.goto(popupURL)
 await popup.getByText("Article 2", { exact: true }).waitFor()
@@ -89,6 +93,23 @@ await page.locator('html[data-reader="TransportError"]').waitFor()
 await popup.reload()
 await popup.getByText("send", { exact: true }).waitFor()
 assert.equal(await page.locator("html").getAttribute("data-mark"), null)
+
+// Chrome's /guide/* includes /guide but excludes even an empty query. The reader marks
+// injection synchronously at document_end, before goto returns at load.
+for (const url of [`${guide}?`, `${guide}?query`]) {
+  await page.goto(url)
+  assert.equal(page.url(), url)
+  assert.equal(await page.locator("html").getAttribute("data-reader"), null)
+}
+await page.goto(guide)
+await page.locator('html[data-reader="registered"]').waitFor()
+await popup.reload()
+await popup.getByText("Guide 1", { exact: true }).waitFor()
+// An already-injected reader must honor the same boundary after a same-document navigation.
+await page.evaluate(() => history.pushState(null, "", "/guide?"))
+await popup.reload()
+await popup.getByText("reply", { exact: true }).waitFor()
+assert.equal(await page.locator("html").getAttribute("data-count"), "1")
 console.log(
-  `Chromium ${context.browser()?.version()} passed cold worker actions, sender checks and stale document rejection`,
+  `Chromium ${context.browser()?.version()} passed cold worker actions, sender checks, stale document rejection and match patterns`,
 )

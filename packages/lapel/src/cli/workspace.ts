@@ -1,51 +1,64 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
 
-function manifest(dir: string) {
-  const path = join(dir, "package.json")
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function manifest(dir: string, name = "package.json") {
+  const path = join(dir, name)
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return
   try {
-    const value: unknown = JSON.parse(readFileSync(path, "utf8"))
-    if (typeof value === "object" && value) return value
+    const value: unknown = Bun.JSONC.parse(readFileSync(path, "utf8"))
+    if (record(value)) return value
   } catch {
     // The package may be in the middle of an edit. Loading it diagnoses bad manifests.
   }
 }
 
-// Bun.resolveSync caches the old package.json in a long-running dev process.
-// Read the current export and include both browser and planning/test conditions.
-function exportedPaths(exports: unknown, key: string) {
-  function paths(value: unknown, star?: string): string[] {
-    if (typeof value === "string" && value.startsWith("./"))
-      return [star === undefined ? value : value.replaceAll("*", () => star)]
-    if (value && typeof value === "object")
-      return Object.values(value).flatMap((child) => paths(child, star))
-    return []
-  }
-  if (
-    !exports ||
-    typeof exports !== "object" ||
-    !Object.keys(exports).some((k) => k.startsWith("."))
+// Bun.resolveSync caches package.json and tsconfig.json in a long-running dev
+// process. Read the current route, including browser and planning/test branches.
+function paths(value: unknown, star?: string): string[] {
+  if (typeof value === "string")
+    return [star === undefined ? value : value.replaceAll("*", () => star)]
+  if (!value || typeof value !== "object") return []
+  return Object.entries(value).flatMap(([key, child]) =>
+    key === "types" || key.startsWith("types@") ? [] : paths(child, star),
   )
-    return key === "." ? paths(exports) : []
-  if (Object.hasOwn(exports, key)) return paths(Reflect.get(exports, key))
-  return Object.entries(exports).flatMap(([pattern, value]) => {
+}
+
+function mappedPaths(map: unknown, key: string) {
+  if (!record(map) || (key === "." && !Object.keys(map).some((k) => k.startsWith("."))))
+    return key === "." ? paths(map) : []
+  if (Object.hasOwn(map, key)) return paths(map[key])
+  return Object.entries(map).flatMap(([pattern, value]) => {
     const [prefix, suffix] = pattern.split("*")
-    if (!prefix || suffix === undefined || !key.startsWith(prefix) || !key.endsWith(suffix))
+    if (
+      prefix === undefined ||
+      suffix === undefined ||
+      !key.startsWith(prefix) ||
+      !key.endsWith(suffix)
+    )
       return []
     return paths(value, key.slice(prefix.length, key.length - suffix.length))
   })
 }
 
+function resolveModule(path: string, from: string) {
+  try {
+    return Bun.resolveSync(path, from)
+  } catch {
+    // Browser-only exports have no Bun runtime resolution.
+    return
+  }
+}
+
 export function workspace(root: string) {
   for (let dir = root; ; dir = dirname(dir)) {
     const pkg = manifest(dir)
-    if (pkg && "workspaces" in pkg) {
-      const config = pkg.workspaces
-      const patterns =
-        config && typeof config === "object" && "packages" in config ? config.packages : config
-      if (Array.isArray(patterns)) return members(dir, patterns)
-    }
+    const config = pkg?.workspaces
+    const patterns = record(config) ? config.packages : config
+    if (Array.isArray(patterns)) return members(dir, patterns, root)
     if (dir === dirname(dir) || lstatSync(join(dir, ".git"), { throwIfNoEntry: false })) return
   }
 }
@@ -53,10 +66,11 @@ export function workspace(root: string) {
 interface Member {
   dir: string
   name: string
-  exports: unknown
+  manifest: Record<string, unknown>
+  compiler: Record<string, unknown> | undefined
 }
 
-function members(root: string, patterns: unknown[]) {
+function members(root: string, patterns: unknown[], project: string) {
   const include: Bun.Glob[] = []
   const exclude: Bun.Glob[] = []
   for (const pattern of patterns) {
@@ -73,9 +87,9 @@ function members(root: string, patterns: unknown[]) {
       return
     const pkg = manifest(dir)
     // The executing Lapel package has its own digest in the runner protocol.
-    if (!pkg || !("name" in pkg) || typeof pkg.name !== "string" || pkg.name === "@lapeljs/core")
-      return
-    return { dir, name: pkg.name, exports: "exports" in pkg ? pkg.exports : undefined }
+    if (!pkg || typeof pkg.name !== "string" || pkg.name === "@lapeljs/core") return
+    const compiler = manifest(dir, "tsconfig.json")?.compilerOptions
+    return { dir, name: pkg.name, manifest: pkg, compiler: record(compiler) ? compiler : undefined }
   }
 
   function member(file: string) {
@@ -106,26 +120,109 @@ function members(root: string, patterns: unknown[]) {
     }
   }
 
-  function inputs(path: string, from: string, target?: string) {
-    const pkg = target ? member(target) : linked(path, from)
-    if (!pkg) return []
-    const { dir, name } = pkg
-    const key = path === name || path.startsWith(`${name}/`) ? `.${path.slice(name.length)}` : null
-    const sources: string[] = []
-    for (const item of key ? exportedPaths(pkg.exports, key) : []) {
-      const candidate = resolve(dir, item)
-      if (!candidate.startsWith(dir + sep) || candidate.includes(`${sep}node_modules${sep}`))
-        continue
-      try {
-        // Bun can map a .js export to its TypeScript source in a workspace.
-        const file = Bun.resolveSync(item, dir)
-        if (file.startsWith(dir + sep)) sources.push(file)
-      } catch {
-        // Inactive export conditions may point to files that don't exist.
-      }
+  function inputs(path: string, from: string) {
+    const sources = new Set<string>()
+    const seen = new Set<string>()
+
+    function include(pkg: Member) {
+      if (pkg.dir === project) return
+      sources.add(config)
+      sources.add(join(pkg.dir, "package.json"))
+      sources.add(join(pkg.dir, "tsconfig.json"))
     }
-    if (!sources.length && target) sources.push(target)
-    return [config, join(dir, "package.json"), ...sources]
+
+    function add(file: string, pkg: Member | undefined, explicit = false) {
+      if (!explicit && !pkg && !file.startsWith(project + sep)) return false
+      if (pkg) include(pkg)
+      sources.add(file)
+      if (pkg) remap(pkg, file)
+      return true
+    }
+
+    function mapped(pkg: Member, specifier: string) {
+      if (!specifier.startsWith(".")) {
+        visit(specifier, pkg.dir)
+        return
+      }
+      const candidate = resolve(pkg.dir, specifier)
+      if (!candidate.startsWith(pkg.dir + sep) || candidate.includes(`${sep}node_modules${sep}`))
+        return
+      const file = lstatSync(candidate, { throwIfNoEntry: false })?.isFile()
+        ? realpathSync(candidate)
+        : resolveModule(specifier, pkg.dir)
+      if (file?.startsWith(pkg.dir + sep)) add(file, pkg)
+    }
+
+    function remap(pkg: Member, file: string) {
+      const browser = pkg.manifest.browser
+      if (!record(browser)) return
+      const key = file.startsWith(pkg.dir + sep)
+        ? `./${relative(pkg.dir, file).split(sep).join("/")}`
+        : file
+      const target = browser[key]
+      if (typeof target !== "string" || seen.has(`browser:${pkg.dir}/${key}`)) return
+      seen.add(`browser:${pkg.dir}/${key}`)
+      mapped(pkg, target)
+    }
+
+    function visit(specifier: string, dir: string) {
+      const id = `${dir}\0${specifier}`
+      if (seen.has(id)) return
+      seen.add(id)
+      const owner = member(join(dir, "package.json"))
+      if (owner) {
+        remap(owner, specifier.startsWith(".") ? resolve(dir, specifier) : specifier)
+        if (specifier.startsWith("#")) {
+          const routes = mappedPaths(owner.manifest.imports, specifier)
+          for (const target of routes) mapped(owner, target)
+          if (routes.length) return
+        }
+        const { compiler } = owner
+        if (compiler && !specifier.startsWith(".")) {
+          const base = typeof compiler.baseUrl === "string" ? compiler.baseUrl : "."
+          const routes = mappedPaths(compiler.paths, specifier)
+          for (const route of routes) {
+            const file = resolveModule(resolve(owner.dir, base, route), owner.dir)
+            if (file && add(file, member(file))) return
+          }
+        }
+      }
+
+      // Resolving a bare package through Bun first can cache its runtime
+      // main entry for a subsequent browser build in the same process.
+      const matches = (pkg: Member) =>
+        specifier === pkg.name || specifier.startsWith(`${pkg.name}/`)
+      const link = owner && matches(owner) ? owner : linked(specifier, dir)
+      if (link && matches(link)) {
+        include(link)
+        const key = `.${specifier.slice(link.name.length)}`
+        const { exports, main, module, browser } = link.manifest
+        if (exports) {
+          for (const route of mappedPaths(exports, key)) mapped(link, route)
+        } else if (key === ".") {
+          for (const value of [main ?? "./index", module, browser]) {
+            if (typeof value === "string")
+              mapped(link, value.startsWith(".") ? value : `./${value}`)
+          }
+        } else {
+          mapped(link, key)
+        }
+        return
+      }
+      const target = resolveModule(specifier, dir)
+      if (target) add(target, member(target), specifier.startsWith("."))
+    }
+    visit(path, from)
+    return [...sources]
   }
   return { config, member, inputs }
+}
+
+export function moduleResolver(root: string) {
+  const members = workspace(root)
+  if (members) return members.inputs
+  return (path: string, from: string) => {
+    const target = resolveModule(path, from)
+    return target && (path.startsWith(".") || target.startsWith(root + sep)) ? [target] : []
+  }
 }

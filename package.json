@@ -18,7 +18,7 @@
     "build:example": "bun run examples/shortcut/build.ts",
     "test:native": "bun tests/browser/native.ts",
     "test:runtime": "bun packages/lapel/test/ui/browser.ts && bun packages/lapel/test/panel/browser.ts && bun packages/lapel/test/shadow/browser.ts && bun tests/browser/runtime-build.ts && bun tests/browser/run.ts runtime",
-    "test:browser": "bun run build:example && bun tests/browser/run.ts shortcut && bun tests/browser/chrome-resources/browser.ts && bun tests/browser/worker-actions/browser.ts",
+    "test:browser": "bun run build:example && bun tests/browser/run.ts shortcut && bun tests/browser/chrome-resources/browser.ts && bun tests/browser/worker-actions/browser.ts && bun tests/browser/navigation/browser.ts",
     "test:firefox": "bun tests/browser/firefox-run.ts",
     "test:webkit": "bun tests/browser/webkit.ts",
     "test:markdown": "bun tests/browser/run.ts markdown",

@@ -13,8 +13,13 @@ const commands = Panel.commands(
         push("marked").pipe(
           Effect.match({
             onSuccess: (text) => Message.Result({ text }),
-            onFailure: (error) =>
-              Message.Result({ text: typeof error === "string" ? error : error._tag }),
+            onFailure: (error) => {
+              if (typeof error === "string") return Message.Result({ text: error })
+              return Message.Result({
+                text:
+                  error._tag === "TransportError" ? `TransportError/${error.stage}` : error._tag,
+              })
+            },
           }),
         ),
     },

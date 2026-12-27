@@ -4,7 +4,7 @@ import { Head, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import css from "./overlay.css" with { type: "text" }
 
-export const Overlay = Chrome.ContentScript("Overlay", {
+export const Overlay = Chrome.Overlay("Overlay", {
   entry: import.meta.url,
   injection: "automatic",
   world: "isolated",
@@ -74,6 +74,8 @@ export const component = overlay(Stream.empty)
 
 export const mount = {
   type: "shadow",
+  // The browser fixture inspects rendered controls and their computed styles.
+  mode: "open",
   host: "fixture-overlay",
   root: "fixture-root",
   styles: [css],

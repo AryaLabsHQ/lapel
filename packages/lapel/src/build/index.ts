@@ -17,10 +17,20 @@ export class BuildError extends Data.TaggedError("BuildError")<{
 
 function contentEntry(script: ScriptPlan, direct: readonly string[]) {
   if (script.automatic) {
+    const setup = `content.setup${script.entries ? `(${JSON.stringify(script.entries)})` : ""}`
     return `
+      ${
+        script.shadow
+          ? `
+        import { Effect } from "effect"
+        import { ShadowRenderer } from "../chrome/host.ts"
+        import * as renderer from "../chrome/shadow-renderer.ts"
+      `
+          : ""
+      }
       import { startContent } from "../browser/startup.ts"
       import content from ${JSON.stringify(fileURLToPath(script.entry))}
-      startContent(content.setup${script.entries ? `(${JSON.stringify(script.entries)})` : ""})
+      startContent(${script.shadow ? `Effect.provideService(${setup}, ShadowRenderer, renderer)` : setup})
     `
   }
   const endpoints = script.actions.map(({ exportName, id, bindings }) => {
@@ -53,11 +63,9 @@ async function bundle(
   scriptId?: string,
   commands: readonly string[] = [],
   relayContent = true,
-  shadow = false,
 ) {
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
-  const shadowModule = fileURLToPath(new URL("../chrome/shadow.ts", import.meta.url))
   const host = scriptId !== undefined ? "content" : file === "popup.js" ? "popup" : "worker"
   const classic =
     host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
@@ -84,9 +92,6 @@ async function bundle(
     files: {
       [entry]: source,
       [platform]: `export * from "../${target}/runtime.ts"`,
-      // Resource modules are shared with the worker. Only the script that mounts
-      // a shadow component needs the Effect UI implementation in its bundle.
-      ...(!shadow && { [shadowModule]: "export function shadowMethods() { return {} }" }),
     },
     target: "browser",
     // Effect UI selects its development and hot-reload hooks by import condition.
@@ -167,9 +172,6 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
       revision,
       nonce,
       script.id,
-      [],
-      true,
-      script.shadow,
     )
   }
   if (graph.popup) {

@@ -79,9 +79,9 @@ Each command except `api` also accepts an entry path, for example `bun lapel che
 
 Revisions hash project files including tests and distributable public assets. The scan skips hidden files, dependency and generated output directories, generated ZIPs, coverage, test results and TypeScript build caches. The scan follows module aliases that Bun resolves inside the project. It also tracks literal relative module imports and local CSS `@import` paths ending in `.css` outside the project, including explicit relative script and style paths.
 
-For linked packages declared in the enclosing workspace, the scan follows imported package exports, including subpaths and browser conditions. For example, an import of `@example/shared/policy` can select a changed helper in `../../packages/shared` and the tests for its callers. The development watcher uses those inputs too. No extra relative import is needed.
+For linked packages declared in the enclosing workspace, the scan follows imported package exports, including subpaths and browser conditions. It also checks package imports, browser remaps and paths in each reached package’s own tsconfig.json. For example, an import of `@example/shared/policy` can select a changed helper in `../../packages/shared` and the tests for its callers. The development watcher uses those inputs too. No extra relative import is needed.
 
-Keep entries under the project whenever possible. A resolved entry outside the snapshot fails validation. If you change installed packages, environment variables, external aliases or runtime-loaded files, restart development and run clean verification. Those inputs can escape a source scan.
+Keep entries under the project whenever possible. A resolved entry outside the snapshot fails validation. If you change installed packages, environment variables, external aliases, inherited TypeScript configuration, plugin-generated imports or runtime-loaded files, restart development and run clean verification. Those inputs can escape a source scan.
 
 ### Register tests
 

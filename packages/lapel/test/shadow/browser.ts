@@ -6,11 +6,18 @@ import { build } from "@lapeljs/core/build"
 import { Effect } from "effect"
 import { chromium } from "playwright"
 import { Overlay } from "./fixture.ts"
+import { Private } from "./shared.ts"
 
 using temp = mkdtempDisposableSync(join(import.meta.dir, "lifecycle-"))
 const outdir = join(temp.path, "dist")
 await Effect.runPromise(
-  build(Extension.make("Demo", { name: "Demo", version: "1" }, Overlay), { outdir }),
+  build(
+    Extension.at(
+      Extension.make("Demo", { name: "Demo", version: "1" }, Effect.all([Overlay, Private])),
+      import.meta.url,
+    ),
+    { outdir },
+  ),
 )
 await using browser = await chromium.launch({ channel: "chromium" })
 const page = await browser.newPage()
@@ -74,6 +81,16 @@ assert.equal(await activeEntries(), 1)
 await host.evaluate((el) => el.remove())
 await page.locator('html[data-stopped="2"]').waitFor()
 assert.equal(await activeEntries(), 0)
+
+// Confirm a live default mount ran its command while hiding its root from page scripts.
+await page.addScriptTag({ path: join(outdir, "content/Private.js") })
+await page.locator('html[data-mounted="yes"]').waitFor()
+const closed = page.locator("private-overlay")
+assert.equal(await closed.evaluate((el) => el.shadowRoot), null)
+assert.equal(await page.getByText("Widget rendered").count(), 0)
+await closed.evaluate((el) => el.remove())
+assert.equal(await activeEntries(), 0)
+
 await page.evaluate(() => Reflect.deleteProperty(globalThis, Symbol.for("lapel:loaded:Overlay")))
 await inject()
 await button.waitFor()
@@ -85,5 +102,5 @@ await page.evaluate(() => {
 await page.locator('html[data-stopped="3"]').waitFor()
 assert.deepEqual(errors, [])
 console.log(
-  `Chromium ${browser.version()} verified overlay isolation, navigation, replacement, detach and revocation`,
+  `Chromium ${browser.version()} verified closed and open overlays, navigation, replacement, detach and revocation`,
 )

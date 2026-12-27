@@ -146,12 +146,46 @@ test("the production caller gate checks document and frame metadata before deliv
           { ...valid, origin: "https://forged.test" },
         ]) {
           const worker = yield* Test.worker(Worker, handlers, { sender })
-          expect(yield* Effect.flip(worker.call(Worker.Read))).toMatchObject({ stage: "send" })
+          expect(yield* Effect.flip(worker.call(Worker.Read))).toMatchObject({ stage: "reply" })
           yield* worker.expectCalls(Worker.Read, 0)
         }
         const worker = yield* Test.worker(Worker, handlers, { sender: valid })
         expect(yield* worker.call(Worker.Read)).toBe("allowed")
         yield* worker.expectCalls(Worker.Read, 1)
+      }),
+    ),
+  ))
+
+test("Chrome returns an empty reply when a listener ignores a message from another extension page", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const worker = yield* Test.worker(
+          Worker,
+          { Get: () => Effect.succeed(1) },
+          { sender: { url: "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/other.html" } },
+        )
+        expect(yield* Effect.flip(worker.call(Worker.Get))).toMatchObject({
+          _tag: "TransportError",
+          stage: "reply",
+        })
+        yield* worker.expectCalls(Worker.Get, 0)
+      }),
+    ),
+  ))
+
+test("an explicit send failure in an individual action fixture represents an absent receiver", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { play } = yield* Test.popup(app(Panel), {
+          bindings: [
+            Test.action(Worker.Get, () => Effect.succeed(2)),
+            Test.action(Worker.Set, { transportFailure: "send" }),
+          ],
+        })
+        yield* play.click("Ready")
+        expect(play.root.model()).toBe("send")
       }),
     ),
   ))

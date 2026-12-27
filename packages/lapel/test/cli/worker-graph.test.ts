@@ -117,6 +117,7 @@ function project(path: string) {
     import { play, worker } from "@lapeljs/core/testing"
     export default [
       worker("Capture/Pause", import.meta.url, Effect.die("PRIVATE")),
+      worker("Capture/Status", import.meta.url, Effect.die("PRIVATE")),
       ...["Panel/Pause", "Panel/Refresh", "Reader/Stop"]
         .map((id) => play(id, import.meta.url, Effect.die("PRIVATE"))),
     ]
@@ -278,3 +279,65 @@ test("an inline authorization policy can depend on a sibling handler", async () 
     affected: { ids: expect.arrayContaining(["Capture/Status", "Panel/Refresh", "Capture/Pause"]) },
   })
 }, 20_000)
+
+for (const nested of [false, true]) {
+  test(`a ${nested ? "nested" : "direct"} binding can capture a sibling handler`, async () => {
+    using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+    const entry = project(dir.path)
+    const worker = join(dir.path, "worker.ts")
+    const queries = join(dir.path, "queries.ts")
+    const handler = join(dir.path, "pause.ts")
+    writeFileSync(
+      handler,
+      'import { Effect } from "effect"\nexport const pause = () => Effect.void',
+    )
+    writeFileSync(
+      queries,
+      readFileSync(queries, "utf8").replace(
+        "() => Effect.succeed({ enabled: true })",
+        "({ check }) => check().pipe(Effect.as({ enabled: true }))",
+      ),
+    )
+    // The outer binding has a known definition outside the worker. Only its
+    // child captures the worker's direct import of pause.
+    if (nested)
+      writeFileSync(
+        join(dir.path, "outer.ts"),
+        `
+      import { Binding } from "@lapeljs/core"
+      import { Helper } from "./worker.ts"
+      export const Outer = Binding.make("Outer", {
+        uses: { get helper() { return Helper } }, run: ({ helper }) => helper(),
+      })
+    `,
+      )
+    const original = readFileSync(worker, "utf8")
+    writeFileSync(
+      worker,
+      `
+      import { Binding } from "@lapeljs/core"
+      ${nested ? 'import { Outer } from "./outer.ts"' : ""}
+      ${nested ? "export" : ""} const Helper = Binding.make("Helper", { uses: {}, run: () => pause() })
+      ${original.replace("read: Settings.read", `check: ${nested ? "Outer" : "Helper"}`)}
+    `,
+    )
+    const check = () => projectReport("check", entry, "changed")
+    expect(await check()).toMatchObject({ ok: true })
+    writeFileSync(handler, readFileSync(handler, "utf8").replace("Effect.void", "Effect.sleep(1)"))
+    expect(await check()).toMatchObject({
+      changed: ["pause.ts"],
+      affected: {
+        ids: expect.arrayContaining([
+          "Capture/Pause",
+          "Capture/Status",
+          "Panel/Refresh",
+          "Reader/start",
+        ]),
+        tests: expect.arrayContaining([
+          expect.objectContaining({ id: "Capture/Status", layer: "worker" }),
+          expect.objectContaining({ id: "Panel/Refresh", layer: "play" }),
+        ]),
+      },
+    })
+  }, 20_000)
+}

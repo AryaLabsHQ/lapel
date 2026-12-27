@@ -107,6 +107,7 @@ describe(
     "Chrome.compile",
     "Chrome.Worker",
     "Chrome.ContentScript",
+    "Chrome.Overlay",
   ],
   ["An explicit targets list replaces the default."],
 )
@@ -127,6 +128,7 @@ describe(
     "Chrome.Debugger.detached",
     "Chrome.Debugger.event",
     "Chrome.ContentScript",
+    "Chrome.Overlay",
     "Browser.Popup",
     "Browser.Storage.record",
     "Chrome.Target",
@@ -227,11 +229,12 @@ describe(
   "Chrome.ContentScript",
   content,
   [],
-  "Start on matching Chrome pages. Default-export Reader.implement({ uses, run }) and return the declared action handlers from run. Without actions, a script can also implement a scoped Effect or mount Effect UI in a shadow root with { component, commands, mount }.",
+  "Run page logic on matching Chrome pages. Default-export Reader.implement({ uses, run }) and return the declared action handlers from run, or null to disable them for this document. Without actions, a script can also implement a scoped Effect. Use Chrome.Overlay for Effect UI.",
   'Chrome.ContentScript("Reader", { entry: "./reader.ts", injection: "automatic", world: "isolated", matches: ["https://example.test/*"], runAt: "document_start", actions: { Refresh: Action.make({}) } })',
   [
     "Chrome.Worker",
     "Chrome.context",
+    "Chrome.Overlay",
     "Browser.navigation",
     "Chrome.Navigation.historyChanged",
     "Action.make",
@@ -240,9 +243,30 @@ describe(
   [
     "Use the isolated world, match patterns and a runAt of document_start, document_end or document_idle.",
     "Only a worker can call an automatic action. Pass tabId and exactly one of frameId or documentId to .at(target)(payload). This never injects a missing script or retries.",
-    "For shadow UI, use the same script’s commands and pass CSS text in mount.styles.",
   ],
   ["BrowserTest.scriptHost", "BrowserTest.workerHost"],
+)
+describe(
+  "@lapeljs/core/chrome",
+  "Chrome.Overlay",
+  content,
+  [],
+  "Mount Effect UI on matching Chrome pages in a scoped shadow root. Define commands with Overlay.commands and default-export Overlay.implement({ component, commands, mount }) from the entry. For a component factory, declare its bindings in uses.",
+  'Chrome.Overlay("Overlay", { entry: "./overlay.ts", injection: "automatic", world: "isolated", matches: ["https://example.test/*"], runAt: "document_start" })',
+  [
+    "Chrome.ContentScript",
+    "Chrome.context",
+    "Browser.navigation",
+    "Browser.document",
+    "Chrome.Worker",
+    "Browser.Popup",
+  ],
+  [
+    'The shadow root is closed by default. Setting mount.mode to "open" lets page scripts inspect and modify its contents.',
+    "Build commands with the same overlay declaration. Use Chrome.ContentScript for worker-addressable actions.",
+    "Use a custom element name such as notes-overlay for mount.host and pass CSS text in mount.styles.",
+  ],
+  ["BrowserTest.scriptHost"],
 )
 describe(
   "@lapeljs/core/chrome",
@@ -250,8 +274,8 @@ describe(
   content,
   [],
   "Read the current content script’s incognito flag and check active() before using the extension runtime after an await.",
-  "Reader.implement({ uses: { context: Chrome.context }, run: ({ context }) => Effect.succeed({ Refresh: () => Effect.sync(() => { if (context.active() && !context.incognito) refreshPage() }) }) })",
-  ["Chrome.ContentScript", "Browser.navigation", "Chrome.sender"],
+  "Reader.implement({ uses: { context: Chrome.context }, run: ({ context }) => Effect.succeed(context.incognito ? null : { Refresh: () => Effect.sync(() => { if (context.active()) refreshPage() }) }) })",
+  ["Chrome.ContentScript", "Chrome.Overlay", "Browser.navigation", "Chrome.sender"],
   [
     "An unavailable private browsing flag counts as private. A revoked automatic script closes its scope.",
   ],
@@ -412,7 +436,13 @@ describe(
   [],
   "Declare one toolbar popup. Default-export Panel.implement with Panel.commands(message, table, { onDefect }) for Effect UI, or Panel.mount(root => setup) for a custom tree managed by a scoped Effect.",
   'Browser.Popup("Panel", { entry: "./src/Panel.ts", title: "Notes" })',
-  ["Browser.closePopup", "Browser.openShortcuts", "Browser.ContentScript", "Chrome.Worker"],
+  [
+    "Browser.closePopup",
+    "Browser.openShortcuts",
+    "Browser.ContentScript",
+    "Chrome.Worker",
+    "Chrome.Overlay",
+  ],
   [
     "Only one popup can own the toolbar action.",
     "The component and its commands must share a message schema.",
@@ -464,7 +494,7 @@ describe(
   [],
   "Start a scoped UI session in the active document. Call ready after setup.",
   'Browser.ContentUI("Notice", { uses: {}, run: (_, { ready }) => Effect.sync(ready).pipe(Effect.andThen(Effect.never)) })',
-  ["Browser.ContentScript", "Browser.document"],
+  ["Browser.ContentScript", "Browser.document", "Chrome.Overlay"],
   ["Completing before ready is a defect."],
   ["Test.toolbar", "BrowserTest.scenario"],
 )
@@ -475,7 +505,7 @@ describe(
   [],
   "Access the current document from a content action or UI session.",
   "{ doc: Browser.document }",
-  ["Browser.ContentUI", "Browser.ContentScript", "Browser.navigation"],
+  ["Browser.ContentUI", "Browser.ContentScript", "Chrome.Overlay", "Browser.navigation"],
   ["A popup cannot bind the content document."],
   ["Test.toolbar", "BrowserTest.scenario"],
 )
@@ -484,11 +514,17 @@ describe(
   "Browser.navigation",
   content,
   [],
-  "Observe page URL changes for the current scope. The urls stream includes the current URL and distinct changes. watch has no initial notification and reads the actual URL in a later browser task.",
-  "Overlay.implement({ uses: { navigation: Browser.navigation }, run: ({ navigation }) => navigation.watch({ after: refreshPage }) })",
-  ["Browser.document", "Chrome.context", "Chrome.ContentScript", "Chrome.Navigation.committed"],
+  "The urls stream emits the current URL and distinct changes. A scoped watch starts without an initial notification. Use intent to snapshot the old page, before to pause on an imminent same-document navigation or an observed URL change, and after to read the actual URL in a later browser task.",
+  "Tracker.implement({ uses: { navigation: Browser.navigation }, run: ({ navigation }) => navigation.watch({ intent: snapshotPage, before: pauseReader, after: refreshPage }) })",
   [
-    "A navigation can be cancelled. Use after for the settled URL, since before can run ahead of the commit.",
+    "Browser.document",
+    "Chrome.context",
+    "Chrome.ContentScript",
+    "Chrome.Overlay",
+    "Chrome.Navigation.committed",
+  ],
+  [
+    "An intent can be speculative and have no follow-up. If navigation is cancelled, the after callback may receive the original URL.",
   ],
   ["BrowserTest.scriptHost"],
 )
@@ -575,9 +611,15 @@ describe(
   "BrowserTest.scriptHost",
   ["test"],
   [],
-  "Run an automatic script against a fixture document. Yield setup in a scope to exercise startup, shadow mounting and teardown.",
-  'BrowserTest.scriptHost(Overlay, Overlay.implement({ component, commands, mount: { type: "shadow", host: "notes-overlay", root: "notes", styles: [":host { color: black }"] } }))',
-  ["Chrome.ContentScript", "Chrome.context", "Browser.navigation", "BrowserTest.workerHost"],
+  "Run an automatic script or overlay against a fixture document. Yield setup in a scope to exercise startup, shadow mounting and teardown.",
+  'BrowserTest.scriptHost(Overlay, Overlay.implement({ component, commands, mount: { type: "shadow", host: "notes-overlay", root: "notes", styles: ["#notes { color: black }"] } }))',
+  [
+    "Chrome.ContentScript",
+    "Chrome.Overlay",
+    "Chrome.context",
+    "Browser.navigation",
+    "BrowserTest.workerHost",
+  ],
   [
     "Use the matching automatic script declaration and implementation. Supply a document and a Chrome runtime for the fixture.",
   ],

@@ -54,10 +54,19 @@ export function sources(plan: Plan, entry: string) {
         entry,
         run: locations.get(owners?.get(`Handler/${entry.id}`)),
       }))
-      // Inline callbacks, shared layers and authorization policies can close
-      // over any import. Only narrow when all handlers live in other modules.
+      // A binding can close over a sibling handler just like an inline run
+      // or authorization policy. The plan includes nested bindings too.
+      function separateBinding(id: string) {
+        if (!id.startsWith("Binding/")) return true
+        const binding = locations.get(owners?.get(id))
+        return binding !== undefined && binding.file !== entryFile
+      }
       const separate = methods.every(
-        ({ entry, run }) => run && run.file !== entryFile && !owners?.has(`Authorize/${entry.id}`),
+        ({ entry, run }) =>
+          run &&
+          run.file !== entryFile &&
+          !owners?.has(`Authorize/${entry.id}`) &&
+          entry.bindings.every(separateBinding),
       )
       return methods.map(({ entry, run }) => {
         const handler = run && {

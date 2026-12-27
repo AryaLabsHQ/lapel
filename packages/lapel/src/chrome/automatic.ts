@@ -8,7 +8,6 @@ import type { ScriptRegistration } from "../registration.ts"
 import { type Resource, validId } from "../resource.ts"
 import { invokeScript, listenScript, route, type Target } from "./channel.ts"
 import { HostImplementation, type Startup, StartupImplementation } from "./host.ts"
-import { shadowMethods } from "./shadow.ts"
 
 type Host = Resource<ScriptRegistration> & { readonly matches: readonly string[] }
 type Uses = Binding.Uses<"content">
@@ -17,11 +16,10 @@ type Setup<U extends Uses, A> = {
   readonly run: (api: Binding.Resolved<U, "content">) => Effect.Effect<A, never, Scope.Scope>
 }
 
-export type Automatic<Id extends string> = Host &
-  ReturnType<typeof shadowMethods<Id>> & {
-    implement(setup: Startup): StartupImplementation
-    implement<const U extends Uses>(setup: Setup<U, void>): HostImplementation
-  }
+export type Automatic = Host & {
+  implement(setup: Startup): StartupImplementation
+  implement<const U extends Uses>(setup: Setup<U, void>): HostImplementation
+}
 
 type Client<P, S, E> = {
   readonly at: (
@@ -72,12 +70,8 @@ function hasHandlers(value: unknown, names: readonly string[]): value is Record<
   )
 }
 
-export function automaticMethods(
-  resource: Resource<ScriptRegistration>,
-  matches: readonly string[],
-  actions?: Action.Definitions,
-) {
-  const host = Object.assign(resource, { matches })
+export function automaticMethods(host: Host, actions?: Action.Definitions) {
+  const { matches } = host
   const names = Object.keys(actions ?? {})
   const methods = names.map((name) => {
     const spec = actions?.[name]
@@ -149,12 +143,9 @@ export function automaticMethods(
   }
 
   if (actions) return Object.assign(host, Object.fromEntries(methods), { implement })
-  const shadow = shadowMethods(host.id, host)
   return Object.assign(host, {
-    commands: shadow.commands,
-    implement(setup: Startup | Setup<Uses, void> | Parameters<typeof shadow.implement>[0]) {
+    implement(setup: Startup | Setup<Uses, void>) {
       if (Effect.isEffect(setup)) return new StartupImplementation(host, setup)
-      if ("component" in setup) return shadow.implement(setup)
       return implement(setup)
     },
   })

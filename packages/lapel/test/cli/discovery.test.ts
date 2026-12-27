@@ -102,8 +102,16 @@ test("api connects Chrome entry points to their permissions, hosts and local tes
   expect(api("Chrome.ContentScript")).toMatchObject({
     hosts: ["content"],
     permissions: [],
-    related: expect.arrayContaining(["Chrome.context", "Browser.navigation"]),
+    related: expect.arrayContaining(["Chrome.context", "Browser.navigation", "Chrome.Overlay"]),
     testTools: expect.arrayContaining(["BrowserTest.scriptHost"]),
+  })
+  expect(run(["api", "Chrome.Overlay"])).toMatchObject({
+    module: "@lapeljs/core/chrome",
+    hosts: ["content"],
+    permissions: [],
+    related: expect.arrayContaining(["Chrome.ContentScript", "Browser.navigation"]),
+    commonErrors: expect.arrayContaining([expect.stringContaining("closed by default")]),
+    testTools: ["BrowserTest.scriptHost"],
   })
   for (const event of ["beforeNavigate", "committed", "historyChanged"])
     expect(api(`Chrome.Navigation.${event}`)).toMatchObject({
@@ -144,17 +152,40 @@ test("installed TypeScript signatures and examples agree with the public API", a
     import * as Test from "@lapeljs/core/testing"
     import { Effect, Schema } from "effect"
     import implementation from "../examples/markdown-it/src/Panel.ts"
-    import { Overlay, component, commands } from "../packages/lapel/test/shadow/fixture.ts"
+    import { UiSchema } from "effect/ui"
+    import { Html } from "effect/ui/html"
     const Page = ${example("Browser.ContentScript")}
     const Panel = ${example("Browser.Popup")}
     const Reader = ${example("Chrome.ContentScript")}
+    const Overlay = ${example("Chrome.Overlay")}
+    const Message = UiSchema.TaggedEnum({ Ready: {} })
+    const commands = Overlay.commands(Message, {
+      Start: { uses: {}, run: () => Effect.succeed(Message.Ready()) }
+    }, { onDefect: () => Message.Ready() })
+    const component = Html.component({
+      name: "Notes", model: Schema.Struct({}), message: Message
+    }).make({
+      init: ($) => $.set({}).run(commands.Start.make()),
+      update: { Ready: ($) => $.model },
+      view: (h) => h.p("Notes")
+    })
+    const Tracker = Chrome.ContentScript("Tracker", {
+      entry: "./tracker.ts", injection: "automatic", world: "isolated",
+      matches: ["https://example.test/*"], runAt: "document_start"
+    })
+    // @ts-expect-error Only an overlay owns a content UI command table.
+    Tracker.commands
+    // @ts-expect-error An overlay requires a component, commands and a mount.
+    Overlay.implement(Effect.void)
     const Capture = ${example("Chrome.Worker")}
     const workerEntry = ${example("Chrome.sender")}
     const Observer = Chrome.Worker("Observer", { entry: "./observer.ts", permissions: {
       webNavigation: "Refresh the reader on navigation", debugger: "Observe debug sessions"
     } })
     const Preferences = ${example("Browser.Storage.record")}
-    declare function refreshPage(): void
+    declare function snapshotPage(destination: string): void
+    declare function pauseReader(destination: string): void
+    declare function refreshPage(url?: string): void
     const Shortcut = ${example("Browser.Command")}
     const LastTitle = ${example("Browser.Storage")}
     const extension = ${example("Extension.make")}
@@ -237,6 +268,37 @@ test("api symbols resolve against public module exports", async () => {
     }
     expect(member).toBeDefined()
   }
+})
+
+test("inspect reports an overlay as an automatic script and resolves its UI commands", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "overlay-"))
+  const path = join(temp.path, "extension.ts")
+  writeFileSync(
+    path,
+    `
+    import { Extension } from "@lapeljs/core"
+    import { Overlay } from "../../shadow/fixture.ts"
+    export default Extension.make("Notes", { name: "Notes", version: "1" }, Overlay)
+  `,
+  )
+  const report = run(["inspect", path])
+  expect(report.scripts).toContainEqual(expect.objectContaining({ id: "Overlay", shadow: true }))
+  expect(report.nodes).toContainEqual(
+    expect.objectContaining({
+      id: "Overlay",
+      host: "content",
+      type: "Browser.ContentScript",
+      automatic: expect.objectContaining({ runAt: "document_start" }),
+    }),
+  )
+  expect(report.nodes).toContainEqual(
+    expect.objectContaining({
+      id: "Overlay/Read",
+      owner: "Overlay",
+      host: "content",
+      uses: expect.arrayContaining([expect.objectContaining({ id: "Document" })]),
+    }),
+  )
 })
 
 test("Markdown It reports the real popup command, action schemas and incoming menu costs", () => {

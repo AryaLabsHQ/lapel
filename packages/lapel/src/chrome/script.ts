@@ -93,7 +93,7 @@ export function ContentScript<const D extends Action.Definitions>(
 export function ChromeContentScript<const Id extends string>(
   id: Id,
   props: AutomaticContentScriptProps,
-): Automatic<Id>
+): Automatic
 export function ChromeContentScript<const D extends Action.Definitions>(
   id: string,
   props: keyof D extends never ? never : AutomaticContentScriptProps<D>,
@@ -107,7 +107,11 @@ export function ChromeContentScript(
   props: ContentScriptProps | AutomaticProps,
 ): Resource<ScriptRegistration> {
   if (props.injection !== "automatic") return ContentScript(id, props)
+  return automaticMethods(automaticHost(id, props), props.actions)
+}
+
+export function automaticHost(id: string, props: AutomaticProps) {
   // Keep sender authorization aligned with the match patterns used by the manifest.
   const matches = Array.isArray(props.matches) ? Object.freeze([...props.matches]) : props.matches
-  return automaticMethods(scriptResource(id, { ...props, matches }), matches, props.actions)
+  return Object.assign(scriptResource(id, { ...props, matches }), { matches })
 }

@@ -6,6 +6,7 @@ export default Reader.implement({
   run: ({ register }) =>
     Effect.gen(function* () {
       const { dataset } = document.documentElement
+      dataset.reader = "injected"
       yield* Effect.forkScoped(
         Effect.gen(function* () {
           dataset.reader = yield* Effect.match(register(), {

@@ -178,6 +178,18 @@ test("a worker checks browser-supplied URLs and frame, then authorizes decoded i
   const at = (url: string) =>
     accept({ ...page, url, origin: new URL(url).origin, tab: { ...page.tab, url } })
   expect(at("https://example.test/docs/a")).toBeDefined()
+  expect(at("https://example.test/docs")).toBeDefined()
+  expect(at("https://example.test/docs#anchor")).toBeDefined()
+  expect(at("https://example.test/docs#anchor?")).toBeDefined()
+  expect(at("https://example.test/docs?")).toBeUndefined()
+  expect(at("https://example.test/docs?#anchor")).toBeUndefined()
+  expect(at("https://example.test/docs?query")).toBeUndefined()
+  expect(at("https://example.test/docs/?query")).toBeDefined()
+  expect(at("https://example.test/docs-neighbor")).toBeUndefined()
+  expect(at("https://example.test/doc")).toBeUndefined()
+  expect(
+    accept({ ...page, tab: { ...page.tab, url: "https://app.example.test/docs?query" } }),
+  ).toBeUndefined()
   expect(at("http://test.localhost/p?id=31#ignored")).toBeDefined()
   expect(at("http://test.localhost/p?other=31")).toBeUndefined()
   expect(
@@ -324,6 +336,12 @@ test("script calls stay bound to one address and accept only the worker on match
     expect(listener(request, { id: runtime.id }, respond)).toBeUndefined()
     location.href = "https://app.example.test/outside"
     expect(listener(scriptRequest, { id: runtime.id }, respond)).toBeUndefined()
+    location.href = "https://app.example.test/docs?query"
+    expect(listener(scriptRequest, { id: runtime.id }, respond)).toBeUndefined()
+    location.href = "https://app.example.test/docs?"
+    expect(listener(scriptRequest, { id: runtime.id }, respond)).toBeUndefined()
+    location.href = "https://app.example.test/docs"
+    expect(listener(scriptRequest, { id: runtime.id }, respond)).toBe(true)
     location.href = page.url
     for (const invalid of [
       invokeScript(rpc, { tabId: -1, frameId: 0 }, input),

@@ -194,7 +194,7 @@ For a format change, supply decoders for earlier versions. For example, with `Br
 
 ## Read existing local storage keys
 
-Use `Browser.Storage.record` for an extension that already stores individual keys without a version wrapper. The record name identifies the declaration. The field names are the actual local storage keys. Declare each key once, including across versioned and raw storage.
+Use `Browser.Storage.record` for an extension that already stores individual keys without a version wrapper. The record name identifies the declaration. The field names are the actual local storage keys. Each must start with an ASCII letter and use only letters, digits, hyphens and underscores. Declare each key once, including across versioned and raw storage.
 
 ```ts
 const Preferences = Browser.Storage.record("Preferences", {

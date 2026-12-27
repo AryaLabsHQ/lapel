@@ -6,4 +6,4 @@ export { type Startup, Worker, type WorkerProps, type WorkerResource } from "./e
 export { Debugger, Navigation, sender, Tabs } from "./events.ts"
 export { type ContentContext, context } from "./navigation.ts"
 export { type AutomaticContentScriptProps, ChromeContentScript as ContentScript } from "./script.ts"
-export type { ShadowMount } from "./shadow.ts"
+export { Overlay, type ShadowMount } from "./shadow.ts"

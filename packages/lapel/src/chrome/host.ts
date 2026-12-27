@@ -1,7 +1,13 @@
-import type { Effect, Scope } from "effect"
+import { Context, type Effect, type Scope } from "effect"
 import type { Uses } from "../binding.ts"
 import type { WorkerPermission } from "../capability.ts"
 import type { Resource } from "../resource.ts"
+
+/** Provided only when mounting a declared overlay in a document or test. */
+export class ShadowRenderer extends Context.Service<
+  ShadowRenderer,
+  typeof import("./shadow-renderer.ts")
+>()("lapel/ShadowRenderer") {}
 
 /** Registration runs on the first turn. Fork ongoing work into the entry's Scope. */
 export type Startup = Effect.Effect<void, never, Scope.Scope>

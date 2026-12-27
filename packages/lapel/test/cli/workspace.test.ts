@@ -217,6 +217,91 @@ test("browser-only workspace exports are tracked without visiting installed or e
   expect(sourceRevision(entry)).not.toBe(before.revision)
 })
 
+test.each([
+  { main: "./node.ts", browser: "./browser.ts" },
+  { main: "./node.ts", module: "./browser.ts" },
+  { main: "./node.ts", browser: { "./node.ts": "./browser.ts" } },
+  { exports: "./index.ts", browser: { "./node.ts": "./browser.ts" } },
+  {
+    exports: "./index.ts",
+    imports: { "#platform": { browser: "./browser.ts", default: "./node.ts" } },
+  },
+])("workspace resolution covers browser and runtime routes in %j", async (fields) => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "workspace-"))
+  const { entry, shared } = project(temp.path)
+  writeFileSync(entry, 'import value from "@fixture/shared"; console.log(value)')
+  writeFileSync(
+    join(shared, "package.json"),
+    JSON.stringify({ name: "@fixture/shared", ...fields }),
+  )
+  writeFileSync(
+    join(shared, "index.ts"),
+    "imports" in fields ? 'export {default} from "#platform"' : 'export {default} from "./node"',
+  )
+  writeFileSync(join(shared, "node.ts"), 'export default "runtime-input"')
+  writeFileSync(join(shared, "browser.ts"), 'export default "browser-input"')
+  const before = snapshot(entry)
+  const build = await Bun.build({ entrypoints: [entry], target: "browser" })
+  expect(await build.outputs[0]?.text()).toContain("browser-input")
+  expect(before.files["../../packages/shared/node.ts"]).toBeDefined()
+  expect(before.files["../../packages/shared/browser.ts"]).toBeDefined()
+  appendFileSync(join(shared, "browser.ts"), "\n// browser edit")
+  expect(sourceRevision(entry)).not.toBe(before.revision)
+})
+
+test("workspace imports track CSS, local aliases and the current package config without pulling in type outputs", async () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "workspace-"))
+  const { entry, shared } = project(temp.path)
+  writeFileSync(
+    entry,
+    'import "./theme.css"; import value from "@fixture/shared"; console.log(value)',
+  )
+  writeFileSync(join(temp.path, "apps/extension/theme.css"), '@import "@fixture/shared/theme";')
+  writeFileSync(
+    join(shared, "package.json"),
+    JSON.stringify({
+      name: "@fixture/shared",
+      exports: {
+        ".": { types: "./dist/index.d.ts", default: "./index.ts" },
+        "./theme": "./theme.css",
+      },
+      browser: { "./unused.ts": "./unused-browser.ts" },
+    }),
+  )
+  mkdirSync(join(shared, "dist"))
+  writeFileSync(join(shared, "dist/index.d.ts"), "export default 1")
+  writeFileSync(join(shared, "unused-browser.ts"), "export default 2")
+  writeFileSync(join(shared, "theme.css"), '@import "./colors.css";')
+  writeFileSync(join(shared, "colors.css"), "body { color: rebeccapurple; }")
+  writeFileSync(join(shared, "index.ts"), 'export { default } from "@/platform"')
+  function configure(folder: string) {
+    mkdirSync(join(shared, folder))
+    writeFileSync(join(shared, folder, "platform.ts"), `export default "${folder}-input"`)
+    writeFileSync(
+      join(shared, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { paths: { "@/*": [`./${folder}/*`] } } }),
+    )
+  }
+  configure("initial")
+  const build = await Bun.build({ entrypoints: [entry], target: "browser", metafile: true })
+  expect(Object.keys(build.metafile?.inputs ?? {}).some((key) => key.endsWith("colors.css"))).toBe(
+    true,
+  )
+  expect(await build.outputs[0]?.text()).toContain("initial-input")
+  const before = snapshot(entry)
+  for (const file of ["theme.css", "colors.css", "tsconfig.json", "initial/platform.ts"])
+    expect(before.files[`../../packages/shared/${file}`]).toBeDefined()
+  for (const file of ["dist/index.d.ts", "unused-browser.ts"])
+    appendFileSync(join(shared, file), "\n// unrelated")
+  expect(sourceRevision(entry)).toBe(before.revision)
+  configure("updated")
+  const after = snapshot(entry)
+  expect(after.files["../../packages/shared/updated/platform.ts"]).toBeDefined()
+  expect(after.files["../../packages/shared/initial/platform.ts"]).toBeUndefined()
+  appendFileSync(join(shared, "updated/platform.ts"), "\n// changed")
+  expect(sourceRevision(entry)).not.toBe(after.revision)
+})
+
 test("Git verification still rejects paths outside declared packages", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "workspace-"))
   const { entry } = project(temp.path)

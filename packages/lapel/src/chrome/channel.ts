@@ -175,6 +175,9 @@ export function route<P, S, E, R = never>(
 
 // Match the path and query, excluding the fragment. Only '*' is special.
 function matchesPath(pattern: string, path: string) {
+  // Chrome also injects /guide/* on /guide. The comparison includes the
+  // query, so this exception does not apply to /guide?query or /guidebook.
+  if (pattern === `${path}/*`) return true
   const parts = pattern.split("*")
   if (parts.length === 1) return pattern === path
   const first = parts.shift() ?? ""
@@ -191,6 +194,8 @@ function matchesPath(pattern: string, path: string) {
 
 function matchesPage(patterns: readonly string[], page: URL) {
   if (page.protocol !== "http:" && page.protocol !== "https:") return false
+  // URL.search drops the '?' of an empty query. Chrome keeps it when matching.
+  const search = page.search || (page.href.split("#", 1)[0]?.endsWith("?") ? "?" : "")
   return patterns.some((pattern) => {
     const scheme = pattern.indexOf("://")
     const slash = pattern.indexOf("/", scheme + 3)
@@ -199,7 +204,7 @@ function matchesPage(patterns: readonly string[], page: URL) {
     if (host.startsWith("*.")) {
       if (page.hostname !== host.slice(2) && !page.hostname.endsWith(host.slice(1))) return false
     } else if (page.hostname !== host) return false
-    return matchesPath(pattern.slice(slash), page.pathname + page.search)
+    return matchesPath(pattern.slice(slash), page.pathname + search)
   })
 }
 

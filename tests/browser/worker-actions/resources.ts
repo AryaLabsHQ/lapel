@@ -7,8 +7,8 @@ export const Reader = Chrome.ContentScript("Reader", {
   entry: "./reader.ts",
   injection: "automatic",
   world: "isolated",
-  matches: ["https://fixture.test/*", "https://foreign.test/*"],
-  runAt: "document_idle",
+  matches: ["https://fixture.test/guide/*", "https://foreign.test/*"],
+  runAt: "document_end",
   actions: { Mark: Action.make({ payload: Schema.String, success: Schema.String }) },
 })
 export const Worker = Chrome.Worker("Worker", {

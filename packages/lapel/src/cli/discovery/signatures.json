@@ -105,7 +105,7 @@
   },
   "BrowserTest.popup": {
     "source": "src/chrome/testing.ts",
-    "signature": "BrowserTest.popup<Name extends string, Model, Message, Events, R, V extends Elements, L>(implementation: Browser.PanelImplementation<Members<Name, Record<never, never>, Model, Message, Events, R | Host, V, L, never>, R, \"popup\">, options: { readonly bindings: readonly BrowserTest.Fixture[]; readonly target?: Extension.Target; })"
+    "signature": "BrowserTest.popup<Name extends string, Model, Message, Events, R, V extends Elements, L>(implementation: Browser.PanelImplementation<Members<Name, Record<never, never>, Model, Message, Events, R | Html.Host, V, L, never>, R, \"popup\">, options: { readonly bindings: readonly BrowserTest.Fixture[]; readonly target?: Extension.Target; })"
   },
   "BrowserTest.scenario": {
     "source": "src/testing/browser.ts",
@@ -137,7 +137,7 @@
   },
   "Chrome.ContentScript": {
     "source": "src/chrome/script.ts",
-    "signature": "Chrome.ContentScript<const Id extends string>(id: Id, props: Chrome.AutomaticContentScriptProps): Automatic<Id>\nChrome.ContentScript<const D extends Definitions>(id: string, props: keyof D extends never ? never : Chrome.AutomaticContentScriptProps<D>): WithActions<D>\nChrome.ContentScript<const D extends Definitions>(id: string, props: Browser.ContentScriptProps<D>): ReturnType<typeof Browser.ContentScript<D>>"
+    "signature": "Chrome.ContentScript<const Id extends string>(id: Id, props: Chrome.AutomaticContentScriptProps): Automatic\nChrome.ContentScript<const D extends Definitions>(id: string, props: keyof D extends never ? never : Chrome.AutomaticContentScriptProps<D>): WithActions<D>\nChrome.ContentScript<const D extends Definitions>(id: string, props: Browser.ContentScriptProps<D>): ReturnType<typeof Browser.ContentScript<D>>"
   },
   "Chrome.Debugger.detached": {
     "source": "src/chrome/events.ts",
@@ -158,6 +158,10 @@
   "Chrome.Navigation.historyChanged": {
     "source": "src/chrome/events.ts",
     "signature": "Chrome.Navigation.historyChanged: EventSource<Transition>"
+  },
+  "Chrome.Overlay": {
+    "source": "src/chrome/shadow.ts",
+    "signature": "Chrome.Overlay<const Id extends string>(id: Id, props: Chrome.AutomaticContentScriptProps)"
   },
   "Chrome.Tabs.removed": {
     "source": "src/chrome/events.ts",

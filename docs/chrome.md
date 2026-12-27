@@ -254,7 +254,21 @@ bun lapel zip
 
 ## Mount Effect UI on the page
 
-For a persistent widget, declare a separate automatic script without an action table. Build its commands with `Overlay.commands` as in the [popup example](#mount-the-popup). This excerpt assumes an `Overlay` declaration, its command table and a component factory that subscribes to URLs. See the [complete example](../packages/lapel/test/shadow/fixture.ts).
+Declare an overlay with the same injection rules as an automatic script. It has a command table like a [popup](#mount-the-popup). The renderer loads only in the document where the overlay runs.
+
+```ts
+import * as Chrome from "@lapeljs/core/chrome"
+
+export const Overlay = Chrome.Overlay("Overlay", {
+  entry: "./overlay.ts",
+  injection: "automatic",
+  world: "isolated",
+  matches: ["https://docs.example.test/guide/*"],
+  runAt: "document_idle",
+})
+```
+
+Use `Overlay.commands` to declare the commands. In `overlay.ts`, mount the component and subscribe to URLs. See the [complete example](../packages/lapel/test/shadow/fixture.ts).
 
 ```ts
 import * as Browser from "@lapeljs/core/browser"
@@ -268,6 +282,14 @@ export default Overlay.implement({
 })
 ```
 
-Lapel waits for the body, attaches the host and mounts Effect UI without updating the page head. Import each stylesheet as text. Viewport mounts let clicks through by default. Set `pointer-events: auto` on interactive controls. A replacement under the same script ID, host removal or runtime revocation tears down the mount, subscriptions and commands. A same-document navigation can leave the widget mounted.
+Lapel waits for the body, attaches the host and mounts Effect UI without updating the page head. Import each stylesheet as text. Viewport mounts let clicks through by default. Set `pointer-events: auto` on interactive controls.
 
-`navigation.urls` emits the current URL and subsequent distinct URLs. In a script’s setup, use `yield* navigation.watch({ before, after })` for a scoped observer without an initial notification. Pause in `before` and check the actual URL in `after` on a later browser task. Cancellation can leave the original URL in place. Without the Navigation API, Lapel uses events and polling, so the first notification may arrive after the URL changes.
+The shadow root is closed by default. With `mode: "open"`, page scripts can use `host.shadowRoot` to read rendered text, change controls and trigger clicks. Even with a closed root, the page can remove the host. Keep authorization checks in the worker.
+
+A replacement under the same script ID, host removal or runtime revocation tears down the mount, subscriptions and commands. A same-document navigation can leave the widget mounted.
+
+`navigation.urls` emits the current URL and subsequent distinct URLs. Use `yield* navigation.watch({ intent, before, after })` for a scoped observer without an initial notification. Only `after` is required.
+
+- Use `intent` to snapshot the old page before the site can render new content. A request can become a download or return no content, so an intent alone should never suspend a reader.
+- Use `before` for a known same-document navigation or the first observable commit of an intercepted link. Check the resulting URL in `after` on a later browser task. Cancellation can leave the original URL in place.
+- A new document gets its own scope. Without the Navigation API, Lapel uses events and polling, so the first notification may arrive after the URL changes. Prerendered documents wait for activation before starting automatic scripts.

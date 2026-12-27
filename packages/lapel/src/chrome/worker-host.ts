@@ -4,7 +4,8 @@ import { planEntries } from "../plan.ts"
 import type { ScriptRegistration } from "../registration.ts"
 import { createRegistry, PlanError, Registry, type Resource } from "../resource.ts"
 import { invokeWorker, type WorkerExchange } from "./channel.ts"
-import type { HostImplementation } from "./host.ts"
+import { type HostImplementation, ShadowRenderer } from "./host.ts"
+import * as renderer from "./shadow-renderer.ts"
 import { type Method, methods } from "./worker-actions.ts"
 
 /** Mount an automatic entry against a fixture document, including revocation and teardown. */
@@ -19,7 +20,8 @@ export function scriptHost(
       return yield* new PlanError({ message: "Expected the automatic script's own implementation" })
     const entries = yield* planEntries(graph, script, implementation, script.entry, new Map())
     const lifetime = yield* Scope.fork(yield* Effect.scope)
-    start(contentSetup(implementation.setup(entries), lifetime), lifetime)
+    const setup = Effect.provideService(implementation.setup(entries), ShadowRenderer, renderer)
+    start(contentSetup(setup, lifetime), lifetime)
   })
   return { setup }
 }
