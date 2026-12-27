@@ -26,6 +26,7 @@ function run(args: string[], exit = 0, env: Record<string, string> = {}) {
     const log = output + result.stderr
     for (const value of [
       "prior-item",
+      "PRIVATE_NO_QUEUE",
       "ignored-item",
       "new-item",
       "hiddenAccount",
@@ -156,3 +157,33 @@ assert.equal(mixed.scenarios[0].status, "failed")
 assert.equal(mixed.scenarios[1].status, "passed")
 assert.equal(mixed.scenarios[1].name, "ReadPanel")
 console.log("An unavailable previous build preserved the independent popup result")
+
+const siblings = JSON.parse(
+  run(verify, 1, {
+    ...pin,
+    LAPEL_FIXTURE_SIBLINGS: "1",
+    LAPEL_FIXTURE_MIXED: "1",
+    LAPEL_PREVIOUS_ZIP: current.path,
+  }),
+)
+assert.equal(siblings.status, "failed")
+const outcomes = siblings.receipts.flatMap(
+  (group: { scenarios: { name: string; status: string; failedStep?: string }[] }) =>
+    group.scenarios.map((test) => [test.name, test.status, test.failedStep]),
+)
+assert.deepEqual(outcomes, [
+  ["Upgrade", "failed", "session"],
+  ["Crashed", "failed", "effect"],
+  ["Fresh", "passed", undefined],
+  ["ReadPanel", "passed", undefined],
+])
+const codes = siblings.diagnostics.map(({ code }: { code: string }) => code)
+assert.ok(codes.includes("LAPEL_PREVIOUS_ZIP"))
+assert.ok(codes.includes("VerifyScenarioFailed"))
+const resume = siblings.evidence.filter(({ id }: { id: string }) => id === "Capture/Resume")
+assert.equal(resume.length, 2)
+assert.equal(resume[0].status, "failed")
+assert.equal(resume[1].scenario, "Fresh")
+assert.equal(resume[1].status, "passed")
+assert.equal(resume[1].reply, "failure")
+console.log("A failed upgrade and a crashed case preserved an independent typed failure reply")

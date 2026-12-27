@@ -7,6 +7,7 @@ import {
   saveBaseline,
   selectChanges,
 } from "../../src/cli/change-select.ts"
+import { requirements } from "../../src/cli/proof.ts"
 import { projectReport } from "../../src/cli/report.ts"
 import { snapshot } from "../../src/cli/revision.ts"
 
@@ -360,6 +361,98 @@ test("a covered operation links exact browser cases and selects full owner group
   expect(await projectReport("inspect", entry, "Reader/Stop")).toMatchObject({
     ok: false,
     code: "LAPEL_INSTALLATION_TARGET",
+  })
+}, 20_000)
+
+test("a coverage edit tracks old and new operations without spreading to unrelated tests", async () => {
+  using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
+  const entry = project(dir.path)
+  const scenario = (covers: string) =>
+    writeFileSync(
+      join(dir.path, "capture.case.ts"),
+      `
+    import { BrowserTest } from "@lapeljs/core/testing"
+    import { Effect } from "effect"
+    import { Capture, Reader } from "./resources.ts"
+    const options = {
+      source: import.meta.url, target: Capture,
+      installation: { network: "offline", origins: ["https://example.test"] },
+      uses: { page: BrowserTest.Page, popup: BrowserTest.Popup },
+      run: () => Effect.die("PRIVATE"),
+    }
+    export default [
+      BrowserTest.scenario("Watch", { ...options, ${covers} }),
+      BrowserTest.scenario("Sibling", { ...options, covers: [Capture.Pause] }),
+    ]
+  `,
+    )
+  writeFileSync(
+    join(dir.path, "other.case.ts"),
+    `
+    import { play, worker } from "@lapeljs/core/testing"
+    import { Effect } from "effect"
+    export default [
+      worker("Capture/Visit", import.meta.url, Effect.void),
+      worker("Capture/Status", import.meta.url, Effect.void),
+      play("Panel/Refresh", import.meta.url, Effect.void),
+    ]
+  `,
+  )
+  writeFileSync(
+    join(dir.path, "lapel.tests.ts"),
+    `
+    import capture from "./capture.case.ts"
+    import other from "./other.case.ts"
+    export default [...capture, ...other]
+  `,
+  )
+  const check = () => projectReport("check", entry, "changed")
+  scenario("")
+  expect(await check()).toMatchObject({ ok: true })
+  const initial = await loadInspection(entry, "chrome")
+  const base = { ref: "HEAD", commit: "1".repeat(40), ...snapshot(entry) }
+  saveBaseline(entry, "chrome", initial)
+  const group = initial.tests.filter((test) => test.layer === "browser")
+  expect(group.map((test) => test.name)).toEqual(["Watch", "Sibling"])
+  const delta = {
+    changed: ["capture.case.ts"],
+    affected: {
+      ids: ["Capture", "Reader"],
+      tests: [
+        { id: "Capture", name: "Watch" },
+        { id: "Capture", name: "Sibling" },
+      ],
+    },
+    coverage: { unverifiedEntries: ["Capture", "Reader"] },
+  }
+  scenario("covers: [Reader]")
+  expect(await check()).toMatchObject(delta)
+  const added = await loadInspection(entry, "chrome")
+  const addition = selectChanges(entry, "chrome", added, base)
+  expect(addition).toMatchObject(delta)
+  expect(addition.affected.tests).toEqual(added.tests.filter((test) => test.layer === "browser"))
+  expect(requirements(added, addition).find((item) => item.id === "Reader")).toMatchObject({
+    id: "Reader",
+    required: "page.expectScript",
+    registrations: ["Capture"],
+    installedScenario: "Watch",
+  })
+  const withReader = { ...base, ...snapshot(entry) }
+  saveBaseline(entry, "chrome", added)
+  scenario("covers: [Capture.Status]")
+  expect(await check()).toMatchObject({
+    ...delta,
+    affected: { ...delta.affected, ids: ["Capture", "Capture/Status", "Reader"] },
+    coverage: { ...delta.coverage, unverifiedActions: ["Capture/Status"] },
+  })
+  scenario("")
+  const removed = await loadInspection(entry, "chrome")
+  const removal = selectChanges(entry, "chrome", removed, withReader)
+  expect(removal).toMatchObject(delta)
+  expect(requirements(removed, removal).some((item) => item.id === "Reader")).toBe(false)
+  expect(await check()).toMatchObject({
+    affected: { ids: ["Capture", "Capture/Status"], tests: group },
+    coverage: { unverifiedActions: ["Capture/Status"] },
   })
 }, 20_000)
 

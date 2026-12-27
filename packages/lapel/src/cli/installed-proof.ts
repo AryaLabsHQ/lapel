@@ -44,8 +44,10 @@ export function installedObservation(id: string, required: Operation, scenario: 
   let script: string | undefined
   let terminated = false
   let trigger: BrowserOperation | undefined
-  let reply: { action: string; caller: string; outcome: BrowserOperation } | undefined
-  for (const { op, resource, caller, changed } of currentSteps(scenario)) {
+  let reply:
+    | { action: string; caller: string; outcome: BrowserOperation; reply: "success" | "failure" }
+    | undefined
+  for (const { op, resource, caller, changed, reply: resultTag } of currentSteps(scenario)) {
     if (op === "background.terminate") terminated = true
     if (op === "page.open" || op === "page.navigate" || op === "popup.open") {
       if (terminated) trigger = op
@@ -66,8 +68,8 @@ export function installedObservation(id: string, required: Operation, scenario: 
       baseline = undefined
     } else if (op === "page.expectAction" || op === "popup.expectAction") {
       const source = op === "page.expectAction" ? caller : panel
-      if (resource && source) {
-        const result = { action: resource, caller: source, outcome: op }
+      if (resource && source && resultTag) {
+        const result = { action: resource, caller: source, outcome: op, reply: resultTag }
         if (required === "worker.action" && resource === id) return result
         // Prefer a full cold-start observation if this case also has one.
         if (required === "worker.run" && resource.startsWith(`${id}/`)) reply ??= result

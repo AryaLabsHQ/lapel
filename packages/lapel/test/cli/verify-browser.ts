@@ -41,7 +41,8 @@ if (!native) {
   assert.equal(only.code, "LAPEL_INSTALLATION_OFFLINE")
   assert.equal(only.status, "blocked")
   assert.equal(verify(offHost.path, 1).status, "blocked")
-  writeFileSync(file, catalog.replace("process.env.LAPEL_FIXTURE_MIXED", "true"))
+  const mixedCatalog = catalog.replace("process.env.LAPEL_FIXTURE_MIXED", "true")
+  writeFileSync(file, mixedCatalog)
   const mixed = JSON.parse(run(offHost.path, 1, ...args))
   assert.equal(mixed.code, "LAPEL_INSTALLATION_OFFLINE")
   assert.equal(mixed.scenarios[0].status, "blocked")
@@ -51,8 +52,25 @@ if (!native) {
   assert.equal(report.receipts.length, 2)
   assert.equal(report.receipts.find(({ id }: { id: string }) => id === "Panel").status, "passed")
   assert.ok(
+    report.evidence.some(
+      ({ scenario, status }: { scenario: string; status: string }) =>
+        scenario === "ReadPanel" && status === "passed",
+    ),
+  )
+  assert.ok(
     report.diagnostics.some(({ code }: { code: string }) => code === "LAPEL_INSTALLATION_OFFLINE"),
   )
+  // A real failure in the other case takes precedence over the offline block.
+  writeFileSync(
+    file,
+    mixedCatalog.replace("yield* popup.open(Panel)", 'yield* Effect.die("probe")'),
+  )
+  const failed = JSON.parse(run(offHost.path, 1, ...args))
+  assert.equal(failed.ok, false)
+  assert.notEqual(failed.status, "blocked")
+  assert.notEqual(failed.code, "LAPEL_INSTALLATION_OFFLINE")
+  assert.equal(failed.scenarios[0].status, "blocked")
+  assert.equal(failed.scenarios[1].status, "failed")
   console.log(
     "Unavailable offline installation blocked only that case and preserved popup evidence",
   )

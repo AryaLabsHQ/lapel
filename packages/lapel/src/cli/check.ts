@@ -74,6 +74,21 @@ function hostPermissions(graph: Baseline) {
   return graph.nodes.find((node) => node.type === "Chrome.Worker")?.hostPermissions ?? {}
 }
 
+// Browser names are unique within a target and owner. The local layers can
+// have multiple unnamed cases, so compare their registrations as a group.
+function changedRegistrations(before: readonly TestRef[], after: readonly TestRef[]) {
+  const registrationKey = ({ id, layer, name }: TestRef) => JSON.stringify([id, layer, name])
+  const old = Map.groupBy(before, registrationKey)
+  const current = Map.groupBy(after, registrationKey)
+  const changed: TestRef[] = []
+  for (const key of new Set([...old.keys(), ...current.keys()])) {
+    const prior = old.get(key) ?? []
+    const next = current.get(key) ?? []
+    if (!isDeepStrictEqual(prior, next)) changed.push(...prior, ...next)
+  }
+  return changed
+}
+
 export function impact(
   before: Baseline | null,
   after: Baseline,
@@ -122,11 +137,9 @@ export function impact(
       if (!node.definition && node.type !== "Capability") ids.add(node.id)
     }
   }
-  // Editing a case imported by the catalog does not rewrite every other
-  // registration. Only select all groups for a catalog edit or changed refs.
-  if (changed.includes("lapel.tests.ts") || !isDeepStrictEqual(before?.tests, after.tests)) {
-    for (const test of tests) ids.add(test.id)
-  }
+  // Editing the catalog itself can change even cases with identical metadata.
+  const registrations = changedRegistrations(before?.tests ?? [], after.tests)
+  for (const test of changed.includes("lapel.tests.ts") ? tests : registrations) ids.add(test.id)
   const owned = new Set<string>()
   for (const path of paths) {
     const owners = nodes.filter(
@@ -185,7 +198,11 @@ export function impact(
     for (const id of node.uses) if (actions.has(id)) ids.add(id)
   }
 
-  const affected = after.nodes.filter((node) => ids.has(node.id))
+  // A changed declaration affects proof for both its old and new operations.
+  // Keep these separate from source edits so callers and local tests stay focused.
+  const affectedIds = new Set(ids)
+  for (const test of registrations) for (const id of test.covers ?? []) affectedIds.add(id)
+  const affected = after.nodes.filter((node) => affectedIds.has(node.id))
   const registered = new Set(
     after.tests
       .filter((test) => test.layer === "chrome" || test.layer === "toolbar")
@@ -209,7 +226,11 @@ export function impact(
   // operation selects the browser group without selecting the owner's local tests.
   const browserGroups = new Set(
     after.tests
-      .filter((test) => test.layer === "browser" && test.covers?.some((id) => ids.has(id)))
+      .filter(
+        (test) =>
+          test.layer === "browser" &&
+          (affectedIds.has(test.id) || test.covers?.some((id) => affectedIds.has(id))),
+      )
       .map((test) => test.id),
   )
   return {
@@ -241,8 +262,8 @@ export function impact(
         .sort(),
     },
     affected: {
-      ids: [...ids].sort(),
-      actions: [...ids].filter((id) => actions.has(id)).sort(),
+      ids: [...affectedIds].sort(),
+      actions: [...affectedIds].filter((id) => actions.has(id)).sort(),
       tests: after.tests.filter(
         (test) =>
           unknown || ids.has(test.id) || (test.layer === "browser" && browserGroups.has(test.id)),
@@ -250,7 +271,7 @@ export function impact(
       permissions: unique([
         ...added,
         ...removed,
-        ...nodes.filter((node) => ids.has(node.id)).flatMap((node) => node.permissions),
+        ...nodes.filter((node) => affectedIds.has(node.id)).flatMap((node) => node.permissions),
       ]),
     },
     permissions: { added, removed },

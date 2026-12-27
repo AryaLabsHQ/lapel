@@ -67,5 +67,29 @@ export default [
         yield* storage.expectRaw("privateQueue", [], ["prior-item", "new-item"])
       }),
   }),
+  ...(process.env.LAPEL_FIXTURE_SIBLINGS
+    ? [
+        BrowserTest.scenario("Crashed", {
+          target: Capture,
+          installation: { network: "offline", origins: [origin] },
+          uses: { page: BrowserTest.Page },
+          // Exit only the isolated case worker, as if it crashed before its first step.
+          run: () => Effect.sync(() => process.exit(7)),
+        }),
+        BrowserTest.scenario("Fresh", {
+          target: Capture,
+          covers: [Capture.Resume],
+          installation: { network: "offline", origins: [origin] },
+          uses: { page: BrowserTest.Page, popup: BrowserTest.Popup },
+          run: ({ page, popup }) =>
+            Effect.gen(function* () {
+              yield* page.open({ url: `${origin}/neutral`, html: "<p>Blank page</p>" })
+              yield* popup.open(Panel)
+              yield* popup.expectAction(Capture.Resume, { error: "PRIVATE_NO_QUEUE" })
+              yield* popup.close()
+            }),
+        }),
+      ]
+    : []),
   ...(process.env.LAPEL_FIXTURE_MIXED ? [{ ...ordinary, note: "existing metadata" }] : []),
 ]

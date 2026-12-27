@@ -24,9 +24,13 @@ type Panel = Resource<void> & { readonly commands: unknown }
 type Script = Resource<ScriptRegistration> & { readonly matches: readonly string[] }
 type Worker = Resource<void> & { readonly [methods]: Readonly<Record<string, unknown>> }
 type InstalledTarget = Panel | Worker | Script
-type ActionArgs<P, S> = { readonly success: S } & ([P] extends [typeof Schema.Void.Type]
-  ? { readonly payload?: P }
-  : { readonly payload: P })
+type ActionArgs<P, S, E> = NoInfer<
+  ([P] extends [typeof Schema.Void.Type] ? { readonly payload?: P } : { readonly payload: P }) &
+    (
+      | { readonly success: S; readonly error?: never }
+      | ([E] extends [never] ? never : { readonly error: E; readonly success?: never })
+    )
+>
 const checkpointId = Symbol("StorageCheckpoint")
 export interface StorageCheckpoint {
   readonly [checkpointId]: true
@@ -142,7 +146,7 @@ function services(execute: Execute, installation?: Installation) {
   function expectAction<P, S, E>(
     caller: Script | undefined,
     method: Method<P, S, E>,
-    args: ActionArgs<NoInfer<P>, NoInfer<S>>,
+    args: ActionArgs<P, S, E>,
     current?: symbol,
   ) {
     const operation = caller ? "page.expectAction" : "popup.expectAction"
@@ -150,10 +154,19 @@ function services(execute: Execute, installation?: Installation) {
       const sender = caller ?? popup
       if (!sender || !method.from.includes(sender) || method.id !== method.rpc._tag)
         return yield* invalid(operation)
+      const expectsFailure = Object.hasOwn(args, "error")
+      if (expectsFailure === Object.hasOwn(args, "success")) return yield* invalid(operation)
       const payload = yield* Schema.encodeUnknownEffect(
         Schema.toCodecJson(method.rpc.payloadSchema),
         strict,
       )(args.payload)
+      if (expectsFailure) {
+        const error = yield* Schema.encodeUnknownEffect(
+          Schema.toCodecJson(method.rpc.errorSchema),
+          strict,
+        )(args.error)
+        return { action: method.id, payload, error }
+      }
       const success = yield* Schema.encodeUnknownEffect(
         Schema.toCodecJson(method.rpc.successSchema),
         strict,
@@ -188,7 +201,7 @@ function services(execute: Execute, installation?: Installation) {
           expectAction: <P, S, E>(
             script: Script,
             method: Method<P, S, E>,
-            args: ActionArgs<NoInfer<P>, NoInfer<S>>,
+            args: ActionArgs<P, S, E>,
           ) => expectAction(script, method, args, current),
         }
       }),
@@ -219,7 +232,7 @@ function services(execute: Execute, installation?: Installation) {
           yield* send({ op: "popup.open", popup: panel.id })
           popup = panel
         }),
-      expectAction: <P, S, E>(method: Method<P, S, E>, args: ActionArgs<NoInfer<P>, NoInfer<S>>) =>
+      expectAction: <P, S, E>(method: Method<P, S, E>, args: ActionArgs<P, S, E>) =>
         expectAction(undefined, method, args),
       click: (selector: string) => send({ op: "popup.click", selector }),
       expectText: (selector: string, text: string, options: Match = {}) =>

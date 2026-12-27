@@ -98,7 +98,7 @@ assert.ok(await registered())
 await clear()
 await page.goto(other)
 await observer.expectScript(Reader.id)
-await assert.rejects(observer.expectAction(register), /expected success/)
+await assert.rejects(observer.expectAction(register), /expected reply/)
 assert.ok(!(await registered()))
 
 // Forged main- and child-frame URLs have positive coverage and the expected

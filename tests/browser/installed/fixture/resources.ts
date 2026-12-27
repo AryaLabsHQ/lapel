@@ -15,6 +15,6 @@ export const Capture = Chrome.Worker("Capture", {
   permissions: { webNavigation: "Observe the neutral wake page" },
   actions: {
     Add: Action.make({ from: [Reader], payload: Schema.String, success: Schema.Int }),
-    Resume: Action.make({ from: [Panel], success: Schema.Boolean }),
+    Resume: Action.make({ from: [Panel], success: Schema.Boolean, error: Schema.String }),
   },
 })

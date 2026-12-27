@@ -39,7 +39,9 @@ export async function installedScenario(
   requireOffline("chrome")
   const resources = installationResources(nodes)
   const cleanup = new AsyncDisposableStack()
-  const context = await launchBrowser(true)
+  const context = await launchBrowser(true).catch(() => {
+    throw new Diagnostic(installationIssue("LAPEL_INSTALLATION_SETUP"))
+  })
   let active: InstalledPackage | undefined
   cleanup.defer(async () => active?.[Symbol.asyncDispose]())
   cleanup.defer(() => context.close())

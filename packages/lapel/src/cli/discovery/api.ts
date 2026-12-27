@@ -768,7 +768,7 @@ const services = [
   })
 })`,
     "Open a local HTML fixture and select text, click or check elements. For offline Chrome installs, open and navigate require an exact URL on a declared origin. Supply distinct same-origin JSON responses for fixture GET requests. Pair expectScript with an outcome in that document.",
-    "Navigation and upgrade invalidate document handles. Use open for the first page after installation or replacement. expectAction sends a separate worker request and checks exact success. It cannot prove the script called the worker automatically.",
+    "Navigation and upgrade invalidate document handles. Use open for the first page after installation or replacement. expectAction sends a separate worker request and checks an exact success or declared error. It cannot prove the script called the worker automatically.",
     ["Chrome.ContentScript", "Chrome.Worker", "BrowserTest.Extension"],
   ],
   [
@@ -815,7 +815,7 @@ const services = [
   [
     "BrowserTest.Popup",
     "{ popup: BrowserTest.Popup }",
-    "Open the toolbar popup, click a control, check text and close the popup. In an installed Chrome case, open a fixture page first. Use popup.expectAction(action, { payload, success }) for an exact worker reply from an authorized popup.",
+    "Open the toolbar popup, click a control, check text and close the popup. In an installed Chrome case, open a fixture page first. Use popup.expectAction(action, { payload, success }) for an exact reply or { payload, error } for a declared failure. A defect or lost reply fails either assertion.",
     "A direct action call sends a separate request. It cannot establish that a click sent the request. Close the popup before upgrading or terminating the worker.",
     ["BrowserTest.Extension", "BrowserTest.Page"],
   ],

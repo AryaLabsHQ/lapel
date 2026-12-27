@@ -190,6 +190,9 @@ function observed(
     mode,
     mechanism,
     ...(step.op === "page.expectAction" && { caller: step.script }),
+    ...((step.op === "page.expectAction" || step.op === "popup.expectAction") && {
+      reply: "error" in step ? ("failure" as const) : ("success" as const),
+    }),
     ...(result.mode === "browser" && result.probe !== undefined && { probe: result.probe }),
     ...(result.mode === "browser" && result.changed !== undefined && { changed: result.changed }),
   }
@@ -302,6 +305,10 @@ async function runScenario(
   } catch (error) {
     if (error instanceof Diagnostic) {
       const { code } = error.fields
+      // Discovery already succeeded. A child that exited or timed out during
+      // this case cannot invalidate the results of an independent scenario.
+      if (installed && code === "InvalidTestCatalog")
+        return { name, status: "failed", steps, failedStep: failedStep ?? "effect", ...detail }
       if (!installed || steps.length || !Schema.is(InstallationFailure)(code)) throw error
       const status = code === "LAPEL_INSTALLATION_OFFLINE" ? "blocked" : "failed"
       return { name, steps, status, failedStep: "session", code }

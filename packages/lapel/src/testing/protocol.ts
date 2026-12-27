@@ -54,7 +54,10 @@ const Version = Schema.Int.check(Schema.isGreaterThan(0))
 const RecordValue = Schema.Struct({ version: Version, value: Schema.Json })
 const Token = Schema.Int.check(Schema.isGreaterThan(0))
 const Index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const rpc = { action: ActionId, payload: Schema.Json, success: Schema.Json }
+const rpc = { action: ActionId, payload: Schema.Json }
+// Forbid the other field even when a decoder strips unknown properties.
+const success = { ...rpc, success: Schema.Json, error: Schema.optionalKey(Schema.Never) }
+const failure = { ...rpc, error: Schema.Json, success: Schema.optionalKey(Schema.Never) }
 const Page = Schema.Struct({
   html: Text,
   url: Schema.optionalKey(Schema.String),
@@ -93,7 +96,8 @@ const steps = [
     Schema.makeFilter(validRoutes),
   ),
   Schema.Struct({ op: Schema.Literal("page.expectScript"), script: Id }),
-  Schema.Struct({ op: Schema.Literal("page.expectAction"), script: Id, ...rpc }),
+  Schema.Struct({ op: Schema.Literal("page.expectAction"), script: Id, ...success }),
+  Schema.Struct({ op: Schema.Literal("page.expectAction"), script: Id, ...failure }),
   Schema.Struct({ op: Schema.Literal("page.selectText"), ...target }),
   Schema.Struct({ op: Schema.Literal("page.click"), ...target }),
   Schema.Struct({ op: Schema.Literal("page.expectAttached"), ...target }),
@@ -110,7 +114,8 @@ const steps = [
     ...target,
   }),
   Schema.Struct({ op: Schema.Literal("popup.open"), popup: Id }),
-  Schema.Struct({ op: Schema.Literal("popup.expectAction"), ...rpc }),
+  Schema.Struct({ op: Schema.Literal("popup.expectAction"), ...success }),
+  Schema.Struct({ op: Schema.Literal("popup.expectAction"), ...failure }),
   Schema.Struct({ op: Schema.Literal("popup.click"), selector: Text }),
   Schema.Struct({ op: Schema.Literal("popup.expectText"), selector: Text, ...match }),
   Schema.Struct({ op: Schema.Literal("popup.close") }),
@@ -159,7 +164,9 @@ const steps = [
 
 export const BrowserStep = Schema.Union(steps)
 export type BrowserStep = typeof BrowserStep.Type
-export const BrowserOperation = Schema.Literals(steps.map((step) => step.fields.op.literal))
+export const BrowserOperation = Schema.Literals([
+  ...new Set(steps.map((step) => step.fields.op.literal)),
+])
 export type BrowserOperation = typeof BrowserOperation.Type
 
 /** Bind the decoded document and every response to a declared offline origin. */

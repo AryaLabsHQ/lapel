@@ -95,12 +95,12 @@ for (const file of ["worker.js", "background.js", undefined]) {
   await page.goto("https://example.test/")
   await extension.expectRunning()
 
-  // An unrelated wake before the intended navigation cannot earn credit.
+  // A reply proves the worker restarted before the intended navigation,
+  // regardless of how long Chromium takes to deliver the unrelated message.
+  await page.goto(document)
   await extension.terminate()
-  await Promise.all([
-    assert.rejects(extension.beforeTrigger(), /Worker woke before its trigger/),
-    Bun.sleep(60).then(() => page.reload()),
-  ])
+  assert.equal(await ask(), "new · 日本語 🐦")
+  await assert.rejects(extension.beforeTrigger(), /Worker woke before its trigger/)
   await assert.rejects(extension.expectRunning())
   await context.close()
   console.log(file ? `Same-version upgrade from ${file} passed` : "Fresh installation passed")

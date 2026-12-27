@@ -21,6 +21,9 @@ const automatic = {
 const Reader = Chrome.ContentScript("Reader", { ...automatic, actions: { Read: Action.make({}) } })
 const Overlay = Chrome.Overlay("Overlay", automatic)
 const Panel = Chrome.Popup("Panel", { title: "Panel", entry: "./panel.ts" })
+class Unavailable extends Schema.TaggedError<Unavailable>()("Unavailable", {
+  reason: Schema.String,
+}) {}
 const Worker = Chrome.Worker("Worker", {
   entry: "./worker.ts",
   actions: {
@@ -28,6 +31,16 @@ const Worker = Chrome.Worker("Worker", {
       from: [Reader],
       payload: Schema.NumberFromString,
       success: Schema.Struct({ count: Schema.NumberFromString }),
+      error: Schema.Struct({ limit: Schema.NumberFromString }),
+    }),
+    Connect: Action.make({ from: [Panel], error: Unavailable }),
+    Broken: Action.make({
+      from: [Panel],
+      error: Schema.String.check(
+        Schema.makeFilter((value) => {
+          throw new Error(value)
+        }),
+      ),
     }),
     Reset: Action.make({ from: [Panel] }),
   },
@@ -84,6 +97,81 @@ test("installed registrations normalize references and encode exact action expec
     { op: "popup.expectAction", action: "Worker/Reset", payload: null, success: null },
     { op: "popup.close" },
   ])
+})
+
+test("declared action failures use their own codecs and preserve the request", async () => {
+  const item = Test.scenario("Failures", {
+    target: Worker,
+    installation,
+    uses,
+    covers: [Worker.Add, Worker.Connect],
+    run: ({ page, popup }) =>
+      Effect.gen(function* () {
+        const doc = yield* page.open(fixture)
+        yield* doc.expectAction(Reader, Worker.Add, { payload: 9, error: { limit: 8 } })
+        yield* popup.open(Panel)
+        yield* popup.expectAction(Worker.Connect, { error: new Unavailable({ reason: "Offline" }) })
+      }),
+  })
+  const steps: BrowserStep[] = []
+  await Effect.runPromise(record(item, steps))
+  expect(steps).toEqual([
+    { op: "page.open", ...fixture },
+    {
+      op: "page.expectAction",
+      script: "Reader",
+      action: "Worker/Add",
+      payload: "9",
+      error: { limit: "8" },
+    },
+    { op: "popup.open", popup: "Panel" },
+    {
+      op: "popup.expectAction",
+      action: "Worker/Connect",
+      payload: null,
+      error: { _tag: "Unavailable", reason: "Offline" },
+    },
+  ])
+})
+
+test("ambiguous, undeclared and malformed action expectations fail before sending", async () => {
+  const secret = "private-error"
+  const item = Test.scenario("InvalidReply", {
+    target: Worker,
+    installation,
+    uses,
+    run: ({ page, popup }) =>
+      Effect.gen(function* () {
+        const doc = yield* page.open(fixture)
+        yield* popup.open(Panel)
+        const error = new Unavailable({ reason: secret })
+        const mixed = { success: undefined, error }
+        const extra = { limit: 1, private: secret }
+        for (const invalid of [
+          // @ts-expect-error a void success still needs an explicit expectation
+          popup.expectAction(Worker.Connect, {}),
+          // @ts-expect-error reply alternatives are exclusive even on a variable
+          popup.expectAction(Worker.Connect, mixed),
+          // @ts-expect-error an action with no declared error cannot expect a failure
+          popup.expectAction(Worker.Reset, { error }),
+          // @ts-expect-error only the declared domain error is accepted
+          popup.expectAction(Worker.Connect, { error: secret }),
+          popup.expectAction(Worker.Broken, { error: secret }),
+          // @ts-expect-error the payload is still required on failure
+          doc.expectAction(Reader, Worker.Add, { error: { limit: 1 } }),
+          // @ts-expect-error the expected limit must be the decoded number
+          doc.expectAction(Reader, Worker.Add, { payload: 1, error: { limit: secret } }),
+          doc.expectAction(Reader, Worker.Add, { payload: 1, error: extra }),
+        ]) {
+          const failure = yield* Effect.flip(invalid)
+          expect(failure.reason).toBe("InvalidStep")
+          expect(JSON.stringify(failure)).not.toContain(secret)
+        }
+      }),
+  })
+  const steps: BrowserStep[] = []
+  await Effect.runPromise(record(item, steps))
+  expect(steps.map((step) => step.op)).toEqual(["page.open", "popup.open"])
 })
 
 test("a checkpoint spans the upgrade while old document and popup handles expire", async () => {
@@ -294,6 +382,17 @@ test("strict IPC steps reject ambiguous routes, malformed actions and invalid st
   const open = { op: "page.open", ...fixture } as const
   expect(isFixturePage(open, installation)).toBe(true)
   expect(isFixturePage(open, { ...installation, origins: [] })).toBe(false)
+  for (const caller of [
+    { op: "page.expectAction", script: "Reader" },
+    { op: "popup.expectAction" },
+  ]) {
+    const request = { ...caller, action: "Worker/Connect", payload: null }
+    expect(Schema.is(BrowserStep)(request)).toBe(false)
+    expect(Schema.is(BrowserStep)({ ...request, success: null, error: null })).toBe(false)
+    expect(decode({ ...request, success: null, error: undefined })._tag).toBe("None")
+    expect(decode({ ...request, error: 1n })._tag).toBe("None")
+    expect(decode({ ...request, error: null })._tag).toBe("Some")
+  }
   for (const invalid of [
     { op: "extension.upgrade", path: "no" },
     { ...open, url: "file:///tmp/file" },

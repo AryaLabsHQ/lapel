@@ -86,6 +86,8 @@ For example, adding a keyboard command that calls an existing action creates a n
 
 Each entry under `receipts` records a test group. Its `proof` links the run to the target, browser version, source revision, catalog digest, ZIP digest and Git base. Read individual scenario steps to distinguish an OS key from browser automation or a simulated interaction. The `evidence` array records which required trigger and subsequent outcome matched. A popup can have working toolbar evidence alongside individual commands that still lack browser registrations. Check `plan.coverage.missingBrowser` before claiming command coverage.
 
+Read the scenario name alongside the resource ID. Two cases can cover the same action. If an upgrade fails and a fresh installation passes, the group fails and the report keeps both results. For direct worker calls, `reply` distinguishes a successful value from a declared failure. An expected failure can pass a case without demonstrating a successful operation.
+
 A changed run also requires a matching `Test.toolbar` fixture for each command in `plan.coverage.directPopupCommands`. Chrome also accepts its legacy `Test.chrome` fixture. A change to a file that defines several commands may leave the specific command unknown. A known base can identify a command whose graph entry changed. On an unknown base, review the missing list for every command you edited.
 
 ## Compare with a Git base

@@ -406,18 +406,15 @@ export async function verify(
           stale = true
           break
         }
-        let installationFailed = false
         for (const scenario of receipt.scenarios ?? []) {
           if (!scenario.code) continue
           const issue = installationIssue(scenario.code)
           diagnostics.push({ ...issue, resource: id, field: scenario.name })
-          if (scenario.status === status) installationFailed = true
         }
-        if (installationFailed) continue
+        const other = receipt.scenarios?.filter((item) => item.status === status)
+        if (other?.length && other.every((item) => item.code)) continue
         if (status === "blocked") {
-          let operation = receipt.scenarios?.find(
-            (scenario) => scenario.status === "blocked",
-          )?.failedStep
+          let operation = other?.find((item) => !item.code)?.failedStep
           let message =
             operation && operation !== "display"
               ? `The isolated browser cannot perform ${operation}.`

@@ -8,6 +8,7 @@ export const Observation = Schema.Struct({
   changed: Schema.optionalKey(Schema.Boolean),
   resource: Schema.optionalKey(Schema.String),
   caller: Schema.optionalKey(Schema.String),
+  reply: Schema.optionalKey(Schema.Literals(["success", "failure"])),
   mode: Schema.Literals(["browser", "native", "fixture"]),
   mechanism: Schema.Literals(["x11", "playwright", "cdp", "webdriver", "bidi", "fixture"]),
 })
@@ -73,11 +74,13 @@ export function expected(
 
 export function validObservation(
   { target, native }: Pick<BrowserSession, "target" | "native">,
-  { op, mode, mechanism, probe, caller, changed }: Observation,
+  { op, mode, mechanism, probe, caller, changed, reply }: Observation,
   installed = false,
 ) {
   if (target === "safari") return false
   if ((op === "page.expectAction") !== (caller !== undefined)) return false
+  if ((op === "page.expectAction" || op === "popup.expectAction") !== (reply !== undefined))
+    return false
   if (
     changed !== undefined &&
     (!installed ||

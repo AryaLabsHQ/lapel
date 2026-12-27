@@ -27,8 +27,14 @@ export default Capture.implement({
         }),
     },
     Resume: {
-      uses: { write: Queue.write },
-      run: ({ write }) => write({ paused: false }).pipe(Effect.orDie, Effect.as(true)),
+      uses: { read: Queue.read, write: Queue.write },
+      run: ({ read, write }) =>
+        Effect.gen(function* () {
+          const { paused } = yield* read().pipe(Effect.orDie)
+          if (paused._tag !== "Present") return yield* Effect.fail("PRIVATE_NO_QUEUE")
+          yield* write({ paused: false }).pipe(Effect.orDie)
+          return true
+        }),
     },
   },
   events: {

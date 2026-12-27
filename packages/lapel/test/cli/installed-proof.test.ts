@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { installationResources, validInstallation } from "../../src/cli/installed-proof.ts"
 import { cdp, fixture, playwright } from "../../src/cli/observations.ts"
-import { assess, evaluate, receiptGrade, requirements } from "../../src/cli/proof.ts"
+import { assess, evaluate, receiptGrade, receiptStatus, requirements } from "../../src/cli/proof.ts"
 import type { TestRef } from "../../src/cli/protocol.ts"
 import { decodeRunnerReply, type RunnerJob } from "../../src/cli/runner-protocol.ts"
 import { receipt, type TestReceipt } from "../../src/cli/tests.ts"
@@ -51,13 +51,19 @@ const script = { op: "page.expectScript", ...cdp, resource: "Reader" } as const
 const attached = { op: "page.expectAttached", ...playwright, probe: 1, changed: true } as const
 const action = {
   op: "page.expectAction",
+  reply: "success",
   ...cdp,
   resource: "Worker/Read",
   caller: "Reader",
 } as const
 const panel = { op: "popup.open", ...cdp, resource: "Panel" } as const
 const text = { op: "popup.expectText", ...cdp } as const
-const direct = { op: "popup.expectAction", ...cdp, resource: "Worker/Write" } as const
+const direct = {
+  op: "popup.expectAction",
+  ...cdp,
+  resource: "Worker/Write",
+  reply: "success",
+} as const
 const close = { op: "popup.close", ...cdp } as const
 const click = { op: "popup.click", ...fixture } as const
 const storage = { op: "storage.expectRaw", ...playwright, changed: true } as const
@@ -373,6 +379,7 @@ test("each registration must prove its own affected operations, unrelated gaps s
   })
   expect(result(first).evidence[0]).toMatchObject({
     required: "worker.action",
+    reply: "success",
     caller: "Reader",
     action: "Worker/Read",
     outcome: "page.expectAction",
@@ -403,4 +410,198 @@ test("a legacy popup cannot carry installed-only steps, failure labels or pins",
   reject(legacy, scenario(open, panel, direct))
   for (const status of ["failed", "blocked"] as const)
     reject(legacy, { ...passed, status, failedStep: "page.expectScript" })
+})
+
+const ordinary = {
+  id: "Panel",
+  file: fresh.file,
+  name: "Ordinary",
+  layer: "browser",
+  uses: ["page", "popup"],
+} as const
+const noGaps = { unverifiedTriggers: [], directPopupCommands: [], missingBrowser: [] }
+function mixed(tests: TestRef[], scenarios: Scenario[]) {
+  const first = tests[0]
+  if (!first) throw new Error("Missing receipt owner")
+  const result = {
+    ...receipt(
+      { ...first, entry: "extension.ts", revision },
+      scenarios.map((item) => item.status === "passed"),
+    ),
+    scenarios,
+  }
+  return { ...result, status: receiptStatus(result, tests, revision) }
+}
+
+test("passing installed siblings retain their own action evidence when a fresh or pinned case fails or blocks", () => {
+  const read = { ...fresh, covers: ["Worker/Read"] }
+  const upgradeCase = { ...prior, name: "Upgrade", covers: ["Worker/Write"] }
+  const unavailable = { ...fresh, name: "Unavailable" }
+  const tests = [read, upgradeCase, unavailable]
+  const required = requirements(
+    { nodes },
+    {
+      affected: {
+        ids: ["Worker", "Worker/Read", "Worker/Write"],
+        actions: ["Worker/Read", "Worker/Write"],
+        tests,
+        permissions: [],
+      },
+    },
+  )
+  const pinned = {
+    ...scenario(previous, upgrade, sameId, open, panel, direct),
+    name: upgradeCase.name,
+  }
+  const current = scenario(open, action)
+  const blocked = {
+    ...scenario(),
+    name: unavailable.name,
+    status: "blocked",
+    failedStep: "session",
+  } as const
+  const coverage = { ...noGaps, unverifiedActions: ["Worker/Read", "Worker/Write"] }
+  for (const [first, second, readStatus, writeStatus, gaps] of [
+    [
+      current,
+      { ...pinned, status: "failed", failedStep: "assertion" },
+      "passed",
+      "failed",
+      ["Worker/Write"],
+    ],
+    [
+      { ...current, status: "failed", failedStep: "assertion" },
+      pinned,
+      "failed",
+      "passed",
+      ["Worker/Read"],
+    ],
+    [current, pinned, "passed", "passed", []],
+  ] as const) {
+    const result = mixed(tests, [first, second, blocked])
+    const assessment = assess(required, [result], coverage)
+    expect(assessment.status).toBe(gaps.length ? "failed" : "blocked")
+    expect(assessment.evidence.map((item) => item.status)).toEqual([
+      readStatus,
+      writeStatus,
+      "blocked",
+      readStatus,
+      writeStatus,
+    ])
+    expect(assessment.diagnostics.map((item) => item.related)).toEqual(gaps.length ? [gaps] : [])
+  }
+})
+
+test("malformed, partial and stale groups cannot supply a passing sibling", () => {
+  const tests = [fresh, { ...prior, name: "Upgrade" }]
+  const [required] = requirements(
+    { nodes },
+    { affected: { ids: ["Worker"], tests, permissions: [], actions: [] } },
+  )
+  if (!required) throw new Error("Missing requirement")
+  const first = scenario(open, action)
+  const failed = {
+    ...scenario(previous),
+    name: "Upgrade",
+    status: "failed",
+    failedStep: "extension.upgrade",
+  } as const
+  const result = mixed(tests, [first, failed])
+  expect(evaluate(required, [result]).status).toBe("passed")
+  for (const malformed of [
+    { ...result, stale: true },
+    { ...result, status: "stale" },
+    { ...result, status: "incomplete" },
+    { ...result, status: "passed" },
+    { ...result, passed: 2 },
+    { ...result, attempted: 0 },
+    { ...result, failedCases: [1] },
+    { ...result, scenarios: [first] },
+    { ...result, scenarios: [first, { ...failed, name: first.name }] },
+    { ...result, scenarios: [failed, first] },
+    { ...result, scenarios: [{ ...first, failedStep: "effect" }, failed] },
+    mixed([fresh], [first]),
+    mixed(tests, [first, { ...scenario(), name: "Upgrade" }]),
+  ] as const)
+    expect(evaluate(required, [malformed]).status).not.toBe("passed")
+})
+
+test("mixed popup requirements distinguish installed cases from an ordinary popup with the same owner", () => {
+  const partial = {
+    ...scenario(open, panel, { op: "page.expectAbsent", ...playwright, probe: 1 }),
+    name: ordinary.name,
+  }
+  const complete = { ...scenario(open, panel, text), name: ordinary.name }
+  for (const [installed, passed] of [
+    [panelTest, scenario(open, panel, text)],
+    [{ ...prior, id: "Panel" }, scenario(previous, upgrade, sameId, open, panel, text)],
+  ] as const) {
+    const tests = [installed, ordinary]
+    const required = requirements(
+      { nodes },
+      { affected: { ids: ["Panel"], tests, permissions: [], actions: [] } },
+    )
+    const assessPanel = (a: Scenario, b: Scenario) =>
+      assess(required, [mixed(tests, [a, b])], noGaps)
+    expect(assessPanel(passed, partial)).toMatchObject({
+      status: "incomplete",
+      evidence: [{ status: "passed", scenario: installed.name }, { status: "incomplete" }],
+    })
+    expect(assessPanel(passed, complete)).toMatchObject({
+      status: "passed",
+      evidence: [
+        { status: "passed", scenario: installed.name },
+        { status: "passed", scenario: ordinary.name },
+      ],
+    })
+    expect(
+      assessPanel({ ...passed, status: "failed", failedStep: "assertion" }, complete),
+    ).toMatchObject({
+      status: "failed",
+      evidence: [{ status: "failed" }, { status: "passed", scenario: ordinary.name }],
+    })
+    expect(
+      assessPanel(passed, { ...partial, status: "failed", failedStep: "effect" }),
+    ).toMatchObject({
+      status: "failed",
+      evidence: [{ status: "passed", scenario: installed.name }, { status: "failed" }],
+    })
+  }
+})
+
+test("covering a panel from a worker keeps ordinary popup and command fixture requirements", () => {
+  const installed = { ...fresh, covers: ["Panel"] }
+  const worker = group(installed, scenario(open, panel, text, direct))
+  const graph = {
+    nodes: nodes.map((node) =>
+      node.id === "Panel" ? { ...node, uses: [{ id: "Panel/Run" }] } : node,
+    ),
+  }
+  for (const layer of ["browser", "chrome", "toolbar"] as const) {
+    const popup = layer === "browser" ? ordinary : { id: "Panel/Run", layer, file: fresh.file }
+    const required = requirements(graph, {
+      affected: { ids: ["Panel"], tests: [installed, popup], permissions: [], actions: [] },
+    })
+    expect(assess(required, [worker], noGaps)).toMatchObject({
+      status: "incomplete",
+      evidence: [
+        { status: "passed", scenario: installed.name },
+        { status: "incomplete", reason: "missing-test" },
+      ],
+    })
+    const ordinaryReceipt =
+      layer === "browser"
+        ? group(ordinary, { ...scenario(open, panel, text), name: ordinary.name })
+        : {
+            ...receipt({ ...popup, entry: "extension.ts", revision }, [true]),
+            status: "passed" as const,
+          }
+    expect(assess(required, [worker, ordinaryReceipt], noGaps)).toMatchObject({
+      status: "passed",
+      evidence: [
+        { status: "passed", scenario: installed.name },
+        { status: "passed", outcome: layer === "browser" ? "popup.expectText" : "fixture" },
+      ],
+    })
+  }
 })

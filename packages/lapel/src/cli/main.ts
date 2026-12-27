@@ -177,13 +177,16 @@ const test = Command.make(
         // The test already ran. Keep its evidence even if a concurrent edit prevents verification.
         stale = true
       }
-      const installationFailure = receipt.scenarios?.find((scenario) => scenario.code)?.code
+      const problem =
+        receipt.scenarios?.find((item) => item.status === "failed" && !item.code) ??
+        receipt.scenarios?.find((item) => item.status === "failed") ??
+        receipt.scenarios?.find((item) => item.status === "blocked")
       return {
         ...receipt,
         target,
-        ...(installationFailure
-          ? installationIssue(installationFailure)
-          : receipt.scenarios?.some((scenario) => scenario.status === "blocked") && {
+        ...(problem?.code
+          ? installationIssue(problem.code)
+          : problem?.status === "blocked" && {
               code: "LAPEL_NATIVE_UNAVAILABLE",
               ...(target === "safari" && { status: "blocked" }),
               message:
