@@ -1,3 +1,17 @@
+## @lapeljs/core@0.3.0
+
+### Test the installed Chrome extension
+
+Run `bun lapel verify --offline` with Docker to check the production ZIP in an isolated Chrome profile. Exercise toolbar and overlay controls by role, verify what changed after a command, and compare screenshots against reviewed PNGs. Compose synthetic responses, route changes, permission changes and worker restarts in one scenario.
+
+### Find the failing step and rerun it
+
+Use `bun lapel test --changed --visual --json` to run affected installed scenarios. Failures include the operation and a focused rerun command. Request local diagnostic screenshots with `--capture-failures --artifacts test-results/debug`. The development session now accepts test-only edits without reloading the extension.
+
+### Keep Effect UI in sync with the worker
+
+Use `Panel.command` to map a browser reply to a message. On `Chrome.Popup`, pair `Panel.query` with `Panel.mutation` to refresh a read after a write and keep older replies from replacing new state. Use `Browser.Storage.persistent` for preferences that need a safe initial value, a shared first read and ordered writes across callbacks.
+
 ## @lapeljs/core@0.2.0
 
 ### Verify installed Chrome extensions across upgrades

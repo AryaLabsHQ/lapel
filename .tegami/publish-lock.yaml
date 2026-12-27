@@ -1,10 +1,10 @@
 core:changelogs:
-  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: minor\n---\n\n### Verify installed Chrome extensions across upgrades\n\nRun a browser scenario against synthetic pages in offline Chrome. Upgrade a pinned previous ZIP in place, check the installed identity and compare local storage without exposing stored values. Exercise a cold worker, check automatic script execution and assert typed replies from the popup or a page.\n\n### Select and verify the operations a scenario covers\n\nUse `covers` to find an installed test by worker action or script. Inspection and changed-file planning show the registered tests. Check a successful result or a declared error from an authorized caller. Verification keeps each case’s evidence when another case fails and identifies operations that still lack browser evidence.\n"
-    filename: 2026-12-27-d38c904.md
+  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: minor\n---\n\n### Test the installed Chrome extension\n\nRun `bun lapel verify --offline` with Docker to check the production ZIP in an isolated Chrome profile. Exercise toolbar and overlay controls by role, verify what changed after a command, and compare screenshots against reviewed PNGs. Compose synthetic responses, route changes, permission changes and worker restarts in one scenario.\n\n### Find the failing step and rerun it\n\nUse `bun lapel test --changed --visual --json` to run affected installed scenarios. Failures include the operation and a focused rerun command. Request local diagnostic screenshots with `--capture-failures --artifacts test-results/debug`. The development session now accepts test-only edits without reloading the extension.\n\n### Keep Effect UI in sync with the worker\n\nUse `Panel.command` to map a browser reply to a message. On `Chrome.Popup`, pair `Panel.query` with `Panel.mutation` to refresh a read after a write and keep older replies from replacing new state. Use `Browser.Storage.persistent` for preferences that need a safe initial value, a shared first read and ordered writes across callbacks.\n"
+    filename: 2026-12-28-43ea69.md
     v: 0.0.0
 core:packages:
   - changelogIds:
-      - 2026-12-27-d38c904.md
+      - 2026-12-28-43ea69.md
     id: npm:@lapeljs/core
     updated: true
 npm:packages:
