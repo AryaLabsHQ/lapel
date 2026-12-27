@@ -16,6 +16,13 @@ export class BuildError extends Data.TaggedError("BuildError")<{
 }> {}
 
 function contentEntry(script: ScriptPlan, direct: readonly string[]) {
+  if (script.automatic) {
+    return `
+      import { startContent } from "../browser/startup.ts"
+      import content from ${JSON.stringify(fileURLToPath(script.entry))}
+      startContent(content.setup)
+    `
+  }
   const endpoints = script.actions.map(({ exportName, id, bindings }) => {
     const key = JSON.stringify(id)
     const action =
@@ -111,12 +118,22 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
   const background = graph.manifest.background
   const workerFile = background?.service_worker ?? background?.scripts?.[0]
   if (workerFile) {
-    const worker = `
+    const routes =
+      graph.commands.length || graph.menus.length
+        ? `
       import { installWorker } from "../browser/worker.ts"
       ${target === "safari" ? 'import { directInvocation } from "../safari/direct.ts"' : ""}
       installWorker(${JSON.stringify(graph.commands)}, ${JSON.stringify(graph.menus)}${target === "safari" ? ", directInvocation" : ""})
     `
-    await bundle(files, target, workerFile, worker, revision, nonce)
+        : ""
+    const worker = graph.worker
+      ? `
+      import { start } from "../browser/startup.ts"
+      import worker from ${JSON.stringify(fileURLToPath(graph.worker.entry))}
+      start(worker.setup)
+    `
+      : ""
+    await bundle(files, target, workerFile, routes + worker, revision, nonce)
   }
   const invocations = new Map<string, string>()
   for (const route of [...graph.commands, ...graph.menus]) {
@@ -144,7 +161,7 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
   }
   if (graph.popup) {
     const { entry, exportName, title, bindings, styles } = graph.popup
-    const native = exportName === "default"
+    const native = exportName === "default" && !graph.popup.mount
     const captureTab = graph.bindings.some((edge) => edge.operation === "document-rpc")
     const css = styles?.map((style) => `import ${JSON.stringify(fileURLToPath(style))}`).join("\n")
     const setup = native ? "setupPanel(panel)" : "panel.setup"

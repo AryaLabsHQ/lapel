@@ -13,6 +13,14 @@ const Node = Schema.Struct({
   type: Schema.String,
   definition: Schema.optionalKey(Schema.String),
   implementation: Schema.optionalKey(Schema.String),
+  automatic: Schema.optionalKey(
+    Schema.Struct({
+      matches: Schema.Array(Schema.String),
+      runAt: Schema.Literals(["document_start", "document_end", "document_idle"]),
+    }),
+  ),
+  mount: Schema.optionalKey(Schema.Literal(true)),
+  hostPermissions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   uses: Schema.Array(Schema.String),
   permissions: Schema.Array(Schema.String),
 })
@@ -55,6 +63,10 @@ function previous(path: string) {
 
 function unique(items: readonly string[]) {
   return [...new Set(items)].sort()
+}
+
+function hostPermissions(graph: Baseline) {
+  return graph.nodes.find((node) => node.type === "Chrome.Worker")?.hostPermissions ?? {}
 }
 
 export function impact(
@@ -144,6 +156,12 @@ export function impact(
     (graph?.nodes ?? []).filter((node) => node.type !== "Capability" && node.type !== "Binding")
   const added = after.permissions.filter((name) => !before?.permissions.includes(name))
   const removed = before?.permissions.filter((name) => !after.permissions.includes(name)) ?? []
+  const priorHosts = before ? hostPermissions(before) : null
+  const hosts = hostPermissions(after)
+  const unverifiedEntries = affected
+    .filter((node) => node.type === "Chrome.Worker" || node.automatic)
+    .map(({ id }) => id)
+    .sort()
   return {
     baseline: before?.revision ?? null,
     changed,
@@ -158,6 +176,9 @@ export function impact(
         .sort(),
     },
     coverage: {
+      // Browser scenarios can prove a popup or native trigger, but cannot
+      // attribute an observed effect to arbitrary setup in a custom entry.
+      ...(unverifiedEntries.length && { unverifiedEntries }),
       // A browser registration drives a popup click. Even a matching id cannot
       // establish delivery by a native command or context menu.
       unverifiedTriggers: affected
@@ -180,6 +201,15 @@ export function impact(
       ]),
     },
     permissions: { added, removed },
+    hostPermissions: {
+      added: Object.keys(hosts)
+        .filter((host) => !priorHosts || !Object.hasOwn(priorHosts, host))
+        .sort(),
+      removed: Object.keys(priorHosts ?? {})
+        .filter((host) => !Object.hasOwn(hosts, host))
+        .sort(),
+      reasons: { before: priorHosts, after: hosts },
+    },
   }
 }
 
@@ -222,13 +252,16 @@ export function projectBaseline(
     version: schemaVersion,
     target,
     ...source,
-    nodes: graph.map(({ id, type, definition, implementation, uses, permissions }) => ({
-      id,
-      type,
-      ...(definition && { definition }),
-      ...(implementation && { implementation }),
-      uses: unique(uses.map(({ id }) => id)),
-      permissions: unique(permissions),
+    nodes: graph.map((node) => ({
+      id: node.id,
+      type: node.type,
+      ...(node.definition && { definition: node.definition }),
+      ...(node.implementation && { implementation: node.implementation }),
+      ...(node.automatic && { automatic: node.automatic }),
+      ...(node.mount && { mount: node.mount }),
+      ...(node.hostPermissions && { hostPermissions: node.hostPermissions }),
+      uses: unique(node.uses.map(({ id }) => id)),
+      permissions: unique(node.permissions),
     })),
     permissions: Object.keys(inspection.permissions).sort(),
     tests,

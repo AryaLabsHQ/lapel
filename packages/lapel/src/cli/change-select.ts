@@ -126,7 +126,13 @@ function coverage(
     if (changed && (direct || (before && !isDeepStrictEqual(prior, node))))
       directPopupCommands.push(node.id)
   }
-  return { unverifiedTriggers, missingBrowser, directPopupCommands }
+  const { unverifiedEntries } = changes.coverage
+  return {
+    unverifiedTriggers,
+    missingBrowser,
+    directPopupCommands,
+    ...(unverifiedEntries && { unverifiedEntries }),
+  }
 }
 
 export function selectChanges(
@@ -171,6 +177,11 @@ export function selectChanges(
     affected: changes.affected,
     coverage: coverage(after, before, changes, base !== null),
     resources: before ? changes.resources : null,
+    hostPermissions: {
+      added: before ? changes.hostPermissions.added : null,
+      removed: before ? changes.hostPermissions.removed : null,
+      reasons: changes.hostPermissions.reasons,
+    },
     permissions: {
       added: before ? changes.permissions.added : null,
       removed: before ? changes.permissions.removed : null,

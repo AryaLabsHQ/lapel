@@ -25,7 +25,7 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
   // Rich planner failures carry declared ids and host names. Never use a thrown cause
   // or an arbitrary interpolated validation message as a machine diagnostic.
   if (error.details) {
-    const { code, binding } = error.details
+    const { code, binding, capability } = error.details
     const messages: Record<string, string> = {
       LAPEL_TARGET: "Declare a nonempty list of distinct browser targets.",
       LAPEL_TARGET_UNDECLARED: "The extension does not declare the requested target.",
@@ -39,17 +39,28 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_BINDING_IDENTITY: "Reuse one valid declaration for this binding ID.",
       LAPEL_BINDING_CYCLE: "The binding dependencies form a cycle.",
       LAPEL_ACTION_CONTRACT: "Default-export the complete implementation for this content script.",
+      LAPEL_WORKER_CONTRACT:
+        "Declare one Chrome worker with valid permissions and default-export its implementation.",
+      LAPEL_CONTENT_CONTRACT:
+        "Declare an automatic Chrome content script with valid matches and timing and default-export its implementation.",
       LAPEL_POPUP_CONTRACT: "Default-export the implementation of the declared popup.",
     }
     const symbols: Record<string, string> = {
       LAPEL_TARGET: "Extension.make",
       LAPEL_TARGET_UNDECLARED: `${targetLabels[target]}.Target`,
-      LAPEL_TARGET_UNSUPPORTED: "Browser.whenSupported",
+      LAPEL_TARGET_UNSUPPORTED:
+        capability === "Chrome.Worker"
+          ? "Chrome.Worker"
+          : capability === "automatic"
+            ? "Chrome.ContentScript"
+            : "Browser.whenSupported",
       LAPEL_UNKNOWN_CAPABILITY: "Browser.Capability",
       LAPEL_FIREFOX_ID: "Firefox.Target",
       LAPEL_FIREFOX_DATA_COLLECTION: "Firefox.Target",
       LAPEL_MANIFEST: "Extension.make",
       LAPEL_ACTION_CONTRACT: "Browser.ContentScript",
+      LAPEL_WORKER_CONTRACT: "Chrome.Worker",
+      LAPEL_CONTENT_CONTRACT: "Chrome.ContentScript",
       LAPEL_POPUP_CONTRACT: "Browser.Popup",
     }
     const symbol =
@@ -63,7 +74,7 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
           ? "Check the entry path, syntax, imports and module initialization."
           : code === "LAPEL_TARGET_UNSUPPORTED" &&
               target === "safari" &&
-              error.details.capability === "openShortcuts"
+              capability === "openShortcuts"
             ? "Use Browser.whenSupported(Browser.Capability.openShortcuts, Browser.openShortcuts) and show Safari Settings instructions when unavailable."
             : code === "LAPEL_TARGET_UNDECLARED" && declared
               ? `Run bun lapel inspect --target ${declared} --json or declare the requested target with ${symbol}.`

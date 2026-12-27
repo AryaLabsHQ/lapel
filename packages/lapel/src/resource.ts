@@ -1,8 +1,13 @@
 import { Context, Data, Effect, Effectable } from "effect"
 import type { Host } from "./binding.ts"
-import type { Capability, Permission } from "./capability.ts"
+import type { Capability, Permission, WorkerPermission } from "./capability.ts"
 import type { Edge, MenuPlan } from "./plan.ts"
-import type { CommandRegistration, PopupRegistration, ScriptRegistration } from "./registration.ts"
+import type {
+  CommandRegistration,
+  PopupRegistration,
+  ScriptRegistration,
+  WorkerRegistration,
+} from "./registration.ts"
 import { chromeTarget, type Target, type TargetName } from "./target.ts"
 
 export class PlanError extends Data.TaggedError("PlanError")<{
@@ -44,11 +49,12 @@ export const createRegistry = (namespace: string, target: Target = chromeTarget(
   nodes: new Map<string, Node>(),
   resolving: new Set<string>(),
   identities: new Map<string, object>(),
+  worker: undefined as WorkerRegistration | undefined,
   popups: new Map<string, PopupRegistration>(),
   menus: new Map<string, MenuPlan>(),
   commands: new Map<string, CommandRegistration>(),
   scripts: new Map<string, ScriptRegistration>(),
-  permissions: new Map<Permission, Set<string>>(),
+  permissions: new Map<Permission | WorkerPermission, Set<string>>(),
   edges: new Map<string, Edge>(),
 })
 

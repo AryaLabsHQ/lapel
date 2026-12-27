@@ -111,9 +111,17 @@
     "source": "src/chrome/testing.ts",
     "signature": "BrowserTest.storage<A>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", () => Effect.Effect<A, Browser.StorageError, never>, () => Effect.Effect<A, Browser.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", (input: A) => Effect.Effect<void, Browser.StorageError, never>, (input: A) => Effect.Effect<void, Browser.StorageError, never>>; [storageCodec]: { key: string; version: number; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Browser.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Browser.StorageError, never>; }; }, options?: { readonly initial?: NoInfer<A>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): Fixture"
   },
+  "Chrome.ContentScript": {
+    "source": "src/chrome/script.ts",
+    "signature": "Chrome.ContentScript(id: string, props: Chrome.AutomaticContentScriptProps): ReturnType<typeof withStartup<ScriptRegistration>>\nChrome.ContentScript<const D extends Definitions>(id: string, props: Browser.ContentScriptProps<D>): ReturnType<typeof Browser.ContentScript<D>>"
+  },
   "Chrome.Target": {
     "source": "src/target.ts",
     "signature": "Chrome.Target(): { readonly name: \"chrome\"; }"
+  },
+  "Chrome.Worker": {
+    "source": "src/chrome/entry.ts",
+    "signature": "Chrome.Worker(id: string, props: Chrome.WorkerProps): Resource<undefined> & { implement: (setup: Chrome.Startup) => StartupImplementation; }"
   },
   "Chrome.compile": {
     "source": "src/compiler.ts",

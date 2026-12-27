@@ -1,3 +1,5 @@
 export * from "../browser/index.ts"
 export { compileChrome as compile } from "../compiler.ts"
 export { chromeTarget as Target } from "../target.ts"
+export { type Startup, Worker, type WorkerProps } from "./entry.ts"
+export { type AutomaticContentScriptProps, ChromeContentScript as ContentScript } from "./script.ts"

@@ -50,6 +50,7 @@ function index(plan: Plan, entry: string) {
         return "popup"
       case "Browser.Command":
       case "Browser.ContextMenu":
+      case "Chrome.Worker":
         return "worker"
     }
   }
@@ -104,16 +105,19 @@ function index(plan: Plan, entry: string) {
     const edges = uses(id, host, path)
     const type = types.get(id) ?? (id.startsWith("Binding/") ? "Binding" : "Capability")
     const direct = type === "Capability" ? parents.flatMap(charged) : []
+    const worker = plan.worker?.id === id ? plan.worker : undefined
     return {
       id,
       type,
       ...(hosts.length === 1 ? { host: hosts[0] } : { hosts }),
       ...(path && { via: path }),
       ...metadata(id, type),
+      ...(worker && { permissionReasons: worker.permissions, hostPermissions: worker.hosts }),
       uses: edges,
       consumers: sorted(parents.map(({ from }) => from)),
       permissions: sorted([
         ...direct,
+        ...Object.keys(worker?.permissions ?? {}),
         ...dependencies(id, host, path).flatMap((use) => use.permissions),
       ]),
     }
@@ -135,11 +139,12 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
   const tests = catalog.filter((test) => appliesTo(test, target))
   const { ids, node, dependencies, callers, root, nestedPath } = index(plan, entry)
   if (id === undefined) {
-    const { popup } = plan
+    const { popup, worker } = plan
     return {
       ...plan,
       target,
       scripts: plan.scripts.map((script) => ({ ...script, entry: localPath(root, script.entry) })),
+      ...(worker && { worker: { ...worker, entry: localPath(root, worker.entry) } }),
       ...(popup && {
         popup: {
           ...popup,

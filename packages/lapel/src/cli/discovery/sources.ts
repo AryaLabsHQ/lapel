@@ -55,7 +55,7 @@ export function sources(plan: Plan, entry: string) {
       (script) => script.id === id || script.actions.some((a) => a.id === id),
     )
     const action = script?.actions.find((a) => a.id === id)
-    const popup = plan.popup
+    const { popup, worker } = plan
     const command =
       type === "Browser.PopupCommand" && owner && "commands" in owner ? owner.commands : undefined
     const storage = /^Storage\/[^/]+\/(?:read|write)$/.test(id)
@@ -63,15 +63,15 @@ export function sources(plan: Plan, entry: string) {
       : undefined
     const resource = script && action ? owners?.get(script.id) : (command ?? storage ?? owner)
     const definition = locations.get(resource)?.file
-    const implementation = script
-      ? localPath(root, script.entry)
-      : popup && (id === popup.id || command)
-        ? localPath(root, popup.entry)
-        : undefined
+    const module =
+      script ?? (popup?.id === id || command ? popup : worker?.id === id ? worker : undefined)
+    const implementation = module && localPath(root, module.entry)
     const rpc = action && owner && "rpc" in owner ? owner.rpc : undefined
     return {
       ...(definition && { definition }),
       ...(implementation && { implementation }),
+      ...(script?.automatic && { automatic: script.automatic }),
+      ...(popup?.id === id && popup.mount && { mount: true as const }),
       ...(action && { remote: action.remote }),
       ...(Rpc.isRpc(rpc)
         ? {

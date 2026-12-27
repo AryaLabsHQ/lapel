@@ -1,7 +1,8 @@
 import { Cause, Effect, Exit } from "effect"
 import { Table } from "./action.ts"
 import * as Binding from "./binding.ts"
-import { PanelImplementation } from "./chrome/panel.ts"
+import { StartupImplementation } from "./chrome/entry.ts"
+import { MountImplementation, PanelImplementation } from "./chrome/panel.ts"
 import { compileTarget, type Manifest, undeclaredTarget } from "./compiler.ts"
 import type { Definition, Metadata } from "./extension.ts"
 import {
@@ -9,6 +10,7 @@ import {
   declarations,
   type PopupRegistration,
   type ScriptRegistration,
+  type WorkerRegistration,
 } from "./registration.ts"
 import {
   createRegistry,
@@ -47,6 +49,7 @@ export interface ActionPlan {
 }
 
 export interface ScriptPlan {
+  readonly automatic?: NonNullable<ScriptRegistration["automatic"]>
   readonly id: string
   readonly entry: string
   readonly file: string
@@ -63,6 +66,7 @@ export interface Edge {
 }
 
 export interface PopupPlan extends Omit<PopupRegistration, "declaration"> {
+  readonly mount?: true
   readonly commands?: readonly { readonly id: string; readonly bindings: readonly string[] }[]
   readonly exportName: string
 }
@@ -74,6 +78,7 @@ export interface Graph {
 }
 
 export interface TargetGraph {
+  readonly worker?: Omit<WorkerRegistration, "declaration">
   readonly omissions: readonly Omission[]
   readonly target: Target
   readonly metadata: Metadata
@@ -230,11 +235,37 @@ function* registerTable(
   }
 }
 
+function startupProblem(
+  implementation: unknown,
+  registration: WorkerRegistration | ScriptRegistration,
+  entry: string,
+) {
+  if (
+    implementation instanceof StartupImplementation &&
+    implementation.owner === registration.declaration &&
+    Effect.isEffect(implementation.setup)
+  )
+    return
+  return new PlanError({
+    message: `${entry} must default-export ${registration.id}.implement with an Effect from the same declaration`,
+    details: {
+      code: "file" in registration ? "LAPEL_CONTENT_CONTRACT" : "LAPEL_WORKER_CONTRACT",
+      source: entry,
+      resource: registration.id,
+    },
+  })
+}
+
 const scriptPlan = (graph: Registry["Service"], invoked: ReadonlySet<string>, source?: string) =>
   Effect.fn("Lapel.script")(function* (script: ScriptRegistration) {
     const entry = yield* resolveEntry(script.entry, source)
     const loaded = yield* loadEntry({ id: script.id, entry })
     const table = loaded.default
+    if (script.automatic) {
+      const problem = startupProblem(table, script, entry)
+      if (problem) return yield* problem
+      return { id: script.id, entry, file: script.file, automatic: script.automatic, actions: [] }
+    }
     if ("implement" in script.declaration && !(table instanceof Table)) {
       return yield* new PlanError({
         message: `Expected a default export from ${script.id}.implement in ${entry}`,
@@ -287,10 +318,13 @@ const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* (
     return { ...popup, exportName }
   }
   const panel = loaded.default
-  if (!(panel instanceof PanelImplementation) || panel.owner !== declaration) {
+  if (
+    !(panel instanceof PanelImplementation || panel instanceof MountImplementation) ||
+    panel.owner !== declaration
+  ) {
     return yield* new PlanError({
       details: { code: "LAPEL_POPUP_CONTRACT", resource: popup.id, source: popup.entry },
-      message: `${popup.entry} must default-export ${popup.id}.implement from the same popup declaration`,
+      message: `${popup.entry} must default-export ${popup.id}.implement or ${popup.id}.mount from the same popup declaration`,
     })
   }
   const styles = []
@@ -300,6 +334,9 @@ const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* (
     if (url.protocol !== "file:" || !url.pathname.endsWith(".css") || url.hash || url.search)
       return yield* new PlanError({ message: `Expected a local CSS file for ${popup.id}: ${path}` })
     styles.push(style)
+  }
+  if (panel instanceof MountImplementation) {
+    return { ...popup, styles, exportName: "default", mount: true as const }
   }
   const commands: { id: string; bindings: readonly string[] }[] = []
   for (const { id, uses } of panel.definitions) {
@@ -332,6 +369,15 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
 ): Effect.fn.Return<TargetGraph, PlanError> {
   const graph = createRegistry(definition.id, target)
   yield* register(graph, definition.roots)
+  let worker: TargetGraph["worker"]
+  if (graph.worker) {
+    const { id, permissions, hosts } = graph.worker
+    const entry = yield* resolveEntry(graph.worker.entry, definition.source)
+    const loaded = yield* loadEntry({ id, entry })
+    const problem = startupProblem(loaded.default, graph.worker, entry)
+    if (problem) return yield* problem
+    worker = { id, entry, permissions, hosts }
+  }
   const [panel] = graph.popups.values()
   const popup = panel
     ? yield* popupPlan(
@@ -349,7 +395,8 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
   const scripts: ScriptPlan[] = []
   const resolveScript = scriptPlan(graph, invoked, definition.source)
   for (const script of graph.scripts.values()) {
-    if (script.actions.size || script.contracts.size) scripts.push(yield* resolveScript(script))
+    if (script.automatic || script.actions.size || script.contracts.size)
+      scripts.push(yield* resolveScript(script))
   }
   scripts.sort(byId)
   if (new Set(scripts.map((s) => s.file.toLowerCase())).size < scripts.length) {
@@ -372,6 +419,7 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
   )
   const resources = [...graph.nodes].map(([id, { type }]) => ({ id, type })).sort(byId)
   const result = {
+    ...(worker && { worker }),
     ...(popup && { popup }),
     metadata,
     target,

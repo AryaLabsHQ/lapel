@@ -3,6 +3,7 @@ import { Command, Component, type View } from "effect/ui"
 import type { BrowserHost, Html } from "effect/ui/html"
 import * as Binding from "../binding.ts"
 import { make, PlanError, Registry, validId } from "../resource.ts"
+import type { Mount, PopupSetup } from "./popup.ts"
 
 type Empty = Record<never, never>
 type AsArgs<A> = unknown extends A ? Empty : A extends Command.ArgsInput ? A : never
@@ -60,6 +61,18 @@ export class PanelImplementation<C, R> implements Wiring<R> {
     readonly definitions: readonly Definition[],
     readonly layer: Layer.Layer<R, never, Binding.Bindings>,
   ) {}
+}
+
+/** An Effect-owned DOM mount. Planning checks its identity without touching the document. */
+export class MountImplementation {
+  readonly setup: PopupSetup
+  constructor(
+    readonly owner: object,
+    mount: Mount,
+  ) {
+    if (typeof mount !== "function") throw new Error("Expected an Effect mount function")
+    this.setup = Effect.succeed(mount)
+  }
 }
 
 function panelMethods<const Id extends string>(id: Id, owner: object) {
@@ -151,7 +164,7 @@ function panelMethods<const Id extends string>(id: Id, owner: object) {
     return new PanelImplementation(owner, component, commands, setup.definitions, setup.layer)
   }
 
-  return { commands, implement }
+  return { commands, implement, mount: (run: Mount) => new MountImplementation(owner, run) }
 }
 
 export interface PopupProps {

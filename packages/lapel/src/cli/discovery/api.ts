@@ -99,8 +99,41 @@ describe(
   [],
   "Include Chrome in the extension’s targets. Omitting targets selects Chrome alone.",
   "Chrome.Target()",
-  ["Firefox.Target", "Safari.Target", "Extension.make", "Chrome.compile"],
+  [
+    "Firefox.Target",
+    "Safari.Target",
+    "Extension.make",
+    "Chrome.compile",
+    "Chrome.Worker",
+    "Chrome.ContentScript",
+  ],
   ["An explicit targets list replaces the default."],
+)
+describe(
+  "lapel/chrome",
+  "Chrome.Worker",
+  ["worker"],
+  [],
+  "Declare one Chrome service worker. Default-export Capture.implement(setup) from its entry. Register listeners synchronously in the scoped Effect and fork continuing work with Effect.forkScoped.",
+  'Chrome.Worker("Capture", { entry: "./worker.ts", permissions: { storage: "Save captures" }, hosts: { "https://example.test/*": "Read captures from this site" } })',
+  ["Chrome.Target", "Chrome.ContentScript", "Browser.Popup"],
+  [
+    "Use a nonempty reason for every API permission and host. Host patterns must end in /*.",
+    "The worker is Chrome-only. Use the same declaration for registration and implementation.",
+  ],
+)
+describe(
+  "lapel/chrome",
+  "Chrome.ContentScript",
+  content,
+  [],
+  "Run a scoped Effect automatically on matching pages in Chrome. Default-export Reader.implement(setup) from the entry. For on-demand actions use Browser.ContentScript.",
+  'Chrome.ContentScript("Reader", { entry: "./reader.ts", injection: "automatic", world: "isolated", matches: ["https://example.test/*"], runAt: "document_start" })',
+  ["Chrome.Worker", "Browser.ContentScript"],
+  [
+    "Automatic scripts need match patterns and a runAt of document_start, document_end or document_idle.",
+    "Use the isolated world. Automatic scripts do not declare an action table.",
+  ],
 )
 describe(
   "lapel/firefox",
@@ -214,7 +247,7 @@ describe(
   remote,
   "Declare actions and export the complete Page.implement table from the entry. Only remote calls require injection permissions. Sibling calls are local.",
   'Browser.ContentScript("Page", { entry: "./src/Page.ts", injection: "on-demand", world: "isolated", actions: { Read: Action.make({ success: Schema.String }), Copy: Action.make({}) } })',
-  ["Action.make", "Browser.Command", "Browser.ContextMenu"],
+  ["Action.make", "Browser.Command", "Browser.ContextMenu", "Chrome.ContentScript"],
   [
     "The entry must default-export one implementation for every declared action.",
     "Actions cannot call siblings from another content script.",
@@ -252,7 +285,7 @@ describe(
   "Browser.Popup",
   popup,
   [],
-  "Declare one toolbar popup. Export Panel.implement from its entry. Use Panel.commands(message, table, { onDefect }) to resolve popup bindings and map defects to messages.",
+  "Declare one toolbar popup. Default-export Panel.implement with Panel.commands(message, table, { onDefect }) for Effect UI, or Panel.mount(root => setup) for a custom tree managed by a scoped Effect.",
   'Browser.Popup("Panel", { entry: "./src/Panel.ts", title: "Notes" })',
   ["Browser.closePopup", "Browser.openShortcuts", "Browser.ContentScript"],
   [
@@ -521,7 +554,9 @@ export function api(symbol?: string) {
   const release = { package: name, version, effectVersion }
   if (symbol === undefined) return { ...release, symbols: catalog }
   const canonical = symbol.replace(/^Chrome(Test)?\./, "Browser$1.")
-  const selected = catalog.find((item) => item.symbol === symbol || item.symbol === canonical)
+  const selected =
+    catalog.find((item) => item.symbol === symbol) ??
+    catalog.find((item) => item.symbol === canonical)
   if (!selected)
     throw new Diagnostic({
       code: "UnknownSymbol",
