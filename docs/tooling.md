@@ -62,7 +62,7 @@ bun lapel zip --target firefox
 | `firefox` | 153 desktop     | Event page                         | `menus`         | `dist-firefox/` |
 | `safari`  | 27 on macOS     | Event page                         | `contextMenus`  | `dist-safari/`  |
 
-Use the same on-demand content scripts, popup commands, context menus, shortcuts, local storage and overlays across targets. Each build includes only the selected browser’s runtime and the permissions needed by reachable resources.
+Use the same on-demand content scripts, popup commands, context menus, shortcuts, local storage and overlays across targets. Each build includes only the selected browser’s runtime and the permissions requested by reachable resources. [Explicit workers and automatic content scripts](chrome.md) require Chrome. Registering either on Firefox or Safari gives `LAPEL_TARGET_UNSUPPORTED`.
 
 ### Build for Safari on macOS
 
@@ -125,7 +125,7 @@ Run `bun lapel inspect --target firefox --json` on the modified starter. Look un
 
 ## Inspect the plan
 
-`extension.ts` exports the result of `Extension.make` as its default export. Lapel imports this module and evaluates its reachable declarations with your process privileges. Only run these commands on trusted source. Keep module initialization and setup free of side effects. The planner follows `uses` without calling the action handlers.
+`extension.ts` exports the result of `Extension.make` as its default export. Lapel imports this module and evaluates its reachable declarations with your process privileges. Only run these commands on trusted source. Keep module initialization and declarations free of side effects. The planner follows `uses` without calling action handlers, running startup Effects or mounting a popup.
 
 ```sh
 bun lapel inspect

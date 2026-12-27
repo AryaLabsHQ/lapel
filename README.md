@@ -1,6 +1,8 @@
 # Lapel
 
-Build Manifest V3 extensions for desktop Chrome, Firefox and Safari with Effect and Bun. Describe a shortcut, the action it invokes and where the action runs. Lapel generates the manifest, background code and isolated scripts for the selected browser.
+Build Manifest V3 extensions for desktop Chrome, Firefox and Safari with Effect and Bun. Declare the actions a popup, shortcut or menu can invoke. Lapel generates the manifest, background code and isolated scripts for the selected browser.
+
+For Chrome, you can also [run a script on matching pages and register service worker listeners](docs/chrome.md). The example shows how to explain each permission and mount a custom popup.
 
 ## Start a project
 
@@ -85,11 +87,12 @@ The [WXT porting guide](examples/markdown-it/PORTING.md) traces each route from 
 ## What runs where
 
 - **Bun** imports the definition and evaluates the reachable resources. A resource has one identity per extension plan. Two consumers can share a declaration. Separate declarations with the same ID fail the build.
-- **Planning** follows each handler’s named dependencies in `uses` and collects permissions from reachable bindings. Lapel resolves the dependencies in the browser when it needs to run the handler. Keep module initialization and setup free of side effects. Code runs with the privileges of the build process, so only build trusted projects.
+- **Planning** follows each handler’s named dependencies in `uses` and combines their permissions with explicit Chrome worker grants. The planner imports the entries with the privileges of the build process. Keep module initialization and declarations free of side effects and only build trusted projects.
 - **The background script** registers listeners at startup in a Chrome service worker or a Firefox or Safari event page. A shortcut grants access to the event tab. Chrome and Firefox send the action request to the document ID returned by injection. Safari runs the action during injection to preserve the user gesture. Lapel never redirects or replays a request when a page disappears.
-- **The isolated script** initializes the handler lazily and runs it for every invocation. Use Effect schemas for `payload`, `success` and `error`. Omitting them means a void request, a void reply and no declared error. Lapel sends a void value as `null`.
+- **An on-demand script** initializes the handler lazily and runs it for every invocation. Use Effect schemas for `payload`, `success` and `error`. Omitting them means a void request, a void reply and no declared error. Lapel sends a void value as `null`.
+- **An automatic script** runs its setup Effect in an isolated world when Chrome loads a matching document. It needs no action request.
 
-Export `Page.implement({ ... })` as the default from the content entry. Keep DOM work inside `run`. Use `bun lapel inspect examples/shortcut/extension.ts` to see why the extension needs each permission.
+In the shortcut example, `page.ts` default-exports `Page.implement({ ... })` and keeps DOM work inside `run`. Use `bun lapel inspect examples/shortcut/extension.ts` to see why the extension needs each permission.
 
 ## Verify
 
