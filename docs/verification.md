@@ -24,10 +24,10 @@ bun lapel verify --all --clean --json
 
 Running `bun lapel verify --all` is shorthand for `bun lapel verify --all --clean`. Choose either `--all` or `--target`. Lapel runs the targets in sequence. Start with the overall `status`, `revision` and `targets`. Read each entry in `results` as a separate verification report, including its own diagnostics, browser version, archive digest and receipts. A change to the source, target declarations or Git base during the run invalidates the set. Only a passed result for every declared browser completes the check.
 
-Top-level `diagnostics` cover the whole run and can be empty even when a browser is blocked. Read `results[].diagnostics` for each target’s blocker. To summarize a saved `--all --json` report, run
+If `--all` stops before checking a browser, look for a top-level `code` and `next` or an empty `results` array with `diagnostics`. Top-level diagnostics cover the whole run and can be empty even when a browser is blocked. Read `results[].diagnostics` for each target’s blocker. To summarize a saved `--all --json` report, run
 
 ```sh
-jq '.results[] | {target, status, codes: [.diagnostics[].code]}' report.json
+jq 'if .code then {code, phase, next} else (., .results[]?) | {target: (.target // "all"), status, codes: [.diagnostics[]?.code]} end' report.json
 ```
 
 In each plan, `plan.coverage.missingBrowser` lists affected popup commands missing a toolbar fixture. `plan.coverage.unverifiedTriggers` lists affected shortcuts or menus missing a browser scenario. Empty lists describe registration coverage only. Check the executed result’s `status` and `evidence` before claiming a pass.
@@ -52,6 +52,8 @@ The coordinator typechecks, builds and selects tests, including any Git comparis
 The runner returns raw receipts. For Safari it can report installation and simulated tests. It must report toolbar and browser interactions as blocked with no observed steps. A separate WebKit report cannot satisfy those checks. The coordinator checks the receipts’ identity, order and operations and computes the grades and verdict locally. A job ID protects against accidental replay. The adapter and runner remain trusted and could fabricate observations. Use only a runner you control.
 
 A `VerifyRunnerMismatch` diagnostic blocks only the named target when the coordinator's inputs are stable. Check `field` for the mismatched revision, target, declarations, Bun version, Lapel source, lockfile, inspection or archive. An inspection covers the graph, permissions and test catalog. Refresh the affected runner and repeat the command with `--runner`. A change on the coordinator invalidates the whole set.
+
+For a failure reported by a worker, `phase` describes the worker’s operation. The coordinator can report `checks.inputs` and `checks.build` as `passed` while recording the worker failure under `checks[target]`.
 
 A `VerifyRunnerInputs` error means the Lapel package or lockfile could not be read. `VerifyRunnerBuild` identifies a worker ZIP failure, and `VerifyRunnerReceipt` means the worker rejected its own observations. Inspect the isolated session before repeating a failed check with `--runner`. The coordinator constructs the advice from a fixed set of codes and never forwards worker error text.
 
