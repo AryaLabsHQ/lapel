@@ -64,7 +64,13 @@ function save(name) {
 document.querySelector('[aria-label="Save draft"]').addEventListener("keydown",event=>{
   if(event.key==="Enter") save("entered")
 })
-document.querySelector('[type="button"]').addEventListener("click",()=>save("clicked"))
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape") {
+    event.preventDefault()
+    save("escaped")
+  }
+})
+document.querySelector('[type="button"]').addEventListener("click",event=>save(event.detail ? "clicked" : "spaced"))
 document.querySelector("#moving").addEventListener("pointerover", event => {
   event.target.style.transform="translateX(80px)"
 })
@@ -287,27 +293,56 @@ await chromeControl(
   { kind: "click", locator: { role: "button", name: "Save and close" } },
 )
 await waitClosed()
+for (const key of ["Escape", "Space"] as const) {
+  await using current = await openToolbar(page, id)
+  let downs = 0
+  const send: CDPSession["send"] = async (method, params) => {
+    if (method === "Input.dispatchKeyEvent" && params && "type" in params) {
+      if (params.type === "keyUp") {
+        // Escape closes on keyDown. Space activates the button on keyUp.
+        if (key === "Space") await current.send(method, params)
+        await waitClosed()
+        throw new ToolbarClosed(key === "Space")
+      }
+      downs++
+    }
+    return current.send(method, params)
+  }
+  await chromeControl(
+    { send },
+    { kind: "press", locator: { role: "button", name: "Save and close" }, key },
+  )
+  assert.equal(downs, 1)
+}
 await monitor.detach()
 await using storage = await context.newPage()
 await storage.goto(`chrome-extension://${id}/manifest.json`)
-assert.deepEqual(await storage.evaluate(() => chrome.storage.local.get(["entered", "clicked"])), {
+assert.deepEqual(await storage.evaluate(() => chrome.storage.local.get(null)), {
   entered: true,
   clicked: true,
+  escaped: true,
+  spaced: true,
+  enabled: true,
 })
 await using premature = await openToolbar(page, id)
-// Losing a target before Chrome accepts a release cannot count as a click.
+// Losing a target before Chrome accepts a release cannot count as a click
+// or a Space activation.
 const beforeRelease: CDPSession["send"] = async (method, params) => {
   if (
-    method === "Input.dispatchMouseEvent" &&
     params &&
     "type" in params &&
-    params.type === "mouseReleased"
+    ((method === "Input.dispatchMouseEvent" && params.type === "mouseReleased") ||
+      (method === "Input.dispatchKeyEvent" && params.type === "keyUp"))
   )
     throw new ToolbarClosed(false)
   return premature.send(method, params)
 }
 await assert.rejects(
   chromeControl({ send: beforeRelease }, { kind: "click", locator: button }),
+  ToolbarClosed,
+)
+await assert.rejects(
+  chromeControl({ send: beforeRelease }, { kind: "press", key: "Space", locator: button }),
   ToolbarClosed,
 )
 console.log("Chrome toolbar input and previews passed")

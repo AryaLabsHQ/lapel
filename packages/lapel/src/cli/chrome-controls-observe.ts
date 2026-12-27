@@ -187,13 +187,39 @@ function inspect(this: Element, control: Control, point: Point | null, other?: E
       const box = this.getBoundingClientRect()
       const x = point?.x ?? (Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2
       const y = point?.y ?? (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2
+      // Chrome returns light DOM when the pointer is over content projected
+      // through a slot. Ask the slot itself, even in a closed root where
+      // assignedSlot is hidden. A bare text node retargets to the entire host,
+      // so only allow hits within that text's painted bounds.
+      const throughSlot = (target: Element, owner: ShadowRoot, hit: Element) => {
+        for (const slot of target.querySelectorAll("slot")) {
+          if (!(slot instanceof HTMLSlotElement)) continue
+          for (const node of slot.assignedNodes({ flatten: true })) {
+            if (node.contains(hit)) return true
+            if (node instanceof Text && hit === owner.host) {
+              const range = document.createRange()
+              range.selectNodeContents(node)
+              for (const { left, right, top, bottom } of range.getClientRects())
+                if (left <= x && x < right && top <= y && y < bottom) return true
+            }
+          }
+        }
+        return false
+      }
       let target = this
       for (;;) {
         const owner = target.getRootNode()
         if (!(owner instanceof ShadowRoot || owner instanceof Document))
           return { status: "covered" }
         const hit = owner.elementFromPoint(x, y)
-        if (target === this ? !target.contains(hit) : target !== hit) return { status: "covered" }
+        if (
+          !hit ||
+          !(
+            target.contains(hit) ||
+            (owner instanceof ShadowRoot && throughSlot(target, owner, hit))
+          )
+        )
+          return { status: "covered" }
         if (owner instanceof Document) break
         target = owner.host
       }

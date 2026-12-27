@@ -72,7 +72,7 @@ Each fixture needs an exact HTTP or HTTPS URL under a declared origin. Omit path
 
 ## Check the installed controls
 
-Open the real toolbar with `popup.open(Panel)`. Locate a control by its accessible name with `popup.button("Save")`, `popup.switch("Pause")` or `popup.byRole("textbox", "Filter")`. Choose `popup.locator("p")` for a CSS selector. Match one element per control. Wait for the state you need before interacting.
+Open the real toolbar with `popup.open(Panel)`. Locate a control by its accessible name with `popup.button("Save")`, `popup.switch("Pause")` or `popup.byRole("textbox", "Filter")`. Role lookups inside a popup or a selected overlay include nested web components. A CSS selector such as `popup.locator("p")` stays in its own document or shadow root. Match one element per control. Wait for the state you need before interacting.
 
 ```ts
 const filter = popup.byRole("textbox", "Filter")

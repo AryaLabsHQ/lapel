@@ -67,7 +67,7 @@ register("Backslash", 220, "\\", "|")
 register("BracketRight", 221, "]", "}")
 register("Quote", 222, "'", '"')
 
-async function pressKey(session: Session, name: string) {
+async function pressKey(session: Session, name: string, allowClosure = false) {
   const physical = keys.get(name === " " ? "Space" : name)
   if (!physical) throw new Error("Unsupported key")
   const key = name === "Shift+Tab" ? "Tab" : name === "Space" ? " " : name
@@ -82,9 +82,15 @@ async function pressKey(session: Session, name: string) {
   try {
     await session.send("Input.dispatchKeyEvent", { ...definition, type: "keyUp" })
   } catch (error) {
-    // Enter can close a native popup after its acknowledged keyDown.
-    // Never retry activation. Storage and other outcomes are checked separately.
-    if (name !== "Enter" || !(error instanceof ToolbarClosed)) throw error
+    // A shortcut can close the bubble on keyDown. Space activates a native
+    // button on keyUp, so its release must also have reached Chrome. Never
+    // excuse an incomplete text edit. Outcomes are checked separately.
+    if (
+      !allowClosure ||
+      !(error instanceof ToolbarClosed) ||
+      (physical.code === "Space" && !error.dispatched)
+    )
+      throw error
   }
 }
 
@@ -102,7 +108,7 @@ async function input(
     )
     if (status.status !== "ok") throw new BrowserFailure({ category: "mismatch" })
   }
-  if (control.kind === "press") return pressKey(session, control.key)
+  if (control.kind === "press") return pressKey(session, control.key, true)
   if (control.kind === "fill") {
     const select = { code: "KeyA", key: "a", windowsVirtualKeyCode: 65, modifiers: 2 }
     await session.send("Input.dispatchKeyEvent", {

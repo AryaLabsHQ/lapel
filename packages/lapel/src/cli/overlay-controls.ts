@@ -3,12 +3,7 @@ import type { PageControl } from "../testing/controls.ts"
 import { chromeControl, waitForControl } from "./chrome-controls.ts"
 import { observeControl } from "./chrome-controls-observe.ts"
 import { BrowserFailure } from "./failure.ts"
-import {
-  controlTree,
-  findControl,
-  findOverlayHost,
-  waitForPaint,
-} from "./overlay-controls-scope.ts"
+import { findControl, findOverlayHost, waitForPaint } from "./overlay-controls-scope.ts"
 
 type Size = { width: number; height: number }
 type Bounds = Size & { x: number; y: number }
@@ -106,14 +101,13 @@ async function drag(
     throw new BrowserFailure({ category: "mismatch" })
 
   const hit = async () => {
-    // DOM hit testing uses document coordinates. Input events use the viewport.
-    const { cssLayoutViewport } = await session.send("Page.getLayoutMetrics")
-    const { backendNodeId } = await session.send("DOM.getNodeForLocation", {
-      x: start.x + cssLayoutViewport.pageX,
-      y: start.y + cssLayoutViewport.pageY,
-    })
-    if (!(await controlTree(session, target)).ids.has(backendNodeId))
-      throw new BrowserFailure({ category: "covered" })
+    const { status } = await observeControl(
+      session,
+      { kind: "pointerDown", locator: control.locator },
+      target,
+      { point: start },
+    )
+    if (status !== "ok") throw new BrowserFailure({ category: status })
   }
   await hit()
   await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...start })

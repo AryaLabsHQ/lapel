@@ -9,6 +9,8 @@ Lapel keeps this evidence local. Review PNGs before sharing them.
 
 Run `bun lapel test --visual --json` with the [offline runner](offline.md) to exercise Chrome scenario groups with an installed case. A group includes all browser cases on that owner, even those without a screenshot. Add `--changed` to select groups affected since the last successful visual run. The first run selects every group. This baseline is independent of `lapel check` and of the reference PNGs. Supplying `--baselines` forces the comparisons to run.
 
+An automatic content script can change a page captured by another scenario. When such a script changes, Lapel includes every installed group that uses the page fixture. Use `covers` to declare other operations a scenario exercises.
+
 A result of `unaffected` reports that no scenarios ran. To generate a full set of PNGs, omit `--changed` and pass `--artifacts`. For the reading guide upgrade below, set `LAPEL_PREVIOUS_ZIP` to the path of the pinned ZIP or pass `--previous-zip previous.zip` on each run.
 
 ## Collect a reference

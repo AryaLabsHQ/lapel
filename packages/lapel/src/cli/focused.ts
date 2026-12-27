@@ -130,6 +130,19 @@ export function focusPlan(
   const affected = new Set(
     delta.affected.tests.filter((test) => test.layer === "browser").map((test) => test.id),
   )
+  // An injected script can change another owner's screenshot on a shared
+  // fixture page with no import or covers edge. Include old injection rules
+  // as well so removing a script also invalidates the page.
+  if (before) {
+    const changed = new Set(delta.affected.ids)
+    if (
+      [...before.nodes, ...current.nodes].some((node) => node.automatic && changed.has(node.id))
+    ) {
+      for (const test of catalog.tests) {
+        if (test.installation && test.uses?.includes("page")) affected.add(test.id)
+      }
+    }
+  }
   const tests = catalog.tests.filter(
     (test) => test.layer === "browser" && groups.has(test.id) && (!before || affected.has(test.id)),
   )

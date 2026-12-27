@@ -85,6 +85,44 @@ test("visual and focused checks select complete browser groups without advancing
   expect(unchangedVisual(entry)).toBeUndefined()
 }, 20_000)
 
+test("changed automatic scripts can affect pages captured by another owner", async () => {
+  using folder = mkdtempDisposableSync(join(import.meta.dir, "visual-overlap-"))
+  cpSync(fixture, folder.path, { recursive: true })
+  const entry = join(folder.path, "extension.ts")
+  // One page can match several scripts, even with no import or covers edge
+  // from the owner of its screenshot to this script's implementation.
+  const implementation = "render-reader.ts"
+  writeFileSync(join(folder.path, implementation), "export default 1")
+  const catalog = await loadInspection(entry, "chrome")
+  const nodes = catalog.nodes.map((node) =>
+    node.id === "Reader" ? { ...node, implementation } : node,
+  )
+  const reader = nodes.find((node) => node.id === "Reader")
+  expect(reader?.automatic).toBeDefined()
+  const panel = catalog.tests.find((test) => test.id === "Panel")
+  if (!panel) throw new Error("Missing popup fixture")
+  const graph = { ...catalog, nodes, tests: [panel] }
+  const plan = cleanPlan(entry, "chrome", graph)
+  const select = async () => {
+    const inputs = await runnerInputs(entry)
+    return focusPlan(
+      entry,
+      inputs,
+      { ...graph, revision: inputs.revision },
+      plan,
+      { kind: "visual", changed: true },
+      {},
+    )
+  }
+  const first = await select()
+  first.accept()
+  expect((await select()).plan.affected.tests).toEqual([])
+  appendFileSync(join(folder.path, implementation), "\n// new page content")
+  const selected = await select()
+  expect(selected.plan.changed).toEqual([implementation])
+  expect(selected.plan.affected.tests).toEqual([panel])
+}, 20_000)
+
 test("nested visual selection rechecks the staged workspace inputs before skipping and accepting", async () => {
   using folder = mkdtempDisposableSync(join(import.meta.dir, "visual-workspace-"))
   const app = join(folder.path, "apps/extension")

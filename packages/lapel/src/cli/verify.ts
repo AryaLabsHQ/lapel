@@ -468,7 +468,7 @@ export async function verify(
             resource: id,
             message: `The ${layer} scenario group did not pass.`,
             next: offline
-              ? "Check receipts[].failures for a focused rerun. Supply --artifacts with a fresh folder to save requested screenshots."
+              ? "Check receipts[].failures for the owner rerun. Reuse your original --id and fixture inputs to repeat the same selection. Add --capture-failures --artifacts <fresh-folder> to save failure screenshots locally."
               : runner
                 ? "Inspect the failed case on the prepared runner before repeating the command with --runner."
                 : nextStep.scenarios,

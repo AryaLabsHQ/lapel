@@ -24,7 +24,7 @@ await Bun.write(
 )
 await Bun.write(
   join(fixture.path, "popup.html"),
-  '<!doctype html><button>Duplicate</button><first-control></first-control><script src="popup.js"></script>',
+  '<!doctype html><button>Duplicate</button><first-control></first-control><text-label>Save text</text-label><rich-label><span><b>Save rich</b></span></rich-label><script src="popup.js"></script>',
 )
 await Bun.write(
   join(fixture.path, "popup.js"),
@@ -33,6 +33,12 @@ const first = document.querySelector("first-control").attachShadow({mode:"open"}
 first.innerHTML = "<button>Open component</button><nested-control></nested-control>"
 const nested = first.querySelector("nested-control").attachShadow({mode:"closed"})
 nested.innerHTML = "<button>Closed component</button><button>Duplicate</button>"
+for (const [name,mode] of [["text-label","open"],["rich-label","closed"]]) {
+  const host = document.querySelector(name)
+  const inner = host.attachShadow({ mode })
+  inner.innerHTML = "<button><slot></slot></button>"
+  inner.querySelector("button").onclick = e => host.dataset.clicked = String(e.isTrusted)
+}
 `,
 )
 await Bun.write(
@@ -47,13 +53,14 @@ header{height:30px}
 .swatch{position:absolute;bottom:0;left:0;width:80px;height:12px;background:rgb(200,10,20);transition:background-color 150ms linear}
 </style>
 <section aria-label="Panel">
-<header>Drag</header>
+<header><grab-handle></grab-handle></header>
 <button>Toggle</button><button>Toggle more</button>
 <a href="/post/123">Archive</a>
 <details><summary>Details</summary>Private</details>
 <p role="status">Ready</p>
 <div class="swatch"></div>
 </section><slot name="action"></slot>\`
+root.querySelector("grab-handle").attachShadow({mode:"closed"}).innerHTML = "<b>Drag</b>"
 const panel = root.querySelector("section")
 const status = root.querySelector("p")
 let presses = 0
@@ -62,7 +69,7 @@ root.querySelector("button").onclick = e => {
   root.querySelector(".swatch").style.backgroundColor = presses === 1 ? "rgb(10,200,20)" : "rgb(10,20,200)"
 }
 panel.onpointerdown = e => {
-  if(e.target.tagName !== "HEADER") return
+  if(!e.target.closest("header")) return
   panel.setPointerCapture(e.pointerId)
   const x = e.clientX - panel.offsetLeft
   const y = e.clientY - panel.offsetTop
@@ -268,5 +275,9 @@ await toolbar.button("Open component").expectVisible()
 await toolbar.button("Closed component").expectVisible()
 await toolbar.button("Closed component").click()
 await toolbar.button("Closed component").expectFocused()
+for (const label of ["text", "rich"]) {
+  await toolbar.button(`Save ${label}`).click()
+  await toolbar.locator(`${label}-label`).expectAttribute("data-clicked", "true")
+}
 await assert.rejects(toolbar.button("Duplicate").expectAbsent(), failure("ambiguous"))
 await assert.rejects(toolbar.button("Closed component").expectAbsent(), failure("mismatch"))
