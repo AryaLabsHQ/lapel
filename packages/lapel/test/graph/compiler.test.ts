@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
+import { Extension } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
+import * as Chrome from "@lapeljs/core/chrome"
+import * as Firefox from "@lapeljs/core/firefox"
 import { Effect } from "effect"
-import { Extension } from "lapel"
-import * as Browser from "lapel/browser"
-import * as Chrome from "lapel/chrome"
-import * as Firefox from "lapel/firefox"
 import * as Binding from "../../src/binding.ts"
 import { Save } from "./actions.ts"
 

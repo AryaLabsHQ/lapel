@@ -45,7 +45,7 @@ test("api reports the installed versions, examples and public test tools", () =>
     schemaVersion: 1,
     version,
     effectVersion,
-    module: "lapel/browser",
+    module: "@lapeljs/core/browser",
     hosts: ["content"],
     permissions: ["activeTab", "scripting"],
     testTools: ["BrowserTest.action", "Test.toolbar", "BrowserTest.scenario"],
@@ -62,14 +62,14 @@ test("api reports the installed versions, examples and public test tools", () =>
   })
   expect(api("Chrome.Command")).toEqual(api("Browser.Command"))
   expect(api("ChromeTest.popup")).toEqual(api("BrowserTest.popup"))
-  expect(api("Firefox.Target")).toMatchObject({ module: "lapel/firefox" })
-  expect(api("Safari.Target")).toMatchObject({ module: "lapel/safari" })
-  expect(api("Safari.compile")).toMatchObject({ module: "lapel/safari" })
+  expect(api("Firefox.Target")).toMatchObject({ module: "@lapeljs/core/firefox" })
+  expect(api("Safari.Target")).toMatchObject({ module: "@lapeljs/core/safari" })
+  expect(api("Safari.compile")).toMatchObject({ module: "@lapeljs/core/safari" })
   const menu = api("Browser.ContextMenu")
   if (!("testTools" in menu)) throw new Error("Missing context menu reference")
   expect(menu.testTools).toEqual(["BrowserTest.scenario"])
   expect(api("BrowserTest.scenario")).toMatchObject({
-    module: "lapel/browser/testing",
+    module: "@lapeljs/core/browser/testing",
     source: "src/testing/browser.ts",
     example: expect.stringContaining("yield* keyboard.press(Shortcut)"),
     related: expect.arrayContaining([
@@ -95,13 +95,13 @@ test("installed TypeScript signatures and examples agree with the public API", a
   writeFileSync(
     file,
     `
-    import { Action, Binding, Extension } from "lapel"
-    import * as Browser from "lapel/browser"
-    import * as Chrome from "lapel/chrome"
-    import * as Firefox from "lapel/firefox"
-    import * as Safari from "lapel/safari"
-    import * as BrowserTest from "lapel/browser/testing"
-    import * as Test from "lapel/testing"
+    import { Action, Binding, Extension } from "@lapeljs/core"
+    import * as Browser from "@lapeljs/core/browser"
+    import * as Chrome from "@lapeljs/core/chrome"
+    import * as Firefox from "@lapeljs/core/firefox"
+    import * as Safari from "@lapeljs/core/safari"
+    import * as BrowserTest from "@lapeljs/core/browser/testing"
+    import * as Test from "@lapeljs/core/testing"
     import { Effect, Schema } from "effect"
     import implementation from "../examples/markdown-it/src/Panel.ts"
     const Page = ${example("Browser.ContentScript")}
@@ -174,7 +174,7 @@ test("api symbols resolve against public module exports", async () => {
   if (!("symbols" in catalog)) throw new Error("Missing catalog")
   for (const row of catalog.symbols) {
     const path = row.symbol.split(".")
-    if (row.module !== "lapel") path.shift()
+    if (row.module !== "@lapeljs/core") path.shift()
     let member = await import(row.module)
     for (const key of path) {
       expect(Object.hasOwn(member, key), row.symbol).toBe(true)

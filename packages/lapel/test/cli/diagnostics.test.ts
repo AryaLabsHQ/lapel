@@ -26,7 +26,7 @@ test("a rejected host names the implementation, field, expected host and next lo
     join(temp.path, "page.ts"),
     `
     import {Page} from "./resources.ts"
-    import * as Chrome from "lapel/chrome"
+    import * as Chrome from "@lapeljs/core/chrome"
     export default Page.implement({
       Mark: {uses:{close:Chrome.closePopup},run:()=>{throw new Error("PRIVATE")}},
     })
@@ -62,9 +62,9 @@ test("Safari diagnostics name the target declaration and shortcut settings fallb
   writeFileSync(
     entry,
     `
-    import { Extension } from "lapel"
-    import * as Browser from "lapel/browser"
-    import * as Safari from "lapel/safari"
+    import { Extension } from "@lapeljs/core"
+    import * as Browser from "@lapeljs/core/browser"
+    import * as Safari from "@lapeljs/core/safari"
     import { discover, resolve } from ${JSON.stringify(binding)}
     export default Extension.make("Settings", {
       name: "Settings", version: "1", targets: [Safari.Target()]
@@ -104,8 +104,8 @@ for (const resource of ["Page", "Panel"]) {
       writeFileSync(
         entry,
         `
-        import { Extension } from "lapel"
-        import * as Chrome from "lapel/chrome"
+        import { Extension } from "@lapeljs/core"
+        import * as Chrome from "@lapeljs/core/chrome"
         const panel = Chrome.Popup("Panel", { title: "Test", entry: "./ui/Panel.ts" })
         export default Extension.make("Test", { name: "Panel", version: "1.0" }, panel)
       `,
@@ -149,7 +149,7 @@ test("a generic plan failure never attributes an unknown cause to the root defin
   writeFileSync(
     entry,
     `
-    import { Extension } from "lapel"
+    import { Extension } from "@lapeljs/core"
     import { Effect } from "effect"
     export default Extension.make("Test", { name: "Panel", version: "1.0" }, Effect.die("PRIVATE"))
   `,

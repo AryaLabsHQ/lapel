@@ -77,7 +77,7 @@ Revisions hash project files including tests and distributable public assets. Th
 
 Export an array of cases from `lapel.tests.ts` in the entry directory. Reference a project file with `import.meta.url` and supply a scoped Effect for a story, scene or play. For a toolbar case, describe a local fixture, popup control and expected visible text. See the [Markdown It registrations](../examples/markdown-it/lapel.tests.ts) for examples of all five layers.
 
-Stories, scenes, plays, toolbar cases and browser scenarios apply to all targets by default. For a case that needs a resource declared only on Firefox, use `Test.forTargets(["firefox"], Test.play("Panel/Copy", import.meta.url, play))` with `import * as Test from "lapel/testing"`. Inspection and checks count only applicable cases. An unknown resource ID still fails validation on a target the case names. The legacy `Test.chrome` registration and `--layer chrome` apply only to Chrome.
+Stories, scenes, plays, toolbar cases and browser scenarios apply to all targets by default. For a case that needs a resource declared only on Firefox, use `Test.forTargets(["firefox"], Test.play("Panel/Copy", import.meta.url, play))` with `import * as Test from "@lapeljs/core/testing"`. Inspection and checks count only applicable cases. An unknown resource ID still fails validation on a target the case names. The legacy `Test.chrome` registration and `--layer chrome` apply only to Chrome.
 
 A Story checks model transitions and issued commands. An HTML Scene checks how controls respond and what they render. An HTML Play runs the commands with test services and checks their effects. The author supplies those Effects and chooses the layer.
 

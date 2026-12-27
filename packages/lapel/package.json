@@ -1,6 +1,5 @@
 {
-  "name": "lapel",
-  "private": true,
+  "name": "@lapeljs/core",
   "version": "0.0.0",
   "files": [
     "src"
@@ -31,5 +30,15 @@
     "@effect/platform-bun": "4.2.2",
     "fflate": "0.8.4",
     "playwright": "1.66.1"
+  },
+  "description": "Build Manifest V3 browser extensions with Effect and Bun",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AryaLabsHQ/lapel.git",
+    "directory": "packages/lapel"
+  },
+  "license": "UNLICENSED",
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -24,8 +24,8 @@ const content = ["content"] as const
 const popup = ["popup"] as const
 const both = ["content", "popup"] as const
 const remote = ["activeTab", "scripting"] as const
-const browser = "lapel/browser"
-const harness = "lapel/browser/testing"
+const browser = "@lapeljs/core/browser"
+const harness = "@lapeljs/core/browser/testing"
 const catalog: Entry[] = []
 
 function describe(
@@ -54,7 +54,7 @@ function describe(
 }
 
 describe(
-  "lapel",
+  name,
   "Extension.make",
   ["plan"],
   [],
@@ -73,7 +73,7 @@ describe(
   ["Test.toolbar", "BrowserTest.scenario"],
 )
 describe(
-  "lapel",
+  name,
   "Extension.at",
   ["plan"],
   [],
@@ -83,7 +83,7 @@ describe(
   ["Resolve relative paths from the extension module URL."],
 )
 describe(
-  "lapel",
+  name,
   "Extension.plan",
   ["plan"],
   [],
@@ -93,7 +93,7 @@ describe(
   ["Declare each target once and use Extension.at for relative entries."],
 )
 describe(
-  "lapel/chrome",
+  "@lapeljs/core/chrome",
   "Chrome.Target",
   ["plan"],
   [],
@@ -110,7 +110,7 @@ describe(
   ["An explicit targets list replaces the default."],
 )
 describe(
-  "lapel/chrome",
+  "@lapeljs/core/chrome",
   "Chrome.Worker",
   ["worker"],
   [],
@@ -123,7 +123,7 @@ describe(
   ],
 )
 describe(
-  "lapel/chrome",
+  "@lapeljs/core/chrome",
   "Chrome.ContentScript",
   content,
   [],
@@ -136,7 +136,7 @@ describe(
   ],
 )
 describe(
-  "lapel/firefox",
+  "@lapeljs/core/firefox",
   "Firefox.Target",
   ["plan"],
   [],
@@ -149,7 +149,7 @@ describe(
   ],
 )
 describe(
-  "lapel/safari",
+  "@lapeljs/core/safari",
   "Safari.Target",
   ["plan"],
   [],
@@ -159,7 +159,7 @@ describe(
   ["Declare the target before selecting it with --target safari."],
 )
 describe(
-  "lapel/chrome",
+  "@lapeljs/core/chrome",
   "Chrome.compile",
   ["plan"],
   [],
@@ -169,7 +169,7 @@ describe(
   ["The graph must include Chrome."],
 )
 describe(
-  "lapel/firefox",
+  "@lapeljs/core/firefox",
   "Firefox.compile",
   ["plan"],
   [],
@@ -179,7 +179,7 @@ describe(
   ["The graph must include Firefox."],
 )
 describe(
-  "lapel/safari",
+  "@lapeljs/core/safari",
   "Safari.compile",
   ["plan"],
   [],
@@ -219,7 +219,7 @@ describe(
   ["Both branches must be synchronous declarations."],
 )
 describe(
-  "lapel",
+  name,
   "Action.make",
   content,
   [],
@@ -230,7 +230,7 @@ describe(
   ["BrowserTest.action"],
 )
 describe(
-  "lapel",
+  name,
   "Binding.make",
   both,
   [],
@@ -416,7 +416,7 @@ describe(
   ["Only register the fixture if a popup command uses the clipboard."],
 )
 describe(
-  "lapel/testing",
+  "@lapeljs/core/testing",
   "Test.forTargets",
   ["test"],
   [],
@@ -426,7 +426,7 @@ describe(
   ["Select at least one distinct target. Test.chrome fixtures only support Chrome."],
 )
 describe(
-  "lapel/testing",
+  "@lapeljs/core/testing",
   "Test.story",
   ["test"],
   [],
@@ -436,7 +436,7 @@ describe(
   ["Register a scoped Effect with a local source URL."],
 )
 describe(
-  "lapel/testing",
+  "@lapeljs/core/testing",
   "Test.scene",
   ["test"],
   [],
@@ -446,7 +446,7 @@ describe(
   ["Register a scoped Effect with a local source URL."],
 )
 describe(
-  "lapel/testing",
+  "@lapeljs/core/testing",
   "Test.play",
   ["test"],
   [],
@@ -456,7 +456,7 @@ describe(
   ["Use the implementation returned by Panel.implement."],
 )
 describe(
-  "lapel/testing",
+  "@lapeljs/core/testing",
   "Test.toolbar",
   ["test"],
   [],
@@ -468,7 +468,7 @@ describe(
   ],
 )
 describe(
-  "lapel/testing",
+  "@lapeljs/core/testing",
   "Test.chrome",
   ["test"],
   [],

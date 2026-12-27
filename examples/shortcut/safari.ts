@@ -1,5 +1,5 @@
-import { Extension } from "lapel"
-import * as Safari from "lapel/safari"
+import { Extension } from "@lapeljs/core"
+import * as Safari from "@lapeljs/core/safari"
 import { Shortcut } from "./extension.ts"
 
 export default Extension.make(

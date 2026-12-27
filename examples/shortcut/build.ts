@@ -1,6 +1,6 @@
+import { Extension } from "@lapeljs/core"
+import { build } from "@lapeljs/core/build"
 import { Effect } from "effect"
-import { Extension } from "lapel"
-import { build } from "lapel/build"
 import extension from "./extension.ts"
 
 const project = Extension.at(extension, new URL("./extension.ts", import.meta.url).href)

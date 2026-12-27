@@ -70,7 +70,7 @@ test("an unreachable registration prevents browser or scenario credit", () => {
     join(project.path, "extension.ts"),
     `
     import { Effect } from "effect"
-    import { Extension } from "lapel"
+    import { Extension } from "@lapeljs/core"
     export default Extension.make("Empty", { name: "Empty", version: "1.0" }, Effect.void)
   `,
   )
@@ -78,7 +78,7 @@ test("an unreachable registration prevents browser or scenario credit", () => {
     join(project.path, "lapel.tests.ts"),
     `
     import { Effect } from "effect"
-    import { story } from "lapel/testing"
+    import { story } from "@lapeljs/core/testing"
     export default [story("Panel/Missing", import.meta.url, Effect.void)]
   `,
   )

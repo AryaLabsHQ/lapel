@@ -47,7 +47,7 @@ function register(text: string, attempts = 1) {
   write(
     "lapel.tests.ts",
     `
-    import { chrome } from "lapel/testing"
+    import { chrome } from "@lapeljs/core/testing"
     export default [chrome("Panel/CopyPage",import.meta.url,{
       html:"<body>Fresh fixture</body>", click:"button",
       expect:{selector:"output",text:${JSON.stringify(text)}, clipboardAttempts:${attempts}}

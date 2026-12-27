@@ -54,7 +54,7 @@ test("planning exposes missing native proof without building, running scenarios 
     join(temp.path, "lapel.tests.ts"),
     `
     import { Effect } from "effect"
-    import { story } from "lapel/testing"
+    import { story } from "@lapeljs/core/testing"
     import { writeFileSync } from "node:fs"
     export default [story("mark-page", import.meta.url, Effect.sync(() => writeFileSync("ran","yes")))]
   `,

@@ -53,7 +53,7 @@ export function verifyBoth(project: ReturnType<typeof agentProject>, cli: string
   const entry = join(cwd, "extension.ts")
   const original = readFileSync(entry, "utf8")
   const source = original
-    .replace('import * as Safari from "lapel/safari"', "")
+    .replace('import * as Safari from "@lapeljs/core/safari"', "")
     .replace("Safari.Target(),", "")
   assert.notEqual(source, original)
   writeFileSync(entry, source)

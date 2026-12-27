@@ -163,7 +163,7 @@ test("a child-only snapshot mismatch retries after the temporary file disappears
     import {existsSync, writeFileSync} from "node:fs"
     import {join} from "node:path"
     import {Effect} from "effect"
-    import {Extension} from "lapel"
+    import {Extension} from "@lapeljs/core"
     if (!existsSync(join(import.meta.dir,".first"))) writeFileSync(join(import.meta.dir,"temporary"),"")
     export default Extension.make("Example",{name:"Browser",version:"1"}, Effect.void)
   `,
@@ -214,7 +214,7 @@ test.each(["restored", "missing", "unrelated error"])(
         ? 'throw new Error("ERR_MODULE_NOT_FOUND")'
         : `
         import { Effect } from "effect"
-        import { Extension } from "lapel"
+        import { Extension } from "@lapeljs/core"
         import { name } from "./dependency.ts"
         export default Extension.make("Example",{name,version:"1"},Effect.void)
       `,

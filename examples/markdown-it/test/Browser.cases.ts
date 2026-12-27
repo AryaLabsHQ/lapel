@@ -1,5 +1,5 @@
+import { BrowserTest } from "@lapeljs/core/testing"
 import { Effect } from "effect"
-import { BrowserTest } from "lapel/testing"
 import { CopyPageMenu, CopySelectionMenu } from "../extension.ts"
 import { LastClip, Panel, Shortcut } from "../src/Resources.ts"
 

@@ -61,7 +61,7 @@ test("warm inspection serves the accepted revision only and invalidates cached v
     expect(invalid.report.ok).toBe(false)
     writeFileSync(
       entry,
-      'import { Effect } from "effect"; import { Extension } from "lapel"; export default Extension.make("Changed",{name:"Restored",version:"2"},Effect.void)',
+      'import { Effect } from "effect"; import { Extension } from "@lapeljs/core"; export default Extension.make("Changed",{name:"Restored",version:"2"},Effect.void)',
     )
     loaded = source()
     const fresh = await query(tmp.path, "inspect", "--json")

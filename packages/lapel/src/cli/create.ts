@@ -1,6 +1,7 @@
 import {
   constants,
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempDisposableSync,
@@ -26,6 +27,10 @@ function scaffold(directory: string) {
   mkdirSync(parent, { recursive: true })
   const destination = join(realpathSync(parent), basename(root))
   const frameworkDir = realpathSync(join(import.meta.dir, "../.."))
+  // Only a source checkout is a stable file dependency. bunx can discard its install.
+  const workspace = resolve(frameworkDir, "../..")
+  const checkout =
+    frameworkDir === join(workspace, "packages", "lapel") && existsSync(join(workspace, "bun.lock"))
   using stage = mkdtempDisposableSync(join(parent, ".lapel-create-"))
   const project = join(stage.path, "project")
   mkdirSync(project)
@@ -36,7 +41,9 @@ function scaffold(directory: string) {
     scripts: { typecheck: "tsc --noEmit" },
     dependencies: {
       effect: framework.devDependencies.effect,
-      lapel: `file:${relative(destination, frameworkDir)}`,
+      [framework.name]: checkout
+        ? `file:${relative(destination, frameworkDir)}`
+        : framework.version,
     },
     devDependencies: {
       "@types/bun": "1.5.0",
@@ -82,4 +89,4 @@ export const create = Command.make(
         `Created ${root}\nRun bun install in that directory, then bun lapel build.`,
       )
     }),
-).pipe(Command.withDescription("Create a shortcut extension using this local copy of Lapel"))
+).pipe(Command.withDescription("Create a shortcut extension with this version of Lapel"))

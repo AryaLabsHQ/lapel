@@ -26,7 +26,7 @@ function project(path: string) {
     entry,
     `
     import { Effect } from "effect"
-    import { Extension } from "lapel"
+    import { Extension } from "@lapeljs/core"
     import { Capture, Reader } from "./resources.ts"
     export default Extension.make("Notes", { name: "Notes", version: "1" },
       Effect.gen(function* () { yield* Capture; yield* Reader }))
@@ -35,7 +35,7 @@ function project(path: string) {
   writeFileSync(
     join(path, "resources.ts"),
     `
-    import * as Chrome from "lapel/chrome"
+    import * as Chrome from "@lapeljs/core/chrome"
     export const Capture = Chrome.Worker("Capture", {
       entry: "./worker.ts", permissions: { storage: "Store articles" }, hosts: ${JSON.stringify(hosts)}
     })
@@ -136,7 +136,7 @@ test("worker host grants preserve the popup trigger and separate unverified star
   writeFileSync(
     entry,
     `
-    import { Extension } from "lapel"
+    import { Extension } from "@lapeljs/core"
     import { Effect } from "effect"
     import { Capture, Panel, Reader } from "./resources.ts"
     export default Extension.make("Notes", { name: "Notes", version: "1" },

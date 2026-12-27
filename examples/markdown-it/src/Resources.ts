@@ -1,5 +1,5 @@
-import { Action } from "lapel"
-import * as Browser from "lapel/browser"
+import { Action } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
 import { Clip, ConversionError } from "./Clip.ts"
 
 export const lastClipKey = "lastClip"

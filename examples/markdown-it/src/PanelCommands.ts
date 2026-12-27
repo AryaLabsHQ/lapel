@@ -1,7 +1,7 @@
+import * as Browser from "@lapeljs/core/browser"
 import { Effect, Redacted } from "effect"
 import { Command } from "effect/ui"
 import { HtmlFiles } from "effect/ui/html"
-import * as Browser from "lapel/browser"
 import { filename } from "./Clip.ts"
 import { CopyAndSave, explain, shortcutHelp } from "./Copy.ts"
 import { PanelMessage as M, Preview, restoreWarning } from "./PanelModel.ts"

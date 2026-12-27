@@ -1,6 +1,6 @@
+import { Binding } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
 import { Effect } from "effect"
-import { Binding } from "lapel"
-import * as Browser from "lapel/browser"
 import type { Clip, ConversionError } from "./Clip.ts"
 import { LastClip, lastClipKey } from "./Resources.ts"
 

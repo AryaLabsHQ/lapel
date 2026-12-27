@@ -109,7 +109,7 @@ for (const file of ["resources.ts", "page.ts"]) renameSync(join(project, file), 
 renameSync(entry, join(source, "starter.ts"))
 writeFileSync(
   join(source, "extension.ts"),
-  `import { Extension } from "lapel"
+  `import { Extension } from "@lapeljs/core"
 import starter from "./starter.ts"
 export default Extension.at(starter, import.meta.url)
 `,

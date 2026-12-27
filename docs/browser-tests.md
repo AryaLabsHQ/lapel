@@ -23,7 +23,7 @@ To exercise the packaged code in a separate macOS app, follow the [isolated WebK
 
 ## Add a shortcut test
 
-For example, add this case to the array in [Markdown It's browser suite](../examples/markdown-it/test/Browser.cases.ts). The suite already imports `BrowserTest` from `lapel/testing`, `Effect` from `effect` and `Shortcut` and `LastClip` from its resources.
+For example, add this case to the array in [Markdown It's browser suite](../examples/markdown-it/test/Browser.cases.ts). The suite already imports `BrowserTest` from `@lapeljs/core/testing`, `Effect` from `effect` and `Shortcut` and `LastClip` from its resources.
 
 ```ts
 BrowserTest.scenario("CopyRecipe", {
@@ -87,7 +87,7 @@ Use synthetic pages and data. The CLI runs local project code and test Effects w
 
 ## Run your own project in Docker
 
-For a standalone project, build the browser image once from the Lapel checkout. This example uses the private package as a local tarball. Set `app` to a **disposable copy** of your extension with its own `package.json` and Bun lockfile.
+For a standalone project, build the browser image once from the Lapel checkout. Set `app` to a **disposable copy** of your extension with `@lapeljs/core` installed from npm and its own `package.json` and Bun lockfile.
 
 ```sh
 app=/absolute/path/to/project-copy
@@ -95,9 +95,7 @@ docker build --target firefox -f tests/browser/Dockerfile \
   --build-arg BUN_VERSION="$(cat .bun-version)" \
   --build-arg PLAYWRIGHT_VERSION=1.66.1 --build-arg FIREFOX_VERSION=162.0.2 \
   -t lapel-browsers:local .
-(cd packages/lapel && bun pm pack --ignore-scripts --destination "$app")
 cd "$app"
-bun add --ignore-scripts ./lapel-0.0.0.tgz
 ```
 
 Prepare the project dependencies in a second image. This step uses the network. Keep credentials and unrelated files out of the Docker build context. Adapt the file list for any additional local dependencies.
@@ -109,7 +107,7 @@ USER root
 RUN mkdir /app && chown bun:bun /app
 USER bun
 WORKDIR /app
-COPY --chown=bun:bun package.json bun.lock lapel-0.0.0.tgz ./
+COPY --chown=bun:bun package.json bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
 DOCKER
 ```
@@ -123,4 +121,4 @@ COPYFILE_DISABLE=1 tar -cf - extension.ts lapel.tests.ts tsconfig.json src test 
     lapel-project:local sh -ec 'tar -xf - && bun lapel verify --all --json'
 ```
 
-Read the overall status and each target’s evidence. The container has no Git history. Run `bun lapel verify --changed --base HEAD --plan --all --json` in the original checkout to inspect an edit. Rebuild the project image when changing dependencies or the Lapel tarball.
+Read the overall status and each target’s evidence. The container has no Git history. Run `bun lapel verify --changed --base HEAD --plan --all --json` in the original checkout to inspect an edit. Rebuild the project image when dependencies change.

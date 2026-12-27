@@ -1,5 +1,5 @@
-import { Action } from "lapel"
-import * as Browser from "lapel/browser"
+import { Action } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
 
 export const Page = Browser.ContentScript("Page", {
   entry: "./page.ts",

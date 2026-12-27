@@ -6,18 +6,17 @@ For Chrome, you can also [run a script on matching pages and register service wo
 
 ## Start a project
 
-Use Bun 1.5.0 and a local checkout of Lapel. The starter uses this checkout as a private file dependency and enables TypeScript’s `strict` and `exactOptionalPropertyTypes` options.
+Use Bun 1.5.0. The starter pins `@lapeljs/core` and Effect and enables TypeScript’s `strict` and `exactOptionalPropertyTypes` options.
 
 ```sh
-bun install --frozen-lockfile
-bun lapel create ../page-outline
-cd ../page-outline
+bunx --package @lapeljs/core create-lapel page-outline
+cd page-outline
 bun install
 bun lapel inspect
 bun lapel build
 ```
 
-The starter targets Chrome by default. See [Choose a browser](docs/tooling.md#choose-a-browser) to add targets and compare builds. Chrome and Firefox support [live development](docs/dev.md) and [installed-extension tests](docs/browser-tests.md). On macOS, [SafariDriver](docs/dev.md#safari) can install and reload an extension in Safari 27 or later. Toolbar and native input tests remain blocked in that session.
+The starter targets Chrome by default. See [the local setup](docs/tooling.md) to work from a checkout and [Choose a browser](docs/tooling.md#choose-a-browser) to add targets. Chrome and Firefox support [live development](docs/dev.md) and [installed-extension tests](docs/browser-tests.md). On macOS, [SafariDriver](docs/dev.md#safari) can install and reload an extension in Safari 27 or later. Toolbar and native input tests remain blocked in that session.
 
 ## Check an edit
 
@@ -46,8 +45,8 @@ The [resource declaration](examples/shortcut/resources.ts) describes the two act
 
 ```ts
 import { Schema } from "effect"
-import { Action } from "lapel"
-import * as Browser from "lapel/browser"
+import { Action } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
 
 export const Page = Browser.ContentScript("Page", {
   entry: "./page.ts",

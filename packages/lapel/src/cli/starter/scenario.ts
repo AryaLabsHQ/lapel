@@ -1,5 +1,5 @@
+import { BrowserTest } from "@lapeljs/core/testing"
 import { Effect } from "effect"
-import { BrowserTest } from "lapel/testing"
 import { shortcut } from "./extension.ts"
 
 const outline = 'html[style*="outline:"][style*="4px"][style*="solid"]'

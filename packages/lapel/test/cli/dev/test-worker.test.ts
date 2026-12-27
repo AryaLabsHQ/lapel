@@ -19,7 +19,7 @@ function project(body: string, withScene = false) {
     join(temp.path, file),
     `
     import { appendFileSync, writeFileSync, existsSync } from "node:fs"
-    import { forTargets, scene, story } from "lapel/testing"
+    import { forTargets, scene, story } from "@lapeljs/core/testing"
     import { Effect } from "effect"
     appendFileSync(import.meta.dir+"/.imports",process.pid+"\\n")
     const run=Effect.sync(()=>{appendFileSync(import.meta.dir+"/.attempts","1");${body}})

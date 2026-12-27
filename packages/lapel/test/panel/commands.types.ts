@@ -1,7 +1,7 @@
+import * as Chrome from "@lapeljs/core/chrome"
 import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import * as Chrome from "lapel/chrome"
 import { Panel } from "./fixture.ts"
 
 const Message = UiSchema.TaggedEnum({ Saved: {}, Failed: {} })

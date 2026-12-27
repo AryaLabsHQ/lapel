@@ -77,7 +77,7 @@ for (const file of ["page.ts", "popup.ts", "resources.ts", "panel.css"]) {
 writeFileSync(
   join(popup.path, "extension.ts"),
   `
-  import { Extension } from "lapel"
+  import { Extension } from "@lapeljs/core"
   import { Panel } from "./resources.ts"
   export default Extension.make("Example",{name:"Example",version:"1.0"},Panel)
 `,
@@ -85,7 +85,7 @@ writeFileSync(
 writeFileSync(
   join(popup.path, "lapel.tests.ts"),
   `
-  import { chrome } from "lapel/testing"
+  import { chrome } from "@lapeljs/core/testing"
   export default [chrome("Panel/Read",import.meta.url,{
     html:"<title>Example</title>",click:"p",expect:{selector:"p",text:"private page implementation"}
   })]
@@ -117,7 +117,7 @@ writeFileSync(
   join(popup.path, "lapel.tests.ts"),
   `
   import { Effect } from "effect"
-  import { BrowserTest } from "lapel/testing"
+  import { BrowserTest } from "@lapeljs/core/testing"
   import { Panel } from "./resources.ts"
   export default [BrowserTest.scenario("ReadPage", {
     target:Panel,
@@ -170,7 +170,7 @@ writeFileSync(
   catalog,
   `
   import { Effect } from "effect"
-  import { story } from "lapel/testing"
+  import { story } from "@lapeljs/core/testing"
   import cases from "./cases.ts"
   export default [
     ...cases.filter(item=>item.layer!=="browser"),
@@ -200,7 +200,7 @@ writeFileSync(
   join(example.path, "lapel.tests.ts"),
   `
   import { Effect } from "effect"
-  import { story } from "lapel/testing"
+  import { story } from "@lapeljs/core/testing"
   export default [story("Panel/CopyPage", import.meta.url, Effect.die("CANARY"))]
 `,
 )
@@ -216,7 +216,7 @@ writeFileSync(
   `
   import { writeFileSync } from "node:fs"
   import { Effect } from "effect"
-  import { story } from "lapel/testing"
+  import { story } from "@lapeljs/core/testing"
   import browser from "./test/Browser.cases.ts"
   export default [
     story("Panel/CopyPage", import.meta.url, Effect.void),
