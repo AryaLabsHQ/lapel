@@ -6,6 +6,7 @@ import type { Plan } from "../plan.ts"
 import { targetNames } from "../target.ts"
 import { defaultOutdir } from "./cache.ts"
 import { Diagnostic } from "./protocol.ts"
+import { workspace } from "./workspace.ts"
 
 export function digest(data: Uint8Array | string) {
   return new Bun.CryptoHasher("sha256").update(data).digest("hex")
@@ -39,7 +40,7 @@ function styleImports(file: string, bytes: Buffer) {
   return files
 }
 
-function imports(file: string, bytes: Buffer, root: string) {
+function imports(file: string, bytes: Buffer, root: string, members: ReturnType<typeof workspace>) {
   if (file.endsWith(".css")) return styleImports(file, bytes)
   const suffix = /\.[cm]?([tj]sx?)$/.exec(file)?.[1]
   const transpiler = suffix && transpilers.get(suffix)
@@ -47,14 +48,15 @@ function imports(file: string, bytes: Buffer, root: string) {
   const targets: string[] = []
   try {
     for (const { path } of transpiler.scanImports(bytes)) {
+      const from = dirname(file)
+      let target: string | undefined
       try {
-        const target = Bun.resolveSync(path, dirname(file))
-        // Keep aliases that Bun resolves into this project. Bare package imports
-        // can point to sibling workspaces, which are dependencies of the toolchain.
-        if (path.startsWith(".") || target.startsWith(root + sep)) targets.push(target)
+        target = Bun.resolveSync(path, from)
       } catch {
         // Deleted imports drop out of the digest. Plan loading diagnoses missing modules.
       }
+      if (target && (path.startsWith(".") || target.startsWith(root + sep))) targets.push(target)
+      else if (members) targets.push(...members.inputs(path, from, target))
     }
     // Relative browser entry declarations aren't imports. Limit probing to source literals
     // in entry/styles fields, then check the actual planner paths before claiming success.
@@ -91,6 +93,7 @@ export function snapshot(entry: string, outdir?: string) {
   const output = resolveThroughParent(outdir ?? join(root, "dist"))
   const files = new Map<string, string>()
   const importers = new Map<string, Set<string>>()
+  const members = workspace(root)
 
   function add(file: string, asset: boolean) {
     const key = local(root, file)
@@ -98,7 +101,7 @@ export function snapshot(entry: string, outdir?: string) {
     const bytes = readFileSync(file)
     files.set(key, digest(bytes))
     if (asset) return
-    for (const target of imports(file, bytes, root)) {
+    for (const target of imports(file, bytes, root, members)) {
       if (
         !target.includes(`${sep}node_modules${sep}`) &&
         lstatSync(target, { throwIfNoEntry: false })?.isFile()

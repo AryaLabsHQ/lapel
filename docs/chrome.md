@@ -1,23 +1,24 @@
 # Run code when a Chrome page opens
 
-Use [on-demand actions](runtime.md) when a click or shortcut starts the work. Use an automatic content script to change every matching page as it loads. Add a worker to handle browser events while the popup is closed. Each can run independently.
+This extension adds a reading time estimate to articles under `https://docs.example.test/guide/`. A reader tells the worker when it finds an article. The worker remembers one flag so the popup can welcome returning readers. When a guide changes routes with the History API, the worker asks the same document to refresh its estimate.
 
-This example adds a reading time estimate to the first article on each page under `https://docs.example.test/guide/`. The worker records whether a guide has opened and discards the URL. The popup reads the saved flag.
+Use [on-demand actions](runtime.md) for work that starts with a click or shortcut. Explicit workers and automatic scripts require a Chrome target. Firefox and Safari reject both declarations.
 
-Start with a [generated project](tooling.md). Move `page.ts` and `lapel.tests.ts` outside the project because they refer to the starter’s shortcut. Put the five files below in the project root, replacing `resources.ts` and `extension.ts`. For the direct Chrome API calls, run `bun add -d @types/chrome@0.3.10` and set `compilerOptions.types` to `["bun", "chrome"]` in `tsconfig.json`.
+Start with a [generated project](tooling.md). Move the starter’s `page.ts` outside the project. Put the six files below in the project root, replacing `resources.ts`, `extension.ts` and `lapel.tests.ts`.
 
 ## Declare access and timing
 
 ```ts resources.ts
+import { Action } from "@lapeljs/core"
 import * as Browser from "@lapeljs/core/browser"
 import * as Chrome from "@lapeljs/core/chrome"
+import { Schema } from "effect"
 
 export const guide = "https://docs.example.test/guide/"
 
-export const Visits = Chrome.Worker("Visits", {
-  entry: "./worker.ts",
-  permissions: { storage: "Remember whether a guide has opened" },
-  hosts: { "https://docs.example.test/*": "Identify guide URLs in tab updates" },
+export const Panel = Browser.Popup("Panel", {
+  entry: "./popup.ts",
+  title: "Reading guide",
 })
 
 export const Reader = Chrome.ContentScript("Reader", {
@@ -26,17 +27,31 @@ export const Reader = Chrome.ContentScript("Reader", {
   world: "isolated",
   matches: [`${guide}*`],
   runAt: "document_idle",
+  actions: { Refresh: Action.make({}) },
 })
 
-export const Panel = Browser.Popup("Panel", {
-  entry: "./popup.ts",
-  title: "Reading guide",
+export const History = Browser.Storage.record("History", {
+  area: "local",
+  fields: { guideOpened: Schema.Boolean },
+})
+
+export const Visits = Chrome.Worker("Visits", {
+  entry: "./worker.ts",
+  permissions: { webNavigation: "Refresh estimates after guide route changes" },
+  actions: {
+    Seen: Action.make({ from: [Reader], error: Schema.Literal("SaveFailed") }),
+    Status: Action.make({
+      from: [Panel],
+      success: Schema.Boolean,
+      error: Schema.Literal("ReadFailed"),
+    }),
+  },
 })
 ```
 
-The worker’s `permissions` and `hosts` apply to the extension. Give each grant a nonempty reason and omit either map when unused. Lapel combines explicit API grants with permissions inferred from bindings. Direct calls to `chrome.*` have no `uses` graph for the planner to follow.
+`matches` limits injection to matching top-level documents. The worker’s `webNavigation` permission can expose navigation events beyond those pages. Filter events before using them. For a page-load-only reader, omit that permission, the worker’s `events` and the reader’s `actions`. Its setup can then return `void` on both paths.
 
-Keep the two URL lists separate. Worker `hosts` become `host_permissions` and cover the entire host, so their path must be `/*`. Script `matches` select the documents where Chrome injects code and can narrow the path. Here the worker must still check for `/guide/`. Use a named HTTP or HTTPS host. A scheme of `*` covers both. Lapel rejects `<all_urls>`.
+Lapel infers `storage` from the bindings below. Give each explicit worker permission a nonempty reason. If direct browser calls need host access, add a worker grant such as `hosts: { "https://docs.example.test/*": "Read the current guide tab URL" }`. Host grants cover the whole host and must end in `/*`. Both lists require named HTTP or HTTPS hosts. A scheme of `*` covers both. Lapel rejects `<all_urls>`.
 
 ```ts extension.ts
 import { Effect } from "effect"
@@ -54,83 +69,205 @@ export default Extension.make(
 )
 ```
 
-The default target is Chrome. A plan can have one explicit worker. It shares the service worker with Lapel’s shortcut and menu listeners. Firefox and Safari reject the worker and automatic script declarations.
+One explicit worker shares the service worker with Lapel’s shortcut and menu listeners. Default-export each entry’s implementation. Bun imports the entries during planning, so keep browser access inside Effects.
 
 ## Register listeners before the first event
 
-Default-export each declaration’s implementation. Bun imports the entries during planning, so keep browser access inside the Effects. Worker and automatic script setup must finish synchronously. Register listeners first, then use `yield* Effect.forkScoped(work)` for ongoing work. Suspending setup while waiting for a promise fails startup.
-
 ```ts worker.ts
+import * as Chrome from "@lapeljs/core/chrome"
 import { Effect } from "effect"
-import { Visits, guide } from "./resources.ts"
+import { guide, History, Reader, Visits } from "./resources.ts"
 
-export default Visits.implement(
-  Effect.gen(function* () {
-    const updated = (_id: number, change: chrome.tabs.OnUpdatedInfo) => {
-      if (!change.url?.startsWith(guide)) return
-      void chrome.storage.local.set({ guideOpened: true }).catch(() => {
-        console.warn("Could not save guide status")
-      })
-    }
-    chrome.tabs.onUpdated.addListener(updated)
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => chrome.tabs.onUpdated.removeListener(updated)),
-    )
-  }),
-)
+export default Visits.implement({
+  actions: {
+    Seen: {
+      uses: { save: History.write },
+      authorize: (sender) => sender.tab?.incognito === false,
+      run: ({ save }) =>
+        save({ guideOpened: true }).pipe(Effect.mapError(() => "SaveFailed" as const)),
+    },
+    Status: {
+      uses: { read: History.read },
+      run: ({ read }) =>
+        Effect.gen(function* () {
+          const { guideOpened } = yield* read().pipe(Effect.mapError(() => "ReadFailed" as const))
+          if (guideOpened._tag === "Malformed") return yield* Effect.fail("ReadFailed" as const)
+          return guideOpened._tag === "Present" && guideOpened.value
+        }),
+    },
+  },
+  events: {
+    Route: {
+      source: Chrome.Navigation.historyChanged,
+      uses: { refresh: Reader.Refresh },
+      run: ({ refresh }, { tabId, documentId, frameId, url }) => {
+        if (frameId !== 0 || !url.startsWith(guide)) return Effect.void
+        return refresh
+          .at({ tabId, documentId })()
+          .pipe(Effect.catch(() => Effect.logDebug("Could not refresh guide")))
+      },
+    },
+  },
+})
 ```
 
-Register on every worker start. Keep top-level `await` out of the worker entry and its imports. Chrome can discard the worker and its in-memory state between events. Persist changes as they happen. A finalizer may never run during worker shutdown.
+Each worker action needs a nonempty `from` list of distinct, registered popup or automatic script declarations. Import the same objects at every call site. Lapel checks the caller during planning. On receipt it checks the extension ID and Chrome’s sender metadata against the configured popup URL or a matching top frame. Chrome identifies a frame, so two scripts sharing that frame and matching URL are indistinguishable to the receiver.
 
-Automatic scripts run in the top frame. Lapel lists them by ID in the manifest. If one setup step depends on another, put both steps in the same Effect so their order is explicit.
+Use the synchronous `authorize(sender, input)` predicate to narrow access after payload decoding. Rejected requests never reach `run`. Bind `Chrome.sender` in an action’s `uses` for further checks inside the Effect. Chrome can withhold `sender.tab.url`. If a current route or account is required, verify it before acting and decline when evidence is missing. Never trust a caller ID supplied in a payload.
+
+Only a worker can address an automatic action. Pass `tabId` and exactly one of `documentId` or `frameId`. Use the document ID when a replacement page must never receive the action. A frame can survive a navigation. Lapel sends once to an existing reader and never injects a missing one. A lost reply can mean the action already ran.
+
+### Worker lifetime
+
+Lapel installs action and event listeners on each start before acquiring the shared `layer`. Pass a Layer directly, or supply top-level `uses` and a `layer` factory to build services from bindings. Keep setup synchronous. For slow restoration, fork scoped work and let the handlers that need the result wait for it. Keep top-level `await` out of the entry and its imports. Persist accepted changes promptly because abrupt worker termination can skip finalizers.
+
+A worker without actions can still implement a setup Effect directly. Register custom listeners synchronously, remove them in finalizers and declare any grants needed by direct Chrome calls.
+
+For a navigation’s document ID, use `Chrome.Navigation.committed`. `beforeNavigate` fires too early. Use `Chrome.Tabs.removed` to release per-tab state. Debugger events and detach notifications need an explicit `debugger` grant. Check the relevant source with `bun lapel api Chrome.Debugger.event --json`.
 
 ## Estimate reading time
 
-An automatic script has no action table. Use `document_idle` here so the article is available. For earlier setup choose `document_start` or `document_end`. At `document_start`, even the body may be missing.
-
 ```ts reader.ts
+import * as Chrome from "@lapeljs/core/chrome"
 import { Effect } from "effect"
-import { Reader } from "./resources.ts"
+import { Reader, Visits } from "./resources.ts"
 
-export default Reader.implement(
-  Effect.gen(function* () {
-    const article = document.querySelector("article")
-    const text = article?.innerText.trim()
-    if (!article || !text) return
-    const note = document.createElement("p")
-    note.textContent = `${Math.ceil(text.split(/\s+/).length / 200)} min read`
-    article.prepend(note)
-    yield* Effect.addFinalizer(() => Effect.sync(() => note.remove()))
-  }),
-)
+export default Reader.implement({
+  uses: { context: Chrome.context, doc: Chrome.document, seen: Visits.Seen },
+  run: ({ context, doc, seen }) =>
+    Effect.gen(function* () {
+      if (context.incognito) return null
+      const note = doc.createElement("p")
+      const refresh = () =>
+        Effect.sync(() => {
+          note.remove()
+          const article = doc.querySelector("article")
+          const text = article?.innerText.trim()
+          if (!article || !text) return
+          note.textContent = `${Math.ceil(text.split(/\s+/).length / 200)} min read`
+          article.prepend(note)
+        })
+      yield* Effect.addFinalizer(() => Effect.sync(() => note.remove()))
+      yield* refresh()
+      if (note.isConnected) {
+        yield* Effect.forkScoped(
+          seen().pipe(Effect.catch(() => Effect.logWarning("Could not confirm guide status"))),
+        )
+      }
+      return { Refresh: refresh }
+    }),
+})
 ```
+
+Setup must finish synchronously. Fork ongoing work with `Effect.forkScoped` and return one handler per declared action. Returning `null` closes the scope without listening in that document. `Chrome.context` treats an unavailable incognito flag as private. In callbacks and after awaits, check `context.active()` before using the runtime. Detecting revocation closes the script scope.
+
+This example expects the article at `document_idle` and when the history event arrives. A dynamic site may render later. Observe its article container if needed. At `document_start` even the body may be missing. For a script without actions, use `{ uses, run }` with a void result, a setup Effect, or a [shadow mount](#mount-effect-ui-on-the-page).
 
 ## Mount the popup
 
-Use `Panel.mount` for a DOM tree or a renderer you already own. Lapel supplies the root and a scope for each opening. Register the renderer’s teardown with `Effect.addFinalizer`. For [Effect UI commands and their test bindings](runtime.md#render-a-popup-with-effect-ui), use `Panel.implement`.
-
 ```ts popup.ts
-import { Effect } from "effect"
-import { Panel } from "./resources.ts"
+import { Effect, Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Panel, Visits } from "./resources.ts"
 
-export default Panel.mount((root) =>
-  Effect.gen(function* () {
-    root.textContent = "Checking…"
-    root.textContent = yield* Effect.tryPromise(() => chrome.storage.local.get("guideOpened")).pipe(
-      Effect.match({
-        onFailure: () => "Could not read guide status.",
-        onSuccess: (data) =>
-          data.guideOpened === true ? "Welcome back." : "Open a guide to begin.",
-      }),
-    )
-  }),
+const Message = UiSchema.TaggedEnum({ Loaded: { text: Schema.String }, Failed: {} })
+const commands = Panel.commands(
+  Message,
+  {
+    Refresh: {
+      uses: { status: Visits.Status },
+      run: ({ status }) =>
+        status().pipe(
+          Effect.match({
+            onSuccess: (seen) =>
+              Message.Loaded({ text: seen ? "Welcome back." : "Open a guide to begin." }),
+            onFailure: () => Message.Failed(),
+          }),
+        ),
+    },
+  },
+  { onDefect: () => Message.Failed() },
 )
+
+const component = Html.component({
+  name: "Greeting",
+  model: Schema.Struct({ text: Schema.String }),
+  message: Message,
+}).make({
+  init: ($) => $.set({ text: "Checking…" }).run(commands.Refresh.make()),
+  update: {
+    Loaded: ($, { text }) => $.evolve({ text }),
+    Failed: ($) => $.evolve({ text: "Could not read guide status." }),
+  },
+  view: (h, model) => h.p(model.text),
+})
+
+export default Panel.implement({ component, commands })
 ```
+
+Calls can fail with the declared error, `Browser.TransportError` or `Browser.ActionDefect`. Here all three show a failure message. See [popup commands](runtime.md#render-a-popup-with-effect-ui) to test the UI. For a renderer you already own, use `Panel.mount((root) => Effect.sync(() => root.replaceChildren("Ready")))` and add a scoped finalizer for renderer cleanup.
+
+## Test a lost reply
+
+```ts lapel.tests.ts
+import * as BrowserTest from "@lapeljs/core/browser/testing"
+import * as Test from "@lapeljs/core/testing"
+import { Effect } from "effect"
+import { Visits } from "./resources.ts"
+
+export default [
+  Test.worker(
+    "Visits/Status",
+    import.meta.url,
+    Effect.gen(function* () {
+      const worker = yield* BrowserTest.worker(Visits, { Status: () => Effect.succeed(true) })
+      yield* worker.dropNextReply(Visits.Status)
+      const error = yield* Effect.flip(worker.call(Visits.Status))
+      if (typeof error === "string" || error._tag !== "TransportError" || error.stage !== "send") {
+        return yield* Effect.fail("Expected a lost reply")
+      }
+      yield* worker.expectCalls(Visits.Status, 1)
+    }),
+  ),
+]
+```
+
+`Test.worker` registers a local case. `BrowserTest.worker` scripts responses and exercises the contract with simulated sender metadata. A dropped reply runs the handler once. `failNextSend` skips it. Try `replyMalformed` or `delayNextReply` to exercise decoding or timing. Supply a handler factory to recreate volatile state on `restart()`.
+
+To exercise the actual worker Layer, policy and listeners, use `BrowserTest.workerHost(Visits, implementation)` with a test Chrome adapter and yield its `setup` in a scope. Use `BrowserTest.scriptHost` with a fixture document for an automatic entry. Neither establishes installed behavior.
 
 ## Check the package
 
-Run `bun run typecheck`, [inspect the grants](agent.md#inspect-chrome-entries) and run `bun lapel zip`. Load the extracted ZIP in a disposable Chrome profile. Use local fixtures for the example URLs.
+```sh
+bun run typecheck
+bun lapel inspect --id Panel/Refresh --json
+bun lapel test --id Visits/Status --layer worker --json
+bun lapel zip
+```
 
-1. Open `https://docs.example.test/other/intro` with an article. Expect no reading time and the popup message “Open a guide to begin.”
-2. Close the popup and stop the worker. Open the same article at `https://docs.example.test/guide/intro`. Check for one reading time estimate. Reopen the popup and expect “Welcome back.”
-3. Reload the article and open the popup again. Check for a single estimate and the same greeting.
+[Inspect the grants](agent.md#inspect-chrome-entries), then load the extracted ZIP in a disposable Chrome profile. Use local fixtures for the example URLs.
+
+1. Open `https://docs.example.test/other/intro` with an article. Expect no estimate and the popup message “Open a guide to begin.”
+2. Close the popup and stop the worker. Open `https://docs.example.test/guide/intro` with a 200-word article. Expect “1 min read”. Once the flag is stored, reopen the popup and expect “Welcome back.”
+3. Replace the article with 400 words, then call `history.pushState({}, "", "/guide/next")` in the same document. Check for exactly one “2 min read” estimate.
+
+## Mount Effect UI on the page
+
+For a persistent widget, declare a separate automatic script without an action table. Build its commands with `Overlay.commands` as in the [popup example](#mount-the-popup). This excerpt assumes an `Overlay` declaration, its command table and a component factory that subscribes to URLs. See the [complete example](../packages/lapel/test/shadow/fixture.ts).
+
+```ts
+import * as Browser from "@lapeljs/core/browser"
+import css from "./overlay.css" with { type: "text" }
+
+export default Overlay.implement({
+  uses: { navigation: Browser.navigation },
+  component: ({ navigation }) => overlay(navigation.urls),
+  commands,
+  mount: { type: "shadow", host: "guide-overlay", root: "guide", styles: [css] },
+})
+```
+
+Lapel waits for the body, attaches the host and mounts Effect UI without updating the page head. Import each stylesheet as text. Viewport mounts let clicks through by default. Set `pointer-events: auto` on interactive controls. A replacement under the same script ID, host removal or runtime revocation tears down the mount, subscriptions and commands. A same-document navigation can leave the widget mounted.
+
+`navigation.urls` emits the current URL and subsequent distinct URLs. In a script’s setup, use `yield* navigation.watch({ before, after })` for a scoped observer without an initial notification. Pause in `before` and check the actual URL in `after` on a later browser task. Cancellation can leave the original URL in place. Without the Navigation API, Lapel uses events and polling, so the first notification may arrive after the URL changes.

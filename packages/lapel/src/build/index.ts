@@ -20,7 +20,7 @@ function contentEntry(script: ScriptPlan, direct: readonly string[]) {
     return `
       import { startContent } from "../browser/startup.ts"
       import content from ${JSON.stringify(fileURLToPath(script.entry))}
-      startContent(content.setup)
+      startContent(content.setup${script.entries ? `(${JSON.stringify(script.entries)})` : ""})
     `
   }
   const endpoints = script.actions.map(({ exportName, id, bindings }) => {
@@ -53,9 +53,11 @@ async function bundle(
   scriptId?: string,
   commands: readonly string[] = [],
   relayContent = true,
+  shadow = false,
 ) {
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
+  const shadowModule = fileURLToPath(new URL("../chrome/shadow.ts", import.meta.url))
   const host = scriptId !== undefined ? "content" : file === "popup.js" ? "popup" : "worker"
   const classic =
     host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
@@ -79,7 +81,13 @@ async function bundle(
   const result = await Bun.build({
     entrypoints: [entry],
     // Resolve the platform once for every import in this bundle, including the user's modules.
-    files: { [entry]: source, [platform]: `export * from "../${target}/runtime.ts"` },
+    files: {
+      [entry]: source,
+      [platform]: `export * from "../${target}/runtime.ts"`,
+      // Resource modules are shared with the worker. Only the script that mounts
+      // a shadow component needs the Effect UI implementation in its bundle.
+      ...(!shadow && { [shadowModule]: "export function shadowMethods() { return {} }" }),
+    },
     target: "browser",
     // Effect UI selects its development and hot-reload hooks by import condition.
     ...(revision === undefined ? { conditions: ["production"] } : {}),
@@ -132,7 +140,7 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
       ? `
       import { start } from "../browser/startup.ts"
       import worker from ${JSON.stringify(fileURLToPath(graph.worker.entry))}
-      start(worker.setup)
+      start(worker.setup${graph.worker.entries ? `(${JSON.stringify(graph.worker.entries)})` : ""})
     `
       : ""
     await bundle(files, target, workerFile, routes + worker, revision, nonce)
@@ -159,6 +167,9 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
       revision,
       nonce,
       script.id,
+      [],
+      true,
+      script.shadow,
     )
   }
   if (graph.popup) {

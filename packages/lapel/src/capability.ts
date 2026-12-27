@@ -79,7 +79,7 @@ const hosts: Record<Permission, readonly Host[]> = {
   activeTab: ["popup", "worker"],
   scripting: ["popup", "worker"],
   contextMenus: ["worker"],
-  storage: ["content", "popup"],
+  storage: ["content", "popup", "worker"],
   clipboardWrite: ["content", "popup"],
 }
 

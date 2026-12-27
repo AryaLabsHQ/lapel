@@ -1,4 +1,4 @@
-import { Cause, Effect, Layer, type Schema } from "effect"
+import { Cause, Context, Effect, Layer, type Schema } from "effect"
 import { Command, Component, type View } from "effect/ui"
 import type { BrowserHost, Html } from "effect/ui/html"
 import * as Binding from "../binding.ts"
@@ -7,13 +7,19 @@ import type { Mount, PopupSetup } from "./popup.ts"
 
 type Empty = Record<never, never>
 type AsArgs<A> = unknown extends A ? Empty : A extends Command.ArgsInput ? A : never
-type Uses = Binding.Uses<"popup">
+type Host = "popup" | "content"
 
-type CommandSpec<U extends Uses, A extends Command.ArgsInput, Message> = {
+type CommandSpec<
+  H extends Host,
+  U extends Binding.Uses<H>,
+  A extends Command.ArgsInput,
+  Message,
+> = {
   readonly uses: U
   readonly args?: A
+  readonly mode?: Command.Mode
   readonly run: (
-    api: Binding.Resolved<U, "popup">,
+    api: Binding.Resolved<U, H>,
     args: Command.ArgsOf<A>,
   ) => Effect.Effect<Message, never, Command.FrameworkService>
 }
@@ -22,28 +28,45 @@ type CommandSpec<U extends Uses, A extends Command.ArgsInput, Message> = {
 declare const identity: unique symbol
 type Service<Key extends string> = { readonly [identity]: Key }
 
-interface Definition {
+interface Definition<H extends Host> {
   readonly id: string
-  readonly uses: Uses
+  readonly uses: Binding.Uses<H>
+  readonly run?: object
 }
 
-interface Wiring<R> {
+interface Wiring<R, H extends Host> {
   readonly owner: object
   readonly layer: Layer.Layer<R, never, Binding.Bindings>
-  readonly definitions: readonly Definition[]
+  readonly definitions: readonly Definition<H>[]
 }
 
 const wiring = Symbol("lapel/PanelCommands")
-interface Commands<Id extends string, M extends Schema.Top, R> {
-  readonly [wiring]: Wiring<R> & { readonly id: Id; readonly message: M }
+export const CommandGrants = Context.Reference<
+  ReadonlyMap<string, ReadonlySet<string>> | undefined
+>("lapel/CommandGrants", {
+  defaultValue: () => undefined,
+})
+interface Commands<Id extends string, M extends Schema.Top, R, H extends Host> {
+  readonly [wiring]: Wiring<R, H> & { readonly id: Id; readonly message: M }
+}
+
+export function commandTable<Id extends string, M extends Schema.Top, R, H extends Host>(
+  id: Id,
+  owner: object,
+  commands: Commands<Id, M, R, H>,
+) {
+  const setup = commands?.[wiring]
+  if (setup?.owner !== owner) throw new Error(`${id} requires its own command table`)
+  return setup
 }
 
 type Services<
+  H extends Host,
   Id extends string,
   M extends Schema.Top,
   K extends string,
   A extends Record<string, unknown>,
-> = Commands<Id, M, Service<`${Id}/${K}`>> & {
+> = Commands<Id, M, Service<`${Id}/${K}`>, H> & {
   readonly [Name in K]: Command.Service<
     Service<`${Id}/${Name}`>,
     `${Id}/${Name}`,
@@ -53,12 +76,12 @@ type Services<
   >
 }
 
-export class PanelImplementation<C, R> implements Wiring<R> {
+export class PanelImplementation<C, R, H extends Host = "popup"> implements Wiring<R, H> {
   constructor(
     readonly owner: object,
     readonly component: C,
     readonly commands: object,
-    readonly definitions: readonly Definition[],
+    readonly definitions: readonly Definition<H>[],
     readonly layer: Layer.Layer<R, never, Binding.Bindings>,
   ) {}
 }
@@ -75,7 +98,37 @@ export class MountImplementation {
   }
 }
 
-function panelMethods<const Id extends string>(id: Id, owner: object) {
+export interface PanelInput<
+  Id extends string,
+  H extends Host,
+  M extends Schema.Top,
+  R,
+  Name extends string,
+  Model,
+  Events,
+  V extends View.Elements,
+  L,
+> {
+  readonly commands: Commands<Id, M, R, H>
+  readonly component: Component.Members<
+    Name,
+    Empty,
+    Model,
+    NoInfer<M["Type"]>,
+    Events,
+    NoInfer<R> | Html.Host,
+    V,
+    L
+  > &
+    BrowserHost.HtmlRoot<V>
+}
+
+export function panelMethods<const Id extends string, H extends Host>(
+  id: Id,
+  owner: object,
+  host: H,
+) {
+  type Uses = Binding.Uses<H>
   function commands<
     M extends Schema.Top,
     const U extends Record<string, Uses> = Empty,
@@ -84,28 +137,39 @@ function panelMethods<const Id extends string>(id: Id, owner: object) {
     message: M,
     // Infer uses and args separately so each handler sees its own decoded inputs.
     table: {
-      readonly [K in keyof U]: CommandSpec<U[K], AsArgs<A[K & string]>, NoInfer<M["Type"]>>
+      readonly [K in keyof U]: CommandSpec<H, U[K], AsArgs<A[K & string]>, NoInfer<M["Type"]>>
     } & {
       readonly [K in keyof A]: { readonly uses: Uses; readonly args?: A[K]; readonly run: unknown }
     },
     options: { readonly onDefect: (command: keyof U & string) => NoInfer<M["Type"]> },
-  ): Services<Id, M, keyof U & string, A> {
+  ): Services<H, Id, M, keyof U & string, A> {
     if (typeof options?.onDefect !== "function")
       throw new Error(`${id} needs an onDefect message handler`)
-    const definitions: Definition[] = []
+    const definitions: Definition<H>[] = []
     const layers: Layer.Layer<Service<`${Id}/${keyof U & string}`>, never, Binding.Bindings>[] = []
     const services = Object.keys(table).map((name) => {
       const spec = table[name]
       if (!validId(name) || !spec || typeof spec.run !== "function" || !spec.uses)
         throw new Error(`Invalid command: ${id}/${name}`)
+      if (spec.mode !== undefined && !["concurrent", "switch", "queue"].includes(spec.mode))
+        throw new Error(`Invalid command mode: ${id}/${name}`)
       const key = `${id}/${name}` as const
       // No args defaults to the empty field set in both Command.Service and AsArgs.
       const service = Command.Service<Service<typeof key>>()(key, {
         args: (spec.args ?? {}) as AsArgs<A[string]>,
         success: message,
+        mode: spec.mode,
       })
-      definitions.push({ id: key, uses: spec.uses })
-      const build = Binding.resolve(spec.uses, "popup").pipe(
+      definitions.push({ id: key, uses: spec.uses, ...(host === "content" && { run: spec.run }) })
+      const build = CommandGrants.use((grants) =>
+        Binding.resolve(spec.uses, host).pipe(
+          Effect.updateService(Binding.Bindings, (access) =>
+            grants && access.mode === "live"
+              ? { ...access, allowed: grants.get(key) ?? new Set<string>() }
+              : access,
+          ),
+        ),
+      ).pipe(
         Effect.map(
           (api) => (args: Command.ArgsOf<AsArgs<A[string]>>) =>
             Effect.suspend(() => spec.run(api, args)).pipe(
@@ -124,7 +188,7 @@ function panelMethods<const Id extends string>(id: Id, owner: object) {
     // The loop created one service per key. Object.fromEntries loses that correspondence.
     return Object.assign(Object.fromEntries(services), {
       [wiring]: { id, owner, message, definitions, layer },
-    }) as Services<Id, M, keyof U & string, A>
+    }) as Services<H, Id, M, keyof U & string, A>
   }
 
   function implement<
@@ -138,33 +202,20 @@ function panelMethods<const Id extends string>(id: Id, owner: object) {
   >({
     commands,
     component,
-  }: {
-    readonly commands: Commands<Id, M, R>
-    readonly component: Component.Members<
-      Name,
-      Empty,
-      Model,
-      NoInfer<M["Type"]>,
-      Events,
-      NoInfer<R> | Html.Host,
-      V,
-      L
-    > &
-      BrowserHost.HtmlRoot<V>
-  }): PanelImplementation<typeof component, R> {
-    const setup = commands[wiring]
-    if (
-      setup.owner !== owner ||
-      !Component.isComponent(component) ||
-      !Object.is(component.message, setup.message)
-    )
+  }: PanelInput<Id, H, M, R, Name, Model, Events, V, L>): PanelImplementation<
+    typeof component,
+    R,
+    H
+  > {
+    const setup = commandTable(id, owner, commands)
+    if (!Component.isComponent(component) || !Object.is(component.message, setup.message))
       throw new Error(
         `${id} requires its own command table and a component with the same message schema`,
       )
     return new PanelImplementation(owner, component, commands, setup.definitions, setup.layer)
   }
 
-  return { commands, implement, mount: (run: Mount) => new MountImplementation(owner, run) }
+  return { commands, implement }
 }
 
 export interface PopupProps {
@@ -194,5 +245,7 @@ export function Popup<const Id extends string>(id: Id, props: PopupProps) {
       })
     }),
   )
-  return Object.assign(panel, panelMethods(id, panel))
+  return Object.assign(panel, panelMethods(id, panel, "popup"), {
+    mount: (run: Mount) => new MountImplementation(panel, run),
+  })
 }

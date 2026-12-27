@@ -3,7 +3,8 @@ import type { TargetName } from "./target.ts"
 
 export * as BrowserTest from "./testing/browser.ts"
 
-export const testLayers = ["story", "scene", "play", "chrome", "toolbar", "browser"] as const
+export const localLayers = ["story", "scene", "play", "worker"] as const
+export const testLayers = [...localLayers, "chrome", "toolbar", "browser"] as const
 
 /** Register a scoped Effect, without evaluating it during discovery. */
 function register<
@@ -30,6 +31,7 @@ export function forTargets<T extends { readonly layer: string }>(
 export const story = register("story")
 export const scene = register("scene")
 export const play = register("play")
+export const worker = register("worker")
 
 /** A local page, one toolbar popup interaction and a required text assertion. */
 export const ToolbarFixture = Schema.Struct({

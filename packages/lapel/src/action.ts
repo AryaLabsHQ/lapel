@@ -75,7 +75,9 @@ function endpointFor<P, S, E>(
   }
 }
 
-interface Schemas<P, S, E> {
+export interface Schemas<P, S, E> {
+  /** Only worker actions accept a caller list. */
+  readonly from?: readonly Resource<unknown>[]
   readonly payload?: Codec<P>
   readonly success?: Codec<S>
   readonly error?: Codec<E>
@@ -154,17 +156,21 @@ export const local = <P, S, E>(target: Action<P, S, E>) =>
     })
   })
 
-const definition = Symbol("lapel/action")
+export const definition = Symbol("lapel/action")
 export const make = <P = void, S = void, E = never>(schemas: Schemas<P, S, E>) => ({
   [definition]: schemas,
 })
 
-type Spec<P, S, E> = ReturnType<typeof make<P, S, E>>
+export type Spec<P, S, E> = ReturnType<typeof make<P, S, E>>
 export type Definitions = Readonly<Record<string, { readonly [definition]: object }>>
 
 type Invoke<P, S, E> = (payload: P) => Effect.Effect<S, E>
 type Method<P, S, E> = Omit<Contract<P, S, E>, "implement"> &
-  Binding.Handle<Binding.Host, Invoke<P, S, E>, Invoke<P, S, E | TransportError | ActionDefect>>
+  Binding.Handle<
+    "popup" | "content",
+    Invoke<P, S, E>,
+    Invoke<P, S, E | TransportError | ActionDefect>
+  >
 type Methods<D> = {
   readonly [K in keyof D]: D[K] extends Spec<infer P, infer S, infer E> ? Method<P, S, E> : never
 }
@@ -193,7 +199,7 @@ function reference<P, S, E>(
   const shared = contract(host)(name, schemas)
   const { id, rpc, file } = shared
   const ref = Binding.handle<
-    Binding.Host,
+    "content" | "popup",
     Invoke<P, S, E>,
     Invoke<P, S, E | TransportError | ActionDefect>
   >((caller) =>
@@ -235,6 +241,8 @@ export function methods<const D extends Definitions>(
       const spec = definitions[name]
       if (!validId(name) || name in host || name === "implement" || !spec || !(definition in spec))
         throw new Error(`Invalid action declaration: ${host.id}/${name}`)
+      if ("from" in spec[definition])
+        throw new Error(`Only a worker action can restrict callers: ${host.id}/${name}`)
       return [name, reference(host, name, spec[definition])]
     }),
   )

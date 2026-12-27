@@ -7,11 +7,12 @@ import {
   type Capability as Requirement,
   supports,
 } from "./capability.ts"
+import type { Sender } from "./chrome/channel.ts"
 import type { Endpoint } from "./protocol.ts"
 import { omit, PlanError, Registry, type Resource, validId } from "./resource.ts"
 import type { TargetName } from "./target.ts"
 
-export type Host = "content" | "popup"
+export type Host = "content" | "popup" | "worker"
 
 interface Constraints {
   readonly requires?: Requirement
@@ -19,6 +20,8 @@ interface Constraints {
   readonly owner?: Resource<unknown>
   readonly hosts?: readonly Host[]
   readonly target?: string
+  readonly callers?: readonly Resource<unknown>[]
+  readonly operation?: "worker-rpc" | "script-rpc"
 }
 
 interface Capability extends Constraints {
@@ -48,6 +51,8 @@ type Access = {
       readonly allowed: ReadonlySet<string>
       readonly endpoints?: ReadonlyMap<string, Endpoint>
       readonly tab?: Effect.Effect<number | undefined, unknown>
+      readonly sender?: Sender
+      readonly content?: { readonly active: () => boolean }
       readonly overrides?: ReadonlyMap<object, unknown>
     }
 )
@@ -61,7 +66,7 @@ const acquire = Symbol("lapel/handle")
 export interface Handle<H extends Host, A, Popup = A> {
   readonly _host?: (host: H) => void
   readonly [acquire]: (host: Host) => Effect.Effect<A | Popup, never, Bindings>
-  readonly _types?: { readonly content: A; readonly popup: Popup }
+  readonly _types?: { readonly content: A; readonly popup: Popup; readonly worker: A }
 }
 
 export function isHandle(value: object): value is Handle<never, unknown> {
@@ -187,7 +192,8 @@ export function resolve<const U extends Uses<NoInfer<H>>, H extends Host>(uses: 
   return resolveUses(uses, host)
 }
 
-function resolveUses<const U extends Uses<never>, H extends Host>(uses: U, host: H) {
+/** Internal entry tables erase the per-handler host after the authoring API has checked it. */
+export function resolveUses<const U extends Uses<never>, H extends Host>(uses: U, host: H) {
   return Effect.gen(function* () {
     const access = yield* Bindings
     if (access.host !== host)
@@ -265,7 +271,7 @@ export function make<const U extends Uses<never>, Args extends readonly unknown[
 ): Handle<Allowed<U>, (...args: Args) => Effect.Effect<A, E>> {
   // A composite is available exactly where all its dependencies resolve.
   const name = `Binding/${id}`
-  return composite(name, ["popup", "content"], spec.uses, (resolved) => {
+  return composite(name, ["popup", "content", "worker"], spec.uses, (resolved) => {
     const run = (...args: Args) => spec.run(resolved, ...args)
     return globalThis.__LAPEL_TRACE__?.binding(name, run) ?? run
   })
@@ -370,6 +376,26 @@ export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, n
           },
         })
       }
+      if (capability.operation === "worker-rpc") {
+        const caller = id.split("/")[0] ?? id
+        const script = graph.scripts.get(caller)
+        const registration =
+          host === "popup" ? graph.popups.get(caller) : script?.automatic ? script : undefined
+        if (
+          !registration ||
+          !capability.callers?.some((resource) => resource === registration.declaration)
+        )
+          return yield* new PlanError({
+            message: `${caller} cannot call ${target} at ${field ?? id}`,
+            details: {
+              ...details,
+              code: "LAPEL_ACTION_CALLER",
+              binding: target ?? capability.id,
+              expected: capability.callers?.map((resource) => resource.id) ?? [],
+              actual: caller,
+            },
+          })
+      }
       if (owner) yield* owner
       if (target && localTo) {
         const locals = graph.scripts.get(localTo)?.locals
@@ -388,7 +414,7 @@ export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, n
       }
       yield* link(
         parent ?? id,
-        target ? (host === "popup" ? "document-rpc" : "local") : "use",
+        capability.operation ?? (target ? (host === "popup" ? "document-rpc" : "local") : "use"),
         target ?? capability.id,
         capability.permissions,
         { host, ...(field && { field }) },

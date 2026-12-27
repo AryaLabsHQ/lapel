@@ -6,7 +6,7 @@ import { Effect, Exit, Schema, type Scope } from "effect"
 import { validId } from "../resource.ts"
 import { targetNames } from "../target.ts"
 import { BrowserScenario, runScenario } from "../testing/session.ts"
-import { ToolbarFixture, testLayers } from "../testing.ts"
+import { localLayers, ToolbarFixture, testLayers } from "../testing.ts"
 import { appliesTo, TargetName, TestRef, TestTargets } from "./protocol.ts"
 import { sourceRevision } from "./revision.ts"
 import { watchParent } from "./worker.ts"
@@ -40,7 +40,7 @@ const Catalog = Schema.Array(
   Schema.Union([
     Schema.Struct({
       ...fields,
-      layer: Schema.Literals(["story", "scene", "play"]),
+      layer: Schema.Literals(localLayers),
       targets: Schema.optionalKey(TestTargets),
       run: Schema.declare((value): value is Effect.Effect<void, unknown, Scope.Scope> =>
         Effect.isEffect(value),

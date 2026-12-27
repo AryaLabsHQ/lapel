@@ -5,6 +5,7 @@ import { Schema, SchemaAST } from "effect"
 import { Rpc } from "effect/rpc"
 import { resolveThroughParent } from "../../build/paths.ts"
 import { declarations, type Plan } from "../../plan.ts"
+import { workspace } from "../workspace.ts"
 
 export function localPath(root: string, path: string) {
   const file = path.startsWith("file:") ? fileURLToPath(path) : resolve(root, path)
@@ -16,22 +17,26 @@ export function localPath(root: string, path: string) {
 interface Location {
   readonly file: string
   readonly name: string
+  readonly soleExport: boolean
 }
 
 // Match actual declaration objects, never similarly named identifiers or text in a comment.
 // An aliased or private declaration may have no unique named export. Leave that fact unknown.
 function projectExports(root: string) {
   const locations = new Map<unknown, Location | undefined>()
+  const members = workspace(root)
   for (const path of Object.keys(require.cache)) {
-    if (!path.startsWith(root + sep) || path.includes(`${sep}node_modules${sep}`)) continue
+    if (path.includes(`${sep}node_modules${sep}`)) continue
+    if (!path.startsWith(root + sep) && !members?.member(path)) continue
     const file = relative(root, path).split(sep).join("/")
     if (!/\.[cm]?[tj]sx?$/.test(file)) continue
     const exports = require.cache[path]?.exports
     if (!exports || typeof exports !== "object") continue
+    const soleExport = Object.keys(exports).length === 1
     for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(exports))) {
       if (!value || (typeof value !== "object" && typeof value !== "function")) continue
       if (!/^[A-Za-z_$][\w$]*$/.test(name) || name === "default") continue
-      locations.set(value, locations.has(value) ? undefined : { file, name })
+      locations.set(value, locations.has(value) ? undefined : { file, name, soleExport })
     }
   }
   return locations
@@ -41,6 +46,29 @@ export function sources(plan: Plan, entry: string) {
   const root = realpathSync(dirname(resolve(entry)))
   const locations = projectExports(root)
   const owners = declarations.get(plan)
+  const hosts = plan.worker ? [plan.worker, ...plan.scripts] : plan.scripts
+  const entries = new Map(
+    hosts.flatMap((host) => {
+      const entryFile = localPath(root, host.entry)
+      const methods = (host.entries ?? []).map((entry) => ({
+        entry,
+        run: locations.get(owners?.get(`Handler/${entry.id}`)),
+      }))
+      // Inline callbacks, shared layers and authorization policies can close
+      // over any import. Only narrow when all handlers live in other modules.
+      const separate = methods.every(
+        ({ entry, run }) => run && run.file !== entryFile && !owners?.has(`Authorize/${entry.id}`),
+      )
+      return methods.map(({ entry, run }) => {
+        const handler = run && {
+          file: run.file,
+          name: run.name,
+          isolated: separate && run.soleExport,
+        }
+        return [entry.id, { host, entry, handler }] as const
+      })
+    }),
+  )
 
   function schemaName(schema: unknown) {
     if (!Schema.isSchema(schema)) return
@@ -51,6 +79,7 @@ export function sources(plan: Plan, entry: string) {
   function metadata(key: string, type: string) {
     const id = type === "Action.Contract" ? key.slice("Contract/".length) : key
     const owner = owners?.get(id)
+    const operation = entries.get(id)
     const script = plan.scripts.find(
       (script) => script.id === id || script.actions.some((a) => a.id === id),
     )
@@ -58,18 +87,39 @@ export function sources(plan: Plan, entry: string) {
     const { popup, worker } = plan
     const command =
       type === "Browser.PopupCommand" && owner && "commands" in owner ? owner.commands : undefined
-    const storage = /^Storage\/[^/]+\/(?:read|write)$/.test(id)
+    const storage = /^Storage(?:Record)?\/[^/]+\/(?:read|write)$/.test(id)
       ? owners?.get(id.slice(0, id.lastIndexOf("/")))
       : undefined
-    const resource = script && action ? owners?.get(script.id) : (command ?? storage ?? owner)
+    const host = operation?.host ?? (action && script)
+    const resource = host ? owners?.get(host.id) : (command ?? storage ?? owner)
+    const record =
+      id.startsWith("StorageRecord/") &&
+      resource &&
+      typeof resource === "object" &&
+      "area" in resource &&
+      resource.area === "local" &&
+      "keys" in resource &&
+      Array.isArray(resource.keys)
+        ? { area: resource.area, keys: resource.keys }
+        : undefined
     const definition = locations.get(resource)?.file
     const module =
-      script ?? (popup?.id === id || command ? popup : worker?.id === id ? worker : undefined)
+      host ??
+      script ??
+      (popup?.id === id || command ? popup : worker?.id === id ? worker : undefined)
     const implementation = module && localPath(root, module.entry)
-    const rpc = action && owner && "rpc" in owner ? owner.rpc : undefined
+    const rpc =
+      (action || operation?.entry.kind === "action") && owner && "rpc" in owner
+        ? owner.rpc
+        : undefined
     return {
       ...(definition && { definition }),
       ...(implementation && { implementation }),
+      ...(operation && { owner: operation.host.id }),
+      ...(operation?.entry.from && { from: operation.entry.from }),
+      ...(operation?.entry.source && { source: operation.entry.source }),
+      ...(operation?.handler && { handler: operation.handler }),
+      ...record,
       ...(script?.automatic && { automatic: script.automatic }),
       ...(popup?.id === id && popup.mount && { mount: true as const }),
       ...(action && { remote: action.remote }),
@@ -82,5 +132,5 @@ export function sources(plan: Plan, entry: string) {
         : {}),
     }
   }
-  return { root, metadata }
+  return { root, metadata, entries }
 }

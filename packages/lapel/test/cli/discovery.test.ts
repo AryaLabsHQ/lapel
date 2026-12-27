@@ -62,6 +62,8 @@ test("api reports the installed versions, examples and public test tools", () =>
   })
   expect(api("Chrome.Command")).toEqual(api("Browser.Command"))
   expect(api("ChromeTest.popup")).toEqual(api("BrowserTest.popup"))
+  expect(api("ChromeTest.worker")).toEqual(api("BrowserTest.worker"))
+  expect(api("Chrome.Storage.record")).toEqual(api("Browser.Storage.record"))
   expect(api("Firefox.Target")).toMatchObject({ module: "@lapeljs/core/firefox" })
   expect(api("Safari.Target")).toMatchObject({ module: "@lapeljs/core/safari" })
   expect(api("Safari.compile")).toMatchObject({ module: "@lapeljs/core/safari" })
@@ -82,6 +84,44 @@ test("api reports the installed versions, examples and public test tools", () =>
   expect(api("Browser.closePopup")).toMatchObject({ hosts: ["popup"], permissions: [] })
   expect(run(["api", "not-a-symbol"], 1)).toMatchObject({ code: "UnknownSymbol", expected: names })
 }, 20000)
+
+test("api connects Chrome entry points to their permissions, hosts and local test layer", () => {
+  expect(run(["api", "Chrome.Worker"])).toMatchObject({
+    hosts: ["worker"],
+    related: expect.arrayContaining([
+      "Chrome.sender",
+      "Chrome.Navigation.committed",
+      "Action.make",
+    ]),
+    testTools: expect.arrayContaining([
+      "Test.worker",
+      "BrowserTest.worker",
+      "BrowserTest.workerHost",
+    ]),
+  })
+  expect(api("Chrome.ContentScript")).toMatchObject({
+    hosts: ["content"],
+    permissions: [],
+    related: expect.arrayContaining(["Chrome.context", "Browser.navigation"]),
+    testTools: expect.arrayContaining(["BrowserTest.scriptHost"]),
+  })
+  for (const event of ["beforeNavigate", "committed", "historyChanged"])
+    expect(api(`Chrome.Navigation.${event}`)).toMatchObject({
+      hosts: ["worker"],
+      permissions: ["webNavigation"],
+    })
+  for (const event of ["detached", "event"])
+    expect(api(`Chrome.Debugger.${event}`)).toMatchObject({ permissions: ["debugger"] })
+  expect(api("Chrome.Tabs.removed")).toMatchObject({ permissions: [] })
+  for (const symbol of ["Browser.Storage", "Browser.Storage.record", "Binding.make"])
+    expect(api(symbol)).toMatchObject({ hosts: ["content", "popup", "worker"] })
+  expect(api("Browser.Storage.record")).toMatchObject({
+    permissions: ["storage"],
+    testTools: ["BrowserTest.storageRecord"],
+  })
+  expect(api("Test.worker")).toMatchObject({ module: "@lapeljs/core/testing" })
+  expect(api("BrowserTest.worker")).toMatchObject({ module: "@lapeljs/core/browser/testing" })
+})
 
 // Keep the compiler out of the CLI. Verify the checked-in call parameters and binding
 // types through the same package entry points that an extension imports.
@@ -104,11 +144,26 @@ test("installed TypeScript signatures and examples agree with the public API", a
     import * as Test from "@lapeljs/core/testing"
     import { Effect, Schema } from "effect"
     import implementation from "../examples/markdown-it/src/Panel.ts"
+    import { Overlay, component, commands } from "../packages/lapel/test/shadow/fixture.ts"
     const Page = ${example("Browser.ContentScript")}
+    const Panel = ${example("Browser.Popup")}
+    const Reader = ${example("Chrome.ContentScript")}
+    const Capture = ${example("Chrome.Worker")}
+    const workerEntry = ${example("Chrome.sender")}
+    const Observer = Chrome.Worker("Observer", { entry: "./observer.ts", permissions: {
+      webNavigation: "Refresh the reader on navigation", debugger: "Observe debug sessions"
+    } })
+    const Preferences = ${example("Browser.Storage.record")}
+    declare function refreshPage(): void
     const Shortcut = ${example("Browser.Command")}
     const LastTitle = ${example("Browser.Storage")}
     const extension = ${example("Extension.make")}
     const story = Effect.void, scene = Effect.void, play = Effect.void
+    BrowserTest.action(Capture.GetSource, () => Effect.succeed("https://example.test"))
+    // @ts-expect-error A worker action cannot fail at the content script injection stage.
+    BrowserTest.action(Capture.GetSource, { transportFailure: "inject" })
+    // @ts-expect-error The handler must implement the declared string result.
+    BrowserTest.worker(Capture, { GetSource: () => Effect.succeed(42) })
     ${symbols.map((row) => `void (${row.example})`).join("\n")}
     ${symbols.map((row) => row.symbol).join("\n")}
   `,

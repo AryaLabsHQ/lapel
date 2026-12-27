@@ -110,6 +110,8 @@ Use the same declaration and message schema in the command table and component. 
 
 The planner follows every registered command's `uses` without executing `run`. Only include operations the panel needs. When the popup opens, Lapel builds their Layer once and mounts the component into `#root` with `BrowserHost.mountEffect`. Closing the popup interrupts commands and subscriptions and releases the mount. Keep browser access inside commands or subscriptions so the entry can also load during planning.
 
+Popup and [shadow UI](chrome.md#mount-effect-ui-on-the-page) commands run concurrently by default. Set `mode: "switch"` on a command to interrupt earlier runs when a newer request supersedes them, or `mode: "queue"` to serialize runs. Interrupting the caller cannot undo a write that already reached the worker.
+
 Convert typed failures to messages in `run`. Use `onDefect` for unexpected failures. It receives the command name. Handle a known partial result at the point it occurs. For example, [Markdown It](../examples/markdown-it/src/PanelCommands.ts) keeps the copied preview when saving fails. A generic failure handler cannot tell whether a write took effect.
 
 ### Test the component and its commands
@@ -165,14 +167,14 @@ The example uses the default Chrome target. To build the same four modules for d
 
 - A popup using Lapel’s page actions captures the active tab when it opens. An event uses its supplied tab and frame. The browser must grant access to the target, including the clicked frame. A cross-origin frame can be inaccessible.
 - Safari registers menus each time its event page loads. With only `activeTab`, WebKit can hide menus inside a subframe, including menus for selected text. Lapel doesn't request extra host permissions or redirect a frame action to the parent page.
-- On every browser, popup requests use the document ID returned by injection. Chrome and Firefox use the same path for shortcuts and menus. On Safari, shortcuts and menus start the action during injection to preserve the gesture. The background script uses a one-time receipt to collect the reply from that same document.
+- On every browser, popup requests to on-demand page actions use the document ID returned by injection. Chrome and Firefox use the same path for shortcuts and menus. On Safari, shortcuts and menus start the action during injection to preserve the gesture. The background script uses a one-time receipt to collect the reply from that same document.
 - Navigation before injection can change the document in the selected frame. Navigation after injection can prevent delivery or hide the result of an action that already ran. Lapel never retries either operation.
-- A popup call returns a decoded success or raises a declared error, `Browser.TransportError` or `Browser.ActionDefect`. A background action that fails logs the route and sets a per-tab `!` badge where possible. A successful action clears it.
+- A popup call returns a decoded success or raises a declared error, `Browser.TransportError` or `Browser.ActionDefect`. A failed shortcut or menu action logs the route and sets a per-tab `!` badge where possible. A successful action clears it.
 - Use a command declaration’s `.shortcut` handle, `Browser.openShortcuts` or `Browser.closePopup` in a popup command to read the assigned shortcut, open keyboard settings or close the panel. An unassigned shortcut returns `undefined`. Make the settings binding [optional on Safari](tooling.md#build-for-safari-on-macos).
 
 ## Share a binding across hosts
 
-Use `Binding.make` when several handlers share a sequence of operations. For example, add these declarations to `resources.ts` with imports for `Effect` from `effect` and `Binding` from `lapel`.
+Use `Binding.make` when several handlers share a sequence of operations. For example, add these declarations to `resources.ts` with imports for `Effect` from `effect` and `Binding` from `@lapeljs/core`.
 
 ```ts
 const LastTitle = Browser.Storage("lastTitle", {
@@ -189,6 +191,21 @@ export const CopyAndSave = Binding.make("CopyAndSave", {
 Add `{ copy: CopyAndSave }` to `uses` in either a page action or a popup command. Each host writes from its own focused, secure document. Handle both `Browser.ClipboardError` and `Browser.StorageError` when using this binding. A storage failure means the copy already happened. Retrying the whole operation could overwrite a newer clipboard value.
 
 For a format change, supply decoders for earlier versions. For example, with `Browser.Storage("size", { version: 2, schema: Schema.NumberFromString, migrations: { 1: Schema.Number } })`, a call to the bound `read()` decodes either version to a number. Only an explicit `write(16)` persists the current format. Each migration decodes a single previous version directly to the current value type. Handle `StorageError.reason` to distinguish a missing record, a newer version or damaged data.
+
+## Read existing local storage keys
+
+Use `Browser.Storage.record` for an extension that already stores individual keys without a version wrapper. The record name identifies the declaration. The field names are the actual local storage keys. Declare each key once, including across versioned and raw storage.
+
+```ts
+const Preferences = Browser.Storage.record("Preferences", {
+  area: "local",
+  fields: { paused: Schema.Boolean, size: Schema.NumberFromString },
+})
+```
+
+Bind `Preferences.read` and `Preferences.write` in `uses`. One `read()` decodes each field independently. A `Present` field carries its decoded `value`. A missing key yields `Missing`, and unreadable data yields `Malformed`. A failed storage call fails the Effect with `Browser.StorageError`. Decide how to handle each case before enabling work. The [reading guide](chrome.md#register-listeners-before-the-first-event) treats a missing flag as a first visit and shows an error for damaged data.
+
+A read leaves storage untouched. A nonempty patch such as `write({ size: 16 })` writes the encoded string `"16"` and leaves `paused` alone. To test a malformed size alongside a real pause, supply `BrowserTest.storageRecord(Preferences, { raw: { paused: true, size: null } })` to a popup that uses the record.
 
 ## Keep an overlay open after the popup closes
 

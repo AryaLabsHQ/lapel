@@ -39,6 +39,10 @@
     "source": "src/chrome/storage.ts",
     "signature": "Browser.Storage<A>(key: string, { schema, version, migrations }: Browser.StorageOptions<A>)"
   },
+  "Browser.Storage.record": {
+    "source": "src/chrome/storage.ts",
+    "signature": "Browser.Storage.record<const F extends Browser.StorageFields>(name: string, { area, fields }: Browser.StorageRecordOptions<F>)"
+  },
   "Browser.closePopup": {
     "source": "src/chrome/popup.ts",
     "signature": "Browser.closePopup: Effect.Effect<() => Effect.Effect<void, never, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<void, never, never>, () => Effect.Effect<void, never, never>>"
@@ -50,6 +54,10 @@
   "Browser.matchCapability": {
     "source": "src/browser/index.ts",
     "signature": "Browser.matchCapability<A, B>(capability: Browser.Capability, branches: { readonly supported: Declare<A>; readonly unsupported: Declare<B>; }): Declare<A | B>"
+  },
+  "Browser.navigation": {
+    "source": "src/chrome/navigation.ts",
+    "signature": "Browser.navigation: Handle<\"content\", Browser.PageNavigation, Browser.PageNavigation>"
   },
   "Browser.openShortcuts": {
     "source": "src/chrome/popup.ts",
@@ -89,31 +97,71 @@
   },
   "BrowserTest.action": {
     "source": "src/chrome/testing.ts",
-    "signature": "BrowserTest.action<P, S, E>(reference: Pick<Contract<P, S, E>, \"id\" | \"rpc\"> & Handle<\"popup\", unknown>, handler: ((input: NoInfer<P>) => Effect.Effect<NoInfer<S>, NoInfer<E>>) | { readonly transportFailure: \"inject\" | \"document\" | \"send\"; }): Fixture"
+    "signature": "BrowserTest.action<P, S, E, From extends readonly Resource<unknown>[] | undefined = undefined>(reference: Pick<Contract<P, S, E>, \"id\" | \"rpc\"> & Handle<\"popup\", unknown> & { readonly from?: From; }, handler: Handler<P, S, E, From extends undefined ? \"document\" | \"inject\" | \"send\" : \"send\">): BrowserTest.Fixture"
   },
   "BrowserTest.clipboard": {
     "source": "src/chrome/testing.ts",
-    "signature": "BrowserTest.clipboard(options?: { readonly failWrites?: Browser.ClipboardError[\"reason\"]; }): Fixture"
+    "signature": "BrowserTest.clipboard(options?: { readonly failWrites?: Browser.ClipboardError[\"reason\"]; }): BrowserTest.Fixture"
   },
   "BrowserTest.popup": {
     "source": "src/chrome/testing.ts",
-    "signature": "BrowserTest.popup<Name extends string, Model, Message, Events, R, V extends Elements, L>(implementation: Browser.PanelImplementation<Members<Name, Record<never, never>, Model, Message, Events, R | Host, V, L, never>, R>, options: { readonly bindings: readonly Fixture[]; readonly target?: Extension.Target; })"
+    "signature": "BrowserTest.popup<Name extends string, Model, Message, Events, R, V extends Elements, L>(implementation: Browser.PanelImplementation<Members<Name, Record<never, never>, Model, Message, Events, R | Host, V, L, never>, R, \"popup\">, options: { readonly bindings: readonly BrowserTest.Fixture[]; readonly target?: Extension.Target; })"
   },
   "BrowserTest.scenario": {
     "source": "src/testing/browser.ts",
     "signature": "BrowserTest.scenario<const U extends Readonly<Record<string, \"background\" | \"clipboard\" | \"keyboard\" | \"menu\" | \"page\" | \"popup\" | \"storage\">>>(name: string, spec: { readonly target: (Resource<{ name: string; }> & { shortcut: Effect.Effect<() => Effect.Effect<string | undefined, Browser.PopupError, never>, never, Bindings> & Handle<\"popup\", () => Effect.Effect<string | undefined, Browser.PopupError, never>, () => Effect.Effect<string | undefined, Browser.PopupError, never>>; }) | MenuItem | Panel; readonly source?: string; readonly uses: U; readonly run: (api: Resolved<U>) => Effect.Effect<void, unknown, Scope>; }): BrowserScenario"
   },
+  "BrowserTest.scriptHost": {
+    "source": "src/chrome/worker-host.ts",
+    "signature": "BrowserTest.scriptHost(resource: Resource<ScriptRegistration>, implementation: HostImplementation): { setup: Effect.Effect<undefined, PlanError, Scope>; }"
+  },
   "BrowserTest.shortcut": {
     "source": "src/chrome/testing.ts",
-    "signature": "BrowserTest.shortcut(command: ReturnType<typeof Browser.Command>, value: string | undefined): Fixture"
+    "signature": "BrowserTest.shortcut(command: ReturnType<typeof Browser.Command>, value: string | undefined): BrowserTest.Fixture"
   },
   "BrowserTest.storage": {
     "source": "src/chrome/testing.ts",
-    "signature": "BrowserTest.storage<A>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", () => Effect.Effect<A, Browser.StorageError, never>, () => Effect.Effect<A, Browser.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\", (input: A) => Effect.Effect<void, Browser.StorageError, never>, (input: A) => Effect.Effect<void, Browser.StorageError, never>>; [storageCodec]: { key: string; version: number; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Browser.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Browser.StorageError, never>; }; }, options?: { readonly initial?: NoInfer<A>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): Fixture"
+    "signature": "BrowserTest.storage<A>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\" | \"worker\", () => Effect.Effect<A, Browser.StorageError, never>, () => Effect.Effect<A, Browser.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\" | \"worker\", (input: A) => Effect.Effect<void, Browser.StorageError, never>, (input: A) => Effect.Effect<void, Browser.StorageError, never>>; [storageCodec]: { key: string; version: number; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Browser.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Browser.StorageError, never>; }; }, options?: { readonly initial?: NoInfer<A>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): BrowserTest.Fixture"
+  },
+  "BrowserTest.storageRecord": {
+    "source": "src/chrome/record-fixture.ts",
+    "signature": "BrowserTest.storageRecord<F extends Browser.StorageFields>(store: Resource<{ area: \"local\"; keys: readonly string[]; }> & { area: \"local\"; keys: readonly string[]; read: Effect.Effect<() => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\" | \"worker\", () => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>, () => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>>; write: Effect.Effect<(patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\" | \"worker\", (patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>, (patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>>; [recordCodec]: { decode: (items: unknown) => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>; encode: (patch: Browser.StoragePatch<F>) => Effect.Effect<{ [k: string]: Schema.Json; }, Browser.StorageError, never>; failure: (reason: Browser.StorageError[\"reason\"]) => Browser.StorageError; }; }, options?: { readonly raw?: Partial<Record<keyof NoInfer<F>, unknown>>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): BrowserTest.Fixture"
+  },
+  "BrowserTest.worker": {
+    "source": "src/chrome/worker-fixture.ts",
+    "signature": "BrowserTest.worker<M extends Readonly<Record<string, Reference>>>(resource: { readonly id: string; readonly [methods]: M; }, script: Handlers<NoInfer<M>> | (() => Handlers<NoInfer<M>>), options?: { readonly sender?: Chrome.Sender; } | undefined)"
+  },
+  "BrowserTest.workerHost": {
+    "source": "src/chrome/worker-host.ts",
+    "signature": "BrowserTest.workerHost(resource: Resource<void> & { readonly [methods]: Readonly<Record<string, unknown>>; }, implementation: HostImplementation)"
   },
   "Chrome.ContentScript": {
     "source": "src/chrome/script.ts",
-    "signature": "Chrome.ContentScript(id: string, props: Chrome.AutomaticContentScriptProps): ReturnType<typeof withStartup<ScriptRegistration>>\nChrome.ContentScript<const D extends Definitions>(id: string, props: Browser.ContentScriptProps<D>): ReturnType<typeof Browser.ContentScript<D>>"
+    "signature": "Chrome.ContentScript<const Id extends string>(id: Id, props: Chrome.AutomaticContentScriptProps): Automatic<Id>\nChrome.ContentScript<const D extends Definitions>(id: string, props: keyof D extends never ? never : Chrome.AutomaticContentScriptProps<D>): WithActions<D>\nChrome.ContentScript<const D extends Definitions>(id: string, props: Browser.ContentScriptProps<D>): ReturnType<typeof Browser.ContentScript<D>>"
+  },
+  "Chrome.Debugger.detached": {
+    "source": "src/chrome/events.ts",
+    "signature": "Chrome.Debugger.detached: EventSource<{ source: Debuggee; reason: \"canceled_by_user\" | \"target_closed\"; }>"
+  },
+  "Chrome.Debugger.event": {
+    "source": "src/chrome/events.ts",
+    "signature": "Chrome.Debugger.event: EventSource<{ source: Debuggee & { readonly sessionId?: string; }; method: string; params: object | undefined; }>"
+  },
+  "Chrome.Navigation.beforeNavigate": {
+    "source": "src/chrome/events.ts",
+    "signature": "Chrome.Navigation.beforeNavigate: EventSource<NavigationDetails>"
+  },
+  "Chrome.Navigation.committed": {
+    "source": "src/chrome/events.ts",
+    "signature": "Chrome.Navigation.committed: EventSource<Transition>"
+  },
+  "Chrome.Navigation.historyChanged": {
+    "source": "src/chrome/events.ts",
+    "signature": "Chrome.Navigation.historyChanged: EventSource<Transition>"
+  },
+  "Chrome.Tabs.removed": {
+    "source": "src/chrome/events.ts",
+    "signature": "Chrome.Tabs.removed: EventSource<{ windowId: number; isWindowClosing: boolean; tabId: number; }>"
   },
   "Chrome.Target": {
     "source": "src/target.ts",
@@ -121,11 +169,19 @@
   },
   "Chrome.Worker": {
     "source": "src/chrome/entry.ts",
-    "signature": "Chrome.Worker(id: string, props: Chrome.WorkerProps): Resource<undefined> & { implement: (setup: Chrome.Startup) => StartupImplementation; }"
+    "signature": "Chrome.Worker<const D extends Definitions = Record<never, never>>(id: string, props: Chrome.WorkerProps<D>): Chrome.WorkerResource<D>"
   },
   "Chrome.compile": {
     "source": "src/compiler.ts",
     "signature": "Chrome.compile(graph: Extension.Graph): Effect.Effect<Plan, PlanError, never>"
+  },
+  "Chrome.context": {
+    "source": "src/chrome/navigation.ts",
+    "signature": "Chrome.context: Handle<\"content\", Chrome.ContentContext, Chrome.ContentContext>"
+  },
+  "Chrome.sender": {
+    "source": "src/chrome/events.ts",
+    "signature": "Chrome.sender: Handle<\"worker\", Chrome.Sender, Chrome.Sender>"
   },
   "Extension.at": {
     "source": "src/extension.ts",
@@ -176,7 +232,11 @@
     "signature": "Test.story(id: string, source: string, run: Effect.Effect<void, unknown, Scope>): { id: string; source: string; layer: \"story\"; run: Effect.Effect<void, unknown, Scope>; }"
   },
   "Test.toolbar": {
-    "signature": "Test.toolbar(id: string, source: string, fixture: { readonly html: string; readonly click: string; readonly expect: { readonly selector: string; readonly text: string; readonly clipboardAttempts?: number; }; })",
-    "source": "src/testing.ts"
+    "source": "src/testing.ts",
+    "signature": "Test.toolbar(id: string, source: string, fixture: { readonly html: string; readonly click: string; readonly expect: { readonly selector: string; readonly text: string; readonly clipboardAttempts?: number; }; })"
+  },
+  "Test.worker": {
+    "source": "src/testing.ts",
+    "signature": "Test.worker(id: string, source: string, run: Effect.Effect<void, unknown, Scope>): { id: string; source: string; layer: \"worker\"; run: Effect.Effect<void, unknown, Scope>; }"
   }
 }
