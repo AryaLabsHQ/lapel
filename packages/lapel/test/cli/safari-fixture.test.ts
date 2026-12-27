@@ -8,7 +8,7 @@ import { build } from "../../src/build/index.ts"
 import { load } from "../../src/cli/load.ts"
 import { safariFixture } from "../../src/cli/safari/fixture.ts"
 import { safariTraces } from "../../src/cli/safari/trace.ts"
-import type { TraceEvent } from "../../src/cli/trace-protocol.ts"
+import type { TraceContext, TraceEvent } from "../../src/cli/trace-protocol.ts"
 
 const revision = "1".repeat(64)
 const origin = "safari-web-extension://a-test-extension"
@@ -28,8 +28,61 @@ test("SafariDriver cannot supply toolbar evidence", async () => {
   })
 })
 
+test("delayed Safari worker events complete the old trace without replacing the current context", async () => {
+  await using sink = safariTraces()
+  const [port, secret] = sink.nonce.split(":")
+  if (!secret) throw new Error("Missing session key")
+  const key = await crypto.subtle.importKey(
+    "raw",
+    Buffer.from(secret, "base64"),
+    "AES-GCM",
+    false,
+    ["encrypt"],
+  )
+  const now = Date.now()
+  async function post(data: TraceEvent | TraceContext, time: number, sequence: number) {
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const packet = JSON.stringify({ _tag: "lapel/SafariObservation", time, sequence, data })
+    const sealed = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      new TextEncoder().encode(packet),
+    )
+    await fetch(`http://127.0.0.1:${port}/trace`, {
+      method: "POST",
+      headers: { origin },
+      body: Buffer.concat([iv, new Uint8Array(sealed)]),
+      proxy: false,
+    })
+  }
+
+  const previous = { host: "worker", revision } as const
+  const current = { host: "worker", revision: "2".repeat(64) } as const
+  sink.expectWorker(previous.revision)
+  await post(root, now - 2, 1)
+  expect(sink.contexts()).toEqual([previous])
+  sink.expectWorker(current.revision)
+  expect(sink.contexts()).toEqual([])
+  expect(sink.last()).toMatchObject({ revision: previous.revision, events: [root] })
+  await post(current, now, 0)
+  expect(sink.contexts()).toEqual([current])
+  const finished = {
+    ...previous,
+    kind: root.kind,
+    id: root.id,
+    trace: root.trace,
+    event: "ok",
+  } as const
+  await post(finished, now - 1, 2)
+  expect(sink.last()?.events).toEqual([root, finished])
+  expect(sink.contexts()).toEqual([current])
+  await post(previous, now, 0)
+  expect(sink.contexts()).toEqual([current])
+})
+
 test("only same-extension content metadata travels through the authenticated Safari relay", async () => {
   await using sink = safariTraces()
+  sink.expectWorker(revision)
   await using other = safariTraces()
   expect(() => sink.last()).toThrow(/authenticated Safari/)
   const entry = join(import.meta.dir, "safari-world.ts")
@@ -157,6 +210,7 @@ test("Safari dev keys stay in extension hosts and traces add no release code or 
   for (const file of [...hosts, ...contents, page, selection])
     expect(read(file)).not.toMatch(/__LAPEL_|lapel\/SafariObservation|http:\/\/127\.0\.0\.1:/)
   await using sink = safariTraces()
+  sink.expectWorker(revision)
   const dev = await Effect.runPromise(
     build(extension, {
       ...options,

@@ -10,7 +10,8 @@ export function safariTraces() {
   const secret = crypto.getRandomValues(new Uint8Array(32))
   const key = crypto.subtle.importKey("raw", secret, "AES-GCM", false, ["decrypt"])
   const seen = new Map<string, number>()
-  let workerTime = -Infinity
+  let expectedWorker: string | null = null
+  let observedWorker = false
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -51,11 +52,9 @@ export function safariTraces() {
         const id = Buffer.from(iv).toString("hex")
         if (seen.size >= 4096 || seen.has(id)) return accepted
         seen.set(id, now + 2 * freshness)
-        // A late startup notice must not displace a newer worker after a reload.
-        if (data.host === "worker") {
-          if (!("trace" in data) && time < workerTime) return accepted
-          workerTime = Math.max(workerTime, time)
-        }
+        // Late events still belong to their trace, but only the candidate
+        // worker can confirm startup. Packet timestamps cannot identify it.
+        if (data.host === "worker" && data.revision === expectedWorker) observedWorker = true
         buffer.record(data, time, sequence)
       } catch {
         // Malformed and unauthenticated packets reveal nothing to the sender.
@@ -65,8 +64,19 @@ export function safariTraces() {
   })
   return {
     nonce: `${server.port}:${Buffer.from(secret).toString("base64")}`,
-    contexts: buffer.contexts,
+    expectWorker(revision: string | null) {
+      expectedWorker = revision
+      observedWorker = false
+    },
+    contexts() {
+      const contexts = buffer.contexts().filter(({ host }) => host !== "worker")
+      if (expectedWorker && observedWorker)
+        contexts.push({ host: "worker", revision: expectedWorker })
+      return contexts
+    },
     last() {
+      // Availability is session-wide. Keep earlier traces readable while
+      // the new worker starts. lastTrace flags their old revision as stale.
       if (buffer.contexts().length === 0)
         throw new Diagnostic({
           code: "LAPEL_SAFARI_TRACE_UNAVAILABLE",

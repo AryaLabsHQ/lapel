@@ -65,7 +65,7 @@ A forced kill (`SIGKILL`) prevents cleanup. If a new run reports `LAPEL_DRIVER_U
 
 ## Read the event stream
 
-Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. The event names are `building`, `loaded`, `reloaded`, `failed` for a build failure, and `rejected` for an installation failure. Recoverable failures include a diagnostic and leave the watcher running.
+Each line has `schemaVersion: 1`, `command: "dev"`, and an `ok` flag. The event names are `building`, `loaded`, `reloaded`, `failed` for a build failure, and `rejected` for a recoverable installation failure. Recoverable failures include a diagnostic and leave the watcher running. On Safari, an installation failure ends the session with a final `ok: false` diagnostic, normally `LAPEL_SAFARI_INSTALL`, with no `event` field.
 
 | Field            | Meaning                                                                                          |
 | ---------------- | ------------------------------------------------------------------------------------------------ |
@@ -109,4 +109,4 @@ Each entry and target pair has its own private Unix socket. It supports status, 
 
 Closing the browser or sending Ctrl+C, SIGTERM or SIGHUP ends the session and removes its socket, private installation and temporary profile. A forced kill can leave an owner-only directory behind. Lapel refuses to take it over. Use the exact `/tmp/lapel-<uid>-<hash>` directory named by the diagnostic. Verify that the previous dev process has stopped and that the directory belongs to your account before moving it aside.
 
-If the private socket is missing or refuses a connection, `check --json` can still report a fresh plan with `session: null` and a `sessionDiagnostic`. Local test layers can run independently when the connection fails before dispatch. Focused `toolbar` and legacy `chrome` tests and traces require a live session. The `browser` layer runs independently.
+If the private socket is missing or refuses a connection, `check --json` can still report a fresh plan with `session: null` and a `sessionDiagnostic`. Local test layers can run independently when the connection fails before dispatch. Traces require a live session on every target. Focused `toolbar` and legacy `chrome` tests require a live session on Chrome and Firefox. Safari returns `LAPEL_SAFARI_TOOLBAR` with or without a session. The `browser` layer runs independently.

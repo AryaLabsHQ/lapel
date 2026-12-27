@@ -335,6 +335,8 @@ export function dev(
       const serve = Effect.gen(function* () {
         let candidate = first
         while (true) {
+          // The event page can announce itself before SafariDriver responds.
+          safari?.expectWorker(built)
           const accepted = yield* Effect.tryPromise({
             try: () => installation.load(active.loader, outdir, candidate.files),
             catch: failure(`Cannot load extension in ${browserName}`),
