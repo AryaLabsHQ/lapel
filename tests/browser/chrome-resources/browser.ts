@@ -80,6 +80,8 @@ assert.deepEqual(await page.evaluate(() => ({ ...document.documentElement.datase
 })
 
 // Use the installed action's extension page so the check needs no desktop input.
+// A page cannot tear down the isolated listener before the popup writes.
+await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")))
 const popup = await context.newPage()
 await popup.goto(new URL(popupPath, worker.url()).href)
 await popup.waitForFunction(

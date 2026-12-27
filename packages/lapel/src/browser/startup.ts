@@ -5,9 +5,10 @@ import { api } from "./platform.ts"
 /** Worker listeners live until Chrome discards the service worker global. */
 export function start(setup: Startup) {
   const scope = Scope.makeUnsafe()
-  // runSync alone leaves a suspended setup alive. Interrupt it before it can
-  // register listeners after Chrome has already dispatched the first event.
+  // Drain scheduler yields on this turn, as runSync does. Keep the fiber so
+  // a genuinely suspended setup can be interrupted before it resumes late.
   const fiber = Effect.runFork(Scope.provide(setup, scope))
+  fiber.currentDispatcher.flush()
   const result = fiber.pollUnsafe()
   if (!result) fiber.interruptUnsafe()
   const exit =
@@ -46,7 +47,7 @@ export function startContent(setup: Startup): void {
   window.addEventListener(
     "pagehide",
     (event) => {
-      if (!event.persisted) stop()
+      if (event.isTrusted && !event.persisted) stop()
     },
     options,
   )

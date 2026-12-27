@@ -35,6 +35,17 @@ test("listeners receive the first event and scoped work outlives synchronous set
   expect(stopped).toBe(true)
 })
 
+test("registration stays on the first turn across scheduler yields", () => {
+  let count = 0
+  const close = start(
+    Effect.forEach(Array.from({ length: 5000 }), () => Effect.sync(() => count++), {
+      discard: true,
+    }),
+  )
+  expect(count).toBe(5000)
+  close()
+})
+
 test("failed setup releases resources and surfaces the original defect", () => {
   const error = new Error("setup failed")
   let released = false
@@ -66,7 +77,25 @@ test("a suspended setup is interrupted and cannot resume after rejection", async
 
 function page() {
   vi.useFakeTimers()
-  const target = Object.assign(new EventTarget(), { setInterval, clearInterval })
+  // A real browser alone can issue trusted lifecycle events. Exercise both
+  // the trusted callback and the untrusted page event with the same listener.
+  type Transition = Pick<PageTransitionEvent, "isTrusted" | "persisted">
+  const listeners = new Map<string, (event: Transition) => void>()
+  const target = {
+    setInterval,
+    clearInterval,
+    addEventListener(
+      name: string,
+      listener: (event: Transition) => void,
+      { signal }: { signal: AbortSignal },
+    ) {
+      listeners.set(name, listener)
+      signal.addEventListener("abort", () => listeners.delete(name))
+    },
+    dispatch(name: string, persisted: boolean, isTrusted = true) {
+      listeners.get(name)?.({ persisted, isTrusted })
+    },
+  }
   const runtime = { id: "extension" }
   vi.stubGlobal("window", target)
   vi.stubGlobal("chrome", { runtime })
@@ -82,11 +111,12 @@ function page() {
 
 test("back-forward cache restores the same scope until the document actually leaves", () => {
   const { target, events } = page()
-  target.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }))
-  target.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }))
+  target.dispatch("pagehide", false, false)
+  target.dispatch("pagehide", true)
+  target.dispatch("pageshow", true)
   vi.advanceTimersByTime(2000)
   expect(events).toEqual(["started"])
-  target.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: false }))
+  target.dispatch("pagehide", false)
   expect(events).toEqual(["started", "released"])
   expect(vi.getTimerCount()).toBe(0)
 })
@@ -101,13 +131,13 @@ test("extension reload releases a live content script even without navigation", 
 
 test("restoring a document with an invalidated runtime releases it before the next tick", () => {
   const { target, runtime, events } = page()
-  target.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }))
+  target.dispatch("pagehide", true)
   Object.defineProperty(runtime, "id", {
     get() {
       throw new Error("Extension context invalidated")
     },
   })
-  target.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }))
+  target.dispatch("pageshow", true)
   expect(events).toEqual(["started", "released"])
   expect(vi.getTimerCount()).toBe(0)
 })

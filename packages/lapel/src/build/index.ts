@@ -90,7 +90,9 @@ async function bundle(
       ...(classic ? { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) } : {}),
     },
     metafile: true,
-    format: classic ? "iife" : "esm",
+    // Even module service workers cannot use top-level await. Bundling
+    // startup as an IIFE makes Bun reject it anywhere in the import graph.
+    format: host === "popup" ? "esm" : "iife",
     ...(scriptId !== undefined && {
       // Reinjection must guard even the imported modules' initializers.
       banner: `{const key = Symbol.for(${JSON.stringify(`lapel:loaded:${scriptId}`)}); if (!globalThis[key]) {`,

@@ -10,11 +10,15 @@ export const Idle = Chrome.ContentScript("Idle", {
 })
 
 export default Idle.implement(
-  Effect.sync(() => {
+  Effect.gen(function* () {
     const { dataset } = document.documentElement
     dataset.idle = dataset.parsed ?? "too early"
-    chrome.storage.local.onChanged.addListener(({ popup }) => {
+    const onChange = ({ popup }: Record<string, chrome.storage.StorageChange>) => {
       if (typeof popup?.newValue === "string") dataset.popup = popup.newValue
-    })
+    }
+    chrome.storage.local.onChanged.addListener(onChange)
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => chrome.storage.local.onChanged.removeListener(onChange)),
+    )
   }),
 )

@@ -80,7 +80,9 @@ export default Visits.implement(
 )
 ```
 
-Register on every worker start. Chrome can discard the worker and its in-memory state between events. Persist changes as they happen. A finalizer may never run during worker shutdown.
+Register on every worker start. Keep top-level `await` out of the worker entry and its imports. Chrome can discard the worker and its in-memory state between events. Persist changes as they happen. A finalizer may never run during worker shutdown.
+
+Automatic scripts run in the top frame. Lapel lists them by ID in the manifest. If one setup step depends on another, put both steps in the same Effect so their order is explicit.
 
 ## Estimate reading time
 
