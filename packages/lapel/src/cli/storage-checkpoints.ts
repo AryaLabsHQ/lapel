@@ -45,7 +45,12 @@ async function observe({ id, salt, saved }: { id: string; salt: string; saved: C
     )
   }
 
-  function matches(input: Extract<StorageStep, { key: string }>, record: Record<string, unknown>) {
+  function matches(
+    input: Extract<StorageStep, { key: string } | { op: "storage.expectAll" }>,
+    record: Record<string, unknown>,
+  ) {
+    if (input.op === "storage.expectAll") return canonical(record) === canonical(input.values)
+    if (input.op === "storage.expectAbsent") return !Object.hasOwn(record, input.key)
     if (!Object.hasOwn(record, input.key)) return false
     let current = record[input.key]
     // Match the existing versioned record contract without transferring
@@ -119,8 +124,11 @@ async function observe({ id, salt, saved }: { id: string; salt: string; saved: C
           return true
         case "storage.expect":
         case "storage.expectFields":
+        case "storage.expectAbsent":
+        case "storage.expectAll":
         case "storage.expectRaw": {
-          const record = await local.get(input.key)
+          const record =
+            input.op === "storage.expectAll" ? await local.get(null) : await local.get(input.key)
           if (!matches(input, record)) return false
           return baseline && !matches(input, baseline) ? "newMatch" : true
         }
@@ -199,6 +207,8 @@ export async function storageCheckpoints(
         const check = () =>
           monitor.evaluate((observer, step) => observer.step(JSON.parse(step)), json)
         if (
+          input.op === "storage.expectAbsent" ||
+          input.op === "storage.expectAll" ||
           input.op === "storage.expectRaw" ||
           input.op === "storage.expect" ||
           input.op === "storage.expectFields"

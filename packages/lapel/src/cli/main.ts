@@ -142,19 +142,114 @@ const check = Command.make(
   ),
 )
 
+const offlineFlags = {
+  offline: Flag.Boolean("offline").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Run Chrome in a disposable Docker environment with networking disabled"),
+  ),
+  captureFailures: Flag.Boolean("capture-failures").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Save local screenshots of failed control steps, requires --artifacts"),
+  ),
+  previousZip: Flag.String("previous-zip").pipe(
+    Flag.optional,
+    Flag.withDescription("Reviewed previous extension ZIP or folder of pinned ZIPs"),
+  ),
+  artifacts: Flag.String("artifacts").pipe(
+    Flag.optional,
+    Flag.withDescription("Export requested screenshots into a fresh local folder"),
+  ),
+  baselines: Flag.String("baselines").pipe(
+    Flag.optional,
+    Flag.withDescription("Read PNGs for expectScreenshot comparisons, requires --artifacts"),
+  ),
+}
+
+function offlineOptions(
+  {
+    offline,
+    artifacts,
+    previousZip,
+    baselines,
+    captureFailures,
+  }: {
+    readonly captureFailures: boolean
+    readonly offline: boolean
+    readonly artifacts: Option.Option<string>
+    readonly baselines: Option.Option<string>
+    readonly previousZip: Option.Option<string>
+  },
+  target: string,
+) {
+  const paths = [previousZip, artifacts, baselines].flatMap(Option.toArray)
+  if (!offline) {
+    if (paths.length || captureFailures)
+      throw required("--offline to stage a ZIP or transfer screenshots")
+    return
+  }
+  if (target !== "chrome") throw required("Chrome for --offline")
+  if (paths.some((path) => !path.trim())) throw required("nonempty input and output paths")
+  if (Option.isSome(baselines) && Option.isNone(artifacts))
+    throw required("--artifacts with --baselines")
+  if (captureFailures && Option.isNone(artifacts))
+    throw required("--artifacts with --capture-failures")
+  const zip = Option.getOrUndefined(previousZip) ?? process.env.LAPEL_PREVIOUS_ZIP
+  return {
+    ...(zip && { previousZip: resolve(zip) }),
+    ...(captureFailures && { captureFailures }),
+    ...(Option.isSome(artifacts) && { artifacts: resolve(artifacts.value) }),
+    ...(Option.isSome(baselines) && { baselines: resolve(baselines.value) }),
+  }
+}
+
 const test = Command.make(
   "test",
   {
     entry,
     target,
     json,
-    id,
-    layer: Flag.Literals("layer", testLayers),
+    id: id.pipe(Flag.optional),
+    layer: Flag.Literals("layer", testLayers).pipe(Flag.optional),
+    ...offlineFlags,
+    visual: Flag.Boolean("visual").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Run the installed Chrome scenario groups offline"),
+    ),
+    changed: Flag.Boolean("changed").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Select groups affected since the last successful visual run"),
+    ),
   },
-  ({ entry, target, json, id, layer }) =>
-    report("test", json, async () => {
-      const { runTests } = await import("./tests.ts")
+  ({ entry, target, json, id: resource, layer: selected, visual, changed, ...isolation }) => {
+    const execute = async (signal?: AbortSignal) => {
       const path = resolve(entry)
+      const id = Option.getOrUndefined(resource)
+      const layer = Option.getOrUndefined(selected)
+      const runner = offlineOptions({ ...isolation, offline: isolation.offline || visual }, target)
+      if (visual && (id !== undefined || layer !== undefined))
+        throw required("--visual without --id or --layer")
+      if (!visual && (changed || !id || !layer))
+        throw required("--id and --layer, or --visual with optional --changed")
+      if (runner) {
+        if (!visual && (!id || layer !== "browser"))
+          throw required("--layer browser with --offline")
+        if (visual && changed && !runner.baselines && !runner.artifacts) {
+          const { unchangedVisual } = await import("./focused.ts")
+          const result = unchangedVisual(path)
+          if (result) return result
+        }
+        const { verify } = await import("./verify.ts")
+        return verify(path, {
+          target,
+          base: undefined,
+          plan: false,
+          runner,
+          focus: id ? { kind: "resource", id } : { kind: "visual", changed },
+          ...(signal && { signal }),
+        })
+      }
+      if (!id || !layer) throw required("--id and --layer")
+      const { runTests } = await import("./tests.ts")
       const { revision, tests, menus, nodes } = await validatedCatalog(path, {
         target,
         dev: layer !== "browser",
@@ -209,8 +304,12 @@ const test = Command.make(
           receipt.failed === 0 &&
           receipt.attempted === receipt.passed,
       }
-    }),
-).pipe(Command.withDescription("Run tests registered for one resource and one layer"))
+    }
+    return visual || isolation.offline
+      ? runnerReport(json, execute, "test")
+      : report("test", json, execute)
+  },
+).pipe(Command.withDescription("Test a resource and layer, or run installed visual scenarios"))
 
 const trace = Command.make(
   "trace",
@@ -230,10 +329,14 @@ const trace = Command.make(
 
 // BunRuntime exits after interrupting the main fiber. Wait for the adapter's
 // shutdown handler before returning control to the caller.
-function runnerReport(json: boolean, run: (signal: AbortSignal) => Promise<object>) {
+function runnerReport(
+  json: boolean,
+  run: (signal: AbortSignal) => Promise<object>,
+  command = "verify",
+) {
   const controller = new AbortController()
   let pending: Promise<object> | undefined
-  return report("verify", json, () => {
+  return report(command, json, () => {
     pending = run(controller.signal)
     return pending
   }).pipe(
@@ -281,16 +384,21 @@ const verify = Command.make(
         "Show selected tests and coverage gaps without building or running tests",
       ),
     ),
+    ...offlineFlags,
     runner: Flag.String("runner").pipe(
       Flag.optional,
       Flag.withDescription("Absolute path to a trusted local adapter for isolated verification"),
     ),
   },
-  ({ entry, target, all, json, clean, changed, base, plan, runner }) => {
+  ({ entry, target, all, json, clean, changed, base, plan, runner, ...isolation }) => {
     const execute = async (signal?: AbortSignal) => {
+      const browser = Option.getOrElse(target, () => "chrome" as const)
+      const offline = offlineOptions(isolation, browser)
+      if (offline && (all || Option.isSome(runner)))
+        throw required("--offline without --all or --runner")
       if (
         (clean && changed) ||
-        (!all && !clean && !changed) ||
+        (!all && !clean && !changed && !offline) ||
         changed !== Option.isSome(base) ||
         (Option.isSome(base) && !base.value.trim())
       ) {
@@ -312,10 +420,13 @@ const verify = Command.make(
       const { verify } = await import("./verify.ts")
       return verify(resolve(entry), {
         ...options,
-        target: Option.getOrElse(target, () => "chrome" as const),
+        target: browser,
+        ...(offline && { runner: offline }),
       })
     }
-    return Option.isSome(runner) ? runnerReport(json, execute) : report("verify", json, execute)
+    return Option.isSome(runner) || isolation.offline
+      ? runnerReport(json, execute)
+      : report("verify", json, execute)
   },
 ).pipe(
   Command.withDescription(

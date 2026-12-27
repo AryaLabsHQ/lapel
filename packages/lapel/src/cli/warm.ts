@@ -1,13 +1,14 @@
 import { lstatSync } from "node:fs"
 import { resolve } from "node:path"
 import { isTargetName, type TargetName } from "../target.ts"
-import { endpoint, exchange, InactiveSession, recovery } from "./dev/channel.ts"
+import { currentSession, endpoint, exchange, InactiveSession, recovery } from "./dev/channel.ts"
 import type { Command } from "./dev/ipc.ts"
 import { schemaVersion } from "./version.ts"
 
 type Status = {
   readonly source: string | null
   readonly loaded: string | null
+  readonly accepted?: string
   readonly stale: boolean
 }
 
@@ -44,7 +45,7 @@ function matches(
   )
 }
 
-// Cache only inside the dev session. A graph belongs to one accepted build. The first
+// Cache only inside the dev session. A graph belongs to one accepted plan. The first
 // lookup of a specific resource still uses the isolated planner for its detailed view.
 export function inspectionCache(
   entry: string,
@@ -60,10 +61,10 @@ export function inspectionCache(
     const latest = accepted()
     if (current.stale || revision !== current.source || latest !== graph) {
       results.clear()
-      revision = current.loaded
+      revision = current.accepted ?? current.loaded
       graph = latest
     }
-    if (current.stale || current.loaded !== current.source) return null
+    if (current.stale || (current.accepted ?? current.loaded) !== current.source) return null
     if (id === undefined && matches(graph, undefined, target) && graph.revision === current.source)
       return graph
     const hit = results.get(id)
@@ -75,7 +76,7 @@ export function inspectionCache(
       !matches(data, id, target) ||
       after.stale ||
       data.revision !== current.source ||
-      after.loaded !== data.revision ||
+      (after.accepted ?? after.loaded) !== data.revision ||
       after.source !== data.revision ||
       latest !== accepted()
     )
@@ -104,7 +105,11 @@ function count(value: unknown): value is number {
 // Cold and warm runs issue the same receipts. On the fast path the dev process
 // validates the catalog and expected case count. Bind the reply to this request
 // before forwarding any evidence to the caller.
-function testResult(command: Extract<SessionTask, { type: "test" }>, value: unknown) {
+async function testResult(
+  command: Extract<SessionTask, { type: "test" }>,
+  value: unknown,
+  target: TargetName,
+) {
   if (!record(value)) return
   const { id, layer, revision, attempted, passed, failed, failedCases, stale } = value
   if (
@@ -124,6 +129,11 @@ function testResult(command: Extract<SessionTask, { type: "test" }>, value: unkn
     !failedCases.every((n) => count(n) && n >= 1 && n <= attempted)
   )
     return
+  // Preserve the fast path for passing cases without importing the test schemas.
+  const failures =
+    value.failures === undefined
+      ? undefined
+      : (await import("./failure.ts")).warmFailures(value.failures, command, target, failedCases)
   return {
     id,
     layer,
@@ -132,6 +142,7 @@ function testResult(command: Extract<SessionTask, { type: "test" }>, value: unkn
     passed,
     failed,
     failedCases,
+    ...(failures && { failures }),
     stale,
     ok: !stale && failed === 0,
   }
@@ -156,17 +167,14 @@ async function runTask(entry: string, task: SessionTask, target: TargetName) {
     const value = reply.result
     if (value === null) return
     if (task.type === "test") {
-      const receipt = testResult(task, value)
+      const receipt = await testResult(task, value, target)
       if (receipt) return receipt
     } else if (
       success(value, target) &&
       value.stale === false &&
       value.planOrigin === "dev" &&
       record(value.session) &&
-      value.session.stale === false &&
-      value.session.loaded === value.revision &&
-      value.session.source === value.revision &&
-      value.session.built === value.revision &&
+      currentSession(value.session, value.revision) &&
       record(value.checks) &&
       value.checks.plan === "passed" &&
       Array.isArray(value.changed) &&

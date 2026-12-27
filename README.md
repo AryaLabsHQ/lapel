@@ -4,6 +4,8 @@ Build Manifest V3 extensions for desktop Chrome, Firefox and Safari with Effect 
 
 On Chrome, [connect a popup and an automatic content script to a service worker](docs/chrome.md). The reading guide checks who can call each action and sends updates to an existing document. [Test an upgrade offline](docs/installed.md) to check whether the saved flag survives and a new page wakes the worker.
 
+For a popup that stays open, [refresh worker state after a write](docs/panel-state.md) and [restore preferences on a cold start](docs/persistent-state.md). To verify the packaged extension, [compose a fixture](docs/fixtures.md), [exercise a command](docs/journeys.md) and [compare its appearance](docs/visual.md) in [offline Chrome](docs/offline.md). A [failure report](docs/diagnostics.md) points to the step to rerun.
+
 ## Start a project
 
 Use Bun 1.5.0. The starter pins `@lapeljs/core` and Effect and enables TypeScript’s `strict` and `exactOptionalPropertyTypes` options.
@@ -28,7 +30,7 @@ bun lapel inspect --json
 bun lapel check --changed --json
 ```
 
-The first check establishes a baseline. Run it again after editing. With [development mode](docs/dev.md) running, Lapel can reuse the plan for the revision the browser accepted. Finish with [clean verification](docs/verification.md) in a separate browser profile.
+The first check establishes a baseline. Run it again after editing. With [development mode](docs/dev.md) running, Lapel can reuse the latest accepted test plan. Finish with [clean verification](docs/verification.md) in a separate browser profile.
 
 ## Try the shortcut
 
@@ -113,5 +115,5 @@ Install Chrome for Testing with `bunx playwright install --with-deps --no-shell 
 - `test:markdown` extracts a fresh ZIP and exercises the installed popup, menus, picker, clipboard, storage and download.
 - `test:dev` exercises development reload and the generated starter in Chrome. It also builds the runtime guide outside the workspace, traces a failed save and checks the verification workflow.
 - `test:native` exercises the [Markdown It scenarios](examples/markdown-it/test/Browser.cases.ts) in Chrome with an isolated system clipboard.
-- `test:installed` exercises [installed scenarios](docs/installed.md) in offline Chrome. It checks upgrades, script execution, storage, action replies and cold worker startup.
+- `test:installed` exercises [installed scenarios](docs/installed.md) in offline Chrome. It checks upgrades, script execution, storage, action replies, cold worker startup, command outcomes and screenshots.
 - `test:firefox` runs those scenarios on Firefox 153 and on a newer pinned release. It also checks live reload, popup traces and [verification across declared targets](docs/verification.md#verify-every-declared-target).

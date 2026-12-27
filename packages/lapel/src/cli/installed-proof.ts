@@ -1,15 +1,38 @@
 import { Schema } from "effect"
 import { BrowserOperation } from "../testing/protocol.ts"
 import type { Inspection } from "./change-select.ts"
+import { commandJourney, isInput, probeValidator, storageExpectation } from "./journey.ts"
 import type { TestRef } from "./protocol.ts"
 import type { TestReceipt } from "./tests.ts"
 
 type Scenario = NonNullable<TestReceipt["scenarios"]>[number]
-type Resource = Pick<Inspection["nodes"][number], "id" | "type" | "automatic" | "from">
+type Node = Inspection["nodes"][number]
+type Resource = Pick<Node, "id" | "type" | "automatic" | "from"> & Partial<Pick<Node, "uses">>
 type Resources = ReadonlyMap<string, Resource>
 
 export function installationResources(nodes: readonly Resource[]): Resources {
   return new Map(nodes.map((node) => [node.id, node]))
+}
+
+// Check both the input before dispatch and the runner's claim against the
+// selected case and the actual command edge on its installed host.
+export function validCommand(
+  resources: Resources,
+  test: TestRef,
+  command: string,
+  source: { panel: string | undefined } | { scripts: ReadonlySet<string> },
+) {
+  const [host] = command.split("/")
+  if (
+    !host ||
+    !test.covers?.includes(command) ||
+    !resources.get(host)?.uses?.some((edge) => edge.id === command)
+  )
+    return false
+  const type = resources.get(command)?.type
+  return "panel" in source
+    ? source.panel === host && type === "Browser.PopupCommand"
+    : source.scripts.has(host) && type === "Chrome.ContentCommand"
 }
 
 export function installedRequirement(node: Resource | undefined) {
@@ -18,6 +41,10 @@ export function installedRequirement(node: Resource | undefined) {
       return "worker.run"
     case "Chrome.WorkerAction":
       return "worker.action"
+    case "Browser.PopupCommand":
+      return "popup.command"
+    case "Chrome.ContentCommand":
+      return "overlay.command"
     case "Browser.ContentScript":
       return node.automatic ? "page.expectScript" : undefined
     case "Browser.Popup":
@@ -37,7 +64,11 @@ export function currentSteps({ steps, previousSha256 }: Scenario) {
 // reply from a particular world. It cannot attribute any side effect to UI.
 export function installedObservation(id: string, required: Operation, scenario: Scenario) {
   if (scenario.status !== "passed") return
+  const steps = currentSteps(scenario)
+  if (required === "popup.command" || required === "overlay.command")
+    return commandJourney(id, steps)
   let panel: string | undefined
+  let preview = false
   // A probe can only use the baseline sampled before its trigger. Rechecking a
   // script after a popup, direct call or seed does not sample a new document.
   let baseline: "document" | "click" | undefined
@@ -47,7 +78,10 @@ export function installedObservation(id: string, required: Operation, scenario: 
   let reply:
     | { action: string; caller: string; outcome: BrowserOperation; reply: "success" | "failure" }
     | undefined
-  for (const { op, resource, caller, changed, reply: resultTag } of currentSteps(scenario)) {
+  for (const step of steps) {
+    const { op, resource, caller, changed, control, reply: resultTag } = step
+    if (control === "preview") preview = true
+    if (control === "endPreview") preview = false
     if (op === "background.terminate") terminated = true
     if (op === "page.open" || op === "page.navigate" || op === "popup.open") {
       if (terminated) trigger = op
@@ -62,8 +96,34 @@ export function installedObservation(id: string, required: Operation, scenario: 
     } else if (op === "page.expectScript") {
       script = resource
     } else if (op === "popup.click") {
-      baseline = "click"
-    } else if (op === "storage.seed") {
+      baseline = preview ? undefined : "click"
+    } else if (control) {
+      if (isInput(control)) {
+        baseline =
+          !preview && panel && (control === "click" || control === "press") ? "click" : undefined
+        if (!preview && required === "page.expectScript" && resource?.startsWith(`${id}/`)) {
+          const journey = commandJourney(resource, steps)
+          if (journey) return journey
+        }
+      } else if (
+        !preview &&
+        required === "popup.open" &&
+        panel === id &&
+        control.startsWith("expect") &&
+        control !== "expectScreenshot" &&
+        control !== "expectAbsent"
+      )
+        return { outcome: op, assertion: control }
+    } else if (
+      op === "storage.seed" ||
+      op === "fixture.service" ||
+      op === "page.permission" ||
+      op === "page.history" ||
+      op === "page.fetch" ||
+      op === "page.viewport" ||
+      op === "page.media" ||
+      op === "page.time"
+    ) {
       script = undefined
       baseline = undefined
     } else if (op === "page.expectAction" || op === "popup.expectAction") {
@@ -77,11 +137,10 @@ export function installedObservation(id: string, required: Operation, scenario: 
       }
       script = undefined
       baseline = undefined
-    } else if (op === "popup.expectText" && required === "popup.open" && panel === id) {
+    } else if (op === "popup.expectText" && !preview && required === "popup.open" && panel === id) {
       return { outcome: op }
     } else if (changed === true) {
-      const storage =
-        op === "storage.expectRaw" || op === "storage.expect" || op === "storage.expectFields"
+      const storage = storageExpectation(op)
       if (
         baseline === "document" &&
         required === "page.expectScript" &&
@@ -113,26 +172,47 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
   const previous = test.installation.previous?.sha256
   if (steps.length && (steps[0]?.op === "extension.installPrevious") !== !!previous) return false
   if (previousSha256 !== (steps.length ? previous : undefined)) return false
-  if (installedRequirement(resources.get(test.id)) === "worker.action") return false
+  const owner = installedRequirement(resources.get(test.id))
+  if (owner !== "worker.run" && owner !== "page.expectScript" && owner !== "popup.open")
+    return false
+  const validProbe = probeValidator()
+  const scripts = new Set<string>()
+  let preview = false
   let upgraded = false
   let sameId = false
   let page = false
   let panel: string | undefined
   let checkpoint = false
   let cold: "stopped" | "triggered" | undefined
-  for (const [index, { op, resource, caller }] of steps.entries()) {
+  for (const [index, step] of steps.entries()) {
+    const { op, resource, caller, control, visual } = step
+    if (
+      visual?.matched === false &&
+      (index !== steps.length - 1 || status !== "failed" || failedStep !== op)
+    )
+      return false
     if (!test.uses.includes(op.split(".")[0] ?? "")) return false
     if (caller !== undefined && op !== "page.expectAction") return false
     const node = resource === undefined ? undefined : resources.get(resource)
     if (resource !== undefined && !node) return false
-    if (op.startsWith("page.") && (panel || (op !== "page.open" && !page))) return false
+    if (
+      op.startsWith("page.") &&
+      ((panel && op !== "page.fetch" && op !== "page.expectActive") ||
+        (op !== "page.open" && !page))
+    )
+      return false
     if (
       previous &&
       !upgraded &&
       (op === "page.expectScript" || op === "page.expectAction" || op === "popup.expectAction")
     )
       return false
-    if (op.startsWith("popup.") && op !== "popup.open" && !panel) return false
+    if (
+      op.startsWith("popup.") &&
+      op !== "popup.open" &&
+      (!panel || (preview && op !== "popup.control"))
+    )
+      return false
     if (cold === "stopped") {
       if (op !== "page.open" && op !== "page.navigate" && op !== "popup.open") return false
       cold = "triggered"
@@ -153,8 +233,27 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
         panel = resource
         continue
       case "page.expectScript":
-        if (installedRequirement(node) !== "page.expectScript") return false
+        if (!resource || installedRequirement(node) !== "page.expectScript") return false
+        scripts.add(resource)
         continue
+      case "popup.control":
+      case "page.control": {
+        if (!control || !validProbe(step)) return false
+        if (control === "preview" || control === "endPreview") {
+          if (preview === (control === "preview")) return false
+          preview = !preview
+        }
+        if (resource === undefined) continue
+        if (
+          preview ||
+          (previous && !upgraded) ||
+          (control !== "click" && control !== "press") ||
+          (op === "page.control" && !step.overlay) ||
+          !validCommand(resources, test, resource, op === "popup.control" ? { panel } : { scripts })
+        )
+          return false
+        continue
+      }
       case "page.expectAction":
       case "popup.expectAction": {
         const source = op === "page.expectAction" ? caller : panel
@@ -174,6 +273,7 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
       case "extension.upgrade":
         if (!previous || upgraded || panel) return false
         upgraded = true
+        scripts.clear()
         page = false
         break
       case "extension.expectSameId":
@@ -183,6 +283,9 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
       case "page.open":
         if (page) return false
         page = true
+        break
+      case "page.navigate":
+        scripts.clear()
         break
       case "popup.close":
         panel = undefined
@@ -216,7 +319,7 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
         failedStep === "assertion")
     )
   }
-  if (failedStep !== undefined || cold || (previous && !sameId)) return false
+  if (failedStep !== undefined || preview || cold || (previous && !sameId)) return false
   return [test.id, ...(test.covers ?? [])].every((id) => {
     const required = installedRequirement(resources.get(id))
     return required && installedObservation(id, required, scenario)

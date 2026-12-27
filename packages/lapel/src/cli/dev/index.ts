@@ -1,14 +1,16 @@
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { Console, Data, Effect, Queue, Schema } from "effect"
 import { type TargetName, targetLabels } from "../../target.ts"
 import { fastCheck, Inspection } from "../check.ts"
 import { schemaVersion } from "../protocol.ts"
-import { sourceRevision } from "../revision.ts"
+import { snapshot, sourceRevision } from "../revision.ts"
 import { safariTraces } from "../safari/trace.ts"
 import { runFixtures, type TestReceipt } from "../tests.ts"
 import { inspectionCache } from "../warm.ts"
 import { launchBrowser } from "./browser.ts"
 import { recovery } from "./channel.ts"
+import { fingerprint, Inventory } from "./inputs.ts"
 import { candidateFiles, Installation } from "./install.ts"
 import { listen, sessionError } from "./ipc.ts"
 import { type DevSession, openSession } from "./session.ts"
@@ -38,10 +40,11 @@ async function compile(
   target: TargetName,
   nonce: string,
   signal: AbortSignal,
+  mode: "build" | "replan",
 ) {
   const outputs: unknown[] = []
   const child = Bun.spawn(
-    [process.execPath, join(import.meta.dir, "build.ts"), entry, outdir, revision, target],
+    [process.execPath, join(import.meta.dir, "build.ts"), entry, outdir, revision, target, mode],
     {
       env: { ...process.env, LAPEL_DEV_TRACE_NONCE: nonce },
       stdout: "ignore",
@@ -60,9 +63,13 @@ async function compile(
   if (outputs.length === 1 && result === "rescan") return null
   if (
     outputs.length !== 1 ||
-    !Schema.is(Schema.Struct({ hash: Schema.String, inspection: Schema.NullOr(Inspection) }))(
-      result,
-    )
+    !Schema.is(
+      Schema.Struct({
+        hash: Schema.NullOr(Schema.String),
+        inventory: Schema.NullOr(Inventory),
+        inspection: Schema.NullOr(Inspection),
+      }),
+    )(result)
   )
     throw new Error("Missing build inventory")
   return result
@@ -108,6 +115,8 @@ export function dev(
       let observed: string | null = null
       let built: string | null = null
       let loaded: string | null = null
+      let inventory: Inventory | null = null
+      let graph: Inspection | null = null
       let extensionId: string | null = null
       let artifactSha256: string | null = null
       let changing = true
@@ -123,34 +132,39 @@ export function dev(
       let retryAt = 0
       let delay = 250
       const rescan = () => {
+        inventory = null
         if (retryAt) return
         changing = true
         edits++
         retryAt = Date.now() + delay
         delay = Math.min(delay * 2, 30000)
       }
-      const revision = () => {
+      const readSource = () => {
         try {
-          return readRevision(entry, outdir)
+          return readRevision === sourceRevision
+            ? snapshot(entry, outdir)
+            : { revision: readRevision(entry, outdir), files: null }
         } catch {
           rescan()
           return null
         }
       }
+      const revision = () => readSource()?.revision ?? null
       let session: DevSession | undefined
       const status = () => {
         const current = revision()
+        const accepted = graph?.revision ?? loaded
         return {
           source: current ?? observed,
           built,
           loaded,
+          ...(accepted && { accepted }),
           extensionId,
           artifactSha256,
-          stale: changing || !!retryAt || !current || current !== loaded || built !== loaded,
+          stale: changing || !!retryAt || !current || current !== accepted || built !== loaded,
           contexts: session?.traces.contexts() ?? [],
         }
       }
-      let graph: Inspection | null = null
       const inspect = inspectionCache(entry, status, () => graph, target)
       const emit = (event: string, error?: DevError) => {
         const diagnostic = error
@@ -188,12 +202,14 @@ export function dev(
                 if (command.type === "trace") return session?.traces.last() ?? null
                 if (testing) throw sessionError(target, "BUSY", "Another test is running.")
                 const start = edits
+                const revision = graph?.revision ?? loaded
                 if (
                   !session ||
                   !extensionId ||
                   status().stale ||
                   !loaded ||
-                  (command.type !== "test" && command.revision !== loaded)
+                  !revision ||
+                  (command.type !== "test" && command.revision !== revision)
                 ) {
                   throw sessionError(
                     target,
@@ -205,15 +221,11 @@ export function dev(
                 if (command.type === "test") {
                   if (!graph) return null
                   const accepted = graph
-                  testing = workers.run(
-                    command,
-                    accepted,
-                    () => graph === accepted && loaded === accepted.revision && current(),
-                  )
+                  testing = workers.run(command, accepted, () => graph === accepted && current())
                 } else {
                   const active = session
                   const installed = extensionId
-                  const revision = loaded
+                  const browserRevision = loaded
                   testing = runFixtures(
                     {
                       entry,
@@ -224,7 +236,7 @@ export function dev(
                       target,
                       ...(graph && { tests: graph.tests }),
                     },
-                    (fixture) => active.run(installed, fixture, rebuild ? null : revision),
+                    (fixture) => active.run(installed, fixture, rebuild ? null : browserRevision),
                   ).then((receipt) => ({ ...receipt, stale: receipt.stale || !current() }))
                 }
                 try {
@@ -268,23 +280,70 @@ export function dev(
         changing = true
         if (testing) yield* Effect.promise(() => Promise.resolve(testing).catch(() => undefined))
         yield* Effect.promise(() => workers.close())
-        const source = revision()
-        if (source === null) {
+        const next = readSource()
+        if (!next) {
           yield* report("failed")(
             failure("Cannot read project sources")("Waiting for a readable snapshot"),
           )
           return null
         }
+        const source = next.revision
         observed = source
         const start = edits
+        // Compare against the accepted build, never a check baseline or a
+        // rejected candidate. A changed plan is itself a reason to rebuild.
+        if (
+          inventory &&
+          graph &&
+          next.files &&
+          fingerprint(next.files, inventory.tests) === inventory.fingerprint
+        ) {
+          const previous = graph
+          const updated = yield* Effect.tryPromise({
+            try: async (signal) => {
+              const result = await compile(entry, outdir, source, target, nonce, signal, "replan")
+              if (!result) return "rescan" as const
+              if ("missingImport" in result) return null
+              if (!result.inspection) return "invalid" as const
+              const { inspection } = result
+              return isDeepStrictEqual(
+                { ...previous, revision: source, tests: inspection.tests },
+                inspection,
+              )
+                ? inspection
+                : null
+            },
+            catch: failure("Cannot refresh test plan"),
+          }).pipe(Effect.catch(() => Effect.succeed(null)))
+          if (updated === "rescan" || edits !== start || revision() !== source) {
+            rescan()
+            return null
+          }
+          if (updated === "invalid") {
+            yield* report("failed")(
+              failure("Cannot refresh the test catalog")("Check lapel.tests.ts and its imports"),
+            )
+            return null
+          }
+          if (updated) {
+            graph = updated
+            session?.traces.clearRuns()
+            workers.prime(graph)
+            changing = false
+            if (json) yield* emit("replanned")
+            else yield* Console.log("Updated tests without reloading the extension")
+            return null
+          }
+        }
+        inventory = null
         if (json) yield* emit("building")
         const result = yield* Effect.tryPromise({
           try: async (signal) => {
             if (rebuild) {
               await rebuild(signal)
-              return { files: candidateFiles(outdir), inspection: null }
+              return { files: candidateFiles(outdir), inspection: null, inventory: null }
             }
-            const result = await compile(entry, outdir, source, target, nonce, signal)
+            const result = await compile(entry, outdir, source, target, nonce, signal, "build")
             if (result === null) {
               rescan()
               throw new Error("Cannot verify build inputs")
@@ -300,8 +359,9 @@ export function dev(
               throw new Error(result.missingImport)
             }
             retriedImport = null
-            const { hash, inspection } = result
-            return { files: candidateFiles(outdir, hash), inspection }
+            const { hash, inspection, inventory } = result
+            if (!hash || !inventory) throw new Error("Missing build inventory")
+            return { files: candidateFiles(outdir, hash), inspection, inventory }
           },
           catch: failure("Build failed"),
         }).pipe(Effect.catch((error) => report("failed")(error).pipe(Effect.as(null))))
@@ -355,6 +415,7 @@ export function dev(
             extensionId = id
             loaded = built
             graph = candidate.inspection
+            inventory = candidate.inventory
             workers.prime(graph)
             yield* Effect.tryPromise({
               try: async () => {

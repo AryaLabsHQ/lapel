@@ -5,6 +5,10 @@ await runNative([
   ["bun", "packages/lapel/test/cli/installed-package.browser.ts"],
   ["bun", "packages/lapel/test/cli/storage-checkpoints-browser.ts"],
   ["bun", "packages/lapel/test/cli/script-observer.ts"],
+  ["bun", "packages/lapel/test/cli/chrome-controls.browser.ts"],
+  ["bun", "packages/lapel/test/cli/overlay-controls.browser.ts"],
+  ["bun", "packages/lapel/test/cli/fixture-browser.ts"],
   ["bun", "tests/browser/installed/browser.ts"],
+  ["bun", "tests/browser/installed/experience.ts"],
   ["bun", "tests/browser/installed/stalled.ts"],
 ])

@@ -49,7 +49,7 @@ function changed() {
 const child = Bun.spawn([process.execPath, cli, "dev", "--headless"], {
   cwd: project,
   stdout: "pipe",
-  stderr: "inherit",
+  stderr: "pipe",
 })
 const timeout = setTimeout(() => child.kill("SIGTERM"), 15000)
 try {
@@ -81,7 +81,11 @@ try {
       assert.equal(fresh.revision, update.revision)
       output = ""
       writeFileSync(join(project, "lapel.tests.ts"), 'throw new Error("PRIVATE_CATALOG")')
-    } else if (reloaded && output.includes("Reloaded extension")) {
+      for await (const chunk of child.stderr) {
+        output += new TextDecoder().decode(chunk)
+        if (output.includes("Cannot refresh the test catalog")) break
+      }
+      assert.match(output, /Cannot refresh the test catalog/)
       const invalid = Bun.spawnSync([process.execPath, cli, "check", "--changed", "--json"], {
         cwd: project,
       })
@@ -92,7 +96,7 @@ try {
       break
     }
   }
-  assert.ok(loaded && reloaded && recovered, "CLI did not reload the starter after edits")
+  assert.ok(loaded && reloaded && recovered, "CLI did not report the starter and catalog edits")
   assert.equal((await Bun.file(join(project, "dist/manifest.json")).json()).name, "New Outline")
 } finally {
   clearTimeout(timeout)

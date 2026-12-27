@@ -1,8 +1,7 @@
 import { join } from "node:path"
-import { Schema } from "effect"
 import type { Inspection } from "../check.ts"
 import { validateResources } from "../protocol.ts"
-import { invalidCatalog, receipt } from "../tests.ts"
+import { caseReceipt, caseResults, invalidCatalog, receipt } from "../tests.ts"
 import { type Command, sessionError } from "./ipc.ts"
 
 function spawn() {
@@ -62,9 +61,9 @@ export class TestWorkers {
     const { entry, outdir } = this
     const { tests, nodes, revision, target } = graph
     validateResources(nodes, tests, target)
-    const selection = { entry, id, layer, revision }
-    const count = tests.filter((test) => test.id === id && test.layer === layer).length
-    if (!count) return receipt(selection, [])
+    const selection = { entry, id, layer, revision, target }
+    const refs = tests.filter((test) => test.id === id && test.layer === layer)
+    if (!refs.length) return receipt(selection, [])
     const worker = this.idle.shift()
     if (!worker) return null
     this.active = worker
@@ -79,12 +78,12 @@ export class TestWorkers {
       this.prime(graph)
       const code = await worker.child.exited
       if (code !== 0 || worker.replies.length !== 1) throw invalidCatalog()
-      const [results] = worker.replies
-      if (results === "stale")
+      const [message] = worker.replies
+      if (message === "stale")
         throw sessionError(target, "STALE", "The test catalog or source changed before execution.")
-      if (!Schema.is(Schema.Array(Schema.Boolean))(results) || results.length !== count)
-        throw invalidCatalog()
-      return { ...receipt(selection, results), stale: !current() }
+      const results = caseResults(message)
+      if (results.length !== refs.length) throw invalidCatalog()
+      return { ...caseReceipt(selection, results, refs), stale: !current() }
     } finally {
       clearTimeout(deadline)
       worker.stop()

@@ -2,7 +2,7 @@ import { Context, Effect, Schema, type Scope } from "effect"
 import { validId } from "../resource.ts"
 import { BrowserService, type BrowserStep, Covers, Installation } from "./protocol.ts"
 
-export type Execute = (step: BrowserStep) => Effect.Effect<void, unknown>
+export type Execute = (step: BrowserStep, site: Error) => Effect.Effect<void, unknown>
 
 export class Driver extends Context.Service<Driver, Execute>()("lapel/testing/Driver") {}
 
@@ -25,7 +25,7 @@ export const BrowserScenario = Schema.Struct({
           (service) => service === "keyboard" || service === "menu" || service === "clipboard",
         ) &&
         (!installation.previous || uses.includes("extension"))
-      : covers === undefined && !uses.includes("extension"),
+      : covers === undefined && !uses.includes("extension") && !uses.includes("fixture"),
   ),
 )
 export type BrowserScenario = typeof BrowserScenario.Type

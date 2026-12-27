@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util"
 import { Schema } from "effect"
 import { targetLabels } from "../target.ts"
 import { workdir } from "./cache.ts"
+import { currentSession } from "./dev/channel.ts"
 import type { Status } from "./dev/ipc.ts"
 import { schemaVersion, TargetName, TestRef, validateResources } from "./protocol.ts"
 import { digest, snapshot } from "./revision.ts"
@@ -87,6 +88,18 @@ function changedRegistrations(before: readonly TestRef[], after: readonly TestRe
     if (!isDeepStrictEqual(prior, next)) changed.push(...prior, ...next)
   }
   return changed
+}
+
+// A registration selects a test. Only a successful installed case can supply
+// evidence of the named input and its outcome on the current build.
+export function registeredCommands(tests: readonly TestRef[]) {
+  return new Set(
+    tests.flatMap((test) => {
+      if (test.layer === "chrome" || test.layer === "toolbar") return [test.id]
+      if (test.layer === "browser" && test.installation) return test.covers ?? []
+      return []
+    }),
+  )
 }
 
 export function impact(
@@ -203,11 +216,7 @@ export function impact(
   const affectedIds = new Set(ids)
   for (const test of registrations) for (const id of test.covers ?? []) affectedIds.add(id)
   const affected = after.nodes.filter((node) => affectedIds.has(node.id))
-  const registered = new Set(
-    after.tests
-      .filter((test) => test.layer === "chrome" || test.layer === "toolbar")
-      .map((test) => test.id),
-  )
+  const registered = registeredCommands(after.tests)
   const resources = (graph: Baseline | null) =>
     (graph?.nodes ?? []).filter((node) => node.type !== "Capability" && node.type !== "Binding")
   const added = after.permissions.filter((name) => !before?.permissions.includes(name))
@@ -216,6 +225,14 @@ export function impact(
   const hosts = hostPermissions(after)
   const unverifiedEntries = affected
     .filter((node) => node.type === "Chrome.Worker" || node.automatic)
+    .map(({ id }) => id)
+    .sort()
+  const unverifiedCommands = affected
+    .filter(
+      (node) =>
+        after.target === "chrome" &&
+        (node.type === "Browser.PopupCommand" || node.type === "Chrome.ContentCommand"),
+    )
     .map(({ id }) => id)
     .sort()
   const unverifiedActions = affected
@@ -250,6 +267,7 @@ export function impact(
       // Planning cannot establish an observed script, worker or action result.
       ...(unverifiedEntries.length && { unverifiedEntries }),
       ...(unverifiedActions.length && { unverifiedActions }),
+      ...(unverifiedCommands.length && { unverifiedCommands }),
       // A browser registration drives a popup click. Even a matching id cannot
       // establish delivery by a native command or context menu.
       unverifiedTriggers: affected
@@ -302,14 +320,7 @@ export function fastCheck(
   inspection: Inspection | null,
   session: typeof Status.Type,
 ) {
-  if (
-    !inspection ||
-    session.stale ||
-    session.loaded !== inspection.revision ||
-    session.built !== inspection.revision ||
-    session.source !== inspection.revision
-  )
-    return null
+  if (!inspection || !currentSession(session, inspection.revision)) return null
   const ids = new Set(inspection.nodes.map((node) => node.id))
   if (inspection.tests.some((test) => !ids.has(test.id) || test.covers?.some((id) => !ids.has(id))))
     return null
@@ -349,12 +360,7 @@ export function projectBaseline(
 export function check({ entry, incremental, source, inspection, session, origin }: CheckOptions) {
   const { target, nodes: graph, tests } = inspection
   validateResources(graph, tests, target)
-  const stale =
-    session !== null &&
-    (session.stale ||
-      session.source !== source.revision ||
-      session.loaded !== source.revision ||
-      session.built !== source.revision)
+  const stale = session !== null && !currentSession(session, source.revision)
   const path = join(workdir(entry, target), `check-${digest(basename(entry))}.json`)
   const cached = incremental ? previous(path) : null
   const before = cached?.target === target ? cached : null

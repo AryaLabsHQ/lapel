@@ -131,6 +131,10 @@ export function validateResources(
             return !!nodes.find((node) => node.id === key)?.automatic
           case "Chrome.WorkerAction":
             return !primary
+          case "Browser.PopupCommand":
+            return !primary && uses?.includes("popup")
+          case "Chrome.ContentCommand":
+            return !primary && !!nodes.find((node) => node.id === key.split("/")[0])?.automatic
           default:
             return false
         }
@@ -155,7 +159,7 @@ export function validateResources(
           resource: id,
           message:
             "Installed scenarios require a reachable Chrome worker, automatic script or popup.",
-          next: "Check the Chrome target, declared services and covered worker actions or resources. Native input requires a separate scenario.",
+          next: "Check the Chrome target, declared services and covered controls, worker actions or resources. Native input requires a separate scenario.",
         })
       // A popup needs an active tab. Worker proof also starts with a document
       // or its popup, whether it observes a cold wake or a direct action.
@@ -172,6 +176,16 @@ export function validateResources(
       continue
     }
     if (layer !== "browser") continue
+    if (uses?.includes("fixture"))
+      throw new Diagnostic({
+        code: "LAPEL_INSTALLATION_TARGET",
+        phase: "test",
+        target,
+        source: "lapel.tests.ts",
+        resource: id,
+        message: "Network fixtures require an offline Chrome installation.",
+        next: "Declare installation.origins and the Chrome target on this browser scenario.",
+      })
     const service =
       type === "Browser.Command"
         ? "keyboard"

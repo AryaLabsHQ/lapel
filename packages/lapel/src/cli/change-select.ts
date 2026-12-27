@@ -5,7 +5,13 @@ import { Schema } from "effect"
 import type { TargetName } from "../target.ts"
 import { gitBaseline, workspacePaths } from "./baseline.ts"
 import { workdir } from "./cache.ts"
-import { Baseline, Inspection as Graph, impact, projectBaseline } from "./check.ts"
+import {
+  Baseline,
+  Inspection as Graph,
+  impact,
+  projectBaseline,
+  registeredCommands,
+} from "./check.ts"
 import { Diagnostic } from "./protocol.ts"
 import { type Catalog, validatedCatalog } from "./report.ts"
 import { digest, snapshot } from "./revision.ts"
@@ -98,6 +104,7 @@ function coverage(
 ) {
   const ids = new Set(changes.affected.ids)
   const commands = after.nodes.filter((node) => node.type === "Browser.PopupCommand")
+  const registered = registeredCommands(after.tests)
   const directPopupCommands: string[] = []
   const missingBrowser: string[] = []
   const unverifiedTriggers: string[] = []
@@ -112,8 +119,7 @@ function coverage(
     )
       unverifiedTriggers.push(node.id)
     if (node.type !== "Browser.PopupCommand") continue
-    if (!tests.some((test) => test.layer === "chrome" || test.layer === "toolbar"))
-      missingBrowser.push(node.id)
+    if (!registered.has(node.id)) missingBrowser.push(node.id)
     const prior = before?.nodes.find((old) => old.id === node.id)
     // An edit to a shared panel file alone cannot identify the edited button.
     const direct = [node.definition, node.implementation].some(
@@ -126,13 +132,14 @@ function coverage(
     if (changed && (direct || (before && !isDeepStrictEqual(prior, node))))
       directPopupCommands.push(node.id)
   }
-  const { unverifiedEntries, unverifiedActions } = changes.coverage
+  const { unverifiedEntries, unverifiedActions, unverifiedCommands } = changes.coverage
   return {
     unverifiedTriggers,
     missingBrowser,
     directPopupCommands,
     ...(unverifiedEntries && { unverifiedEntries }),
     ...(unverifiedActions && { unverifiedActions }),
+    ...(unverifiedCommands && { unverifiedCommands }),
   }
 }
 

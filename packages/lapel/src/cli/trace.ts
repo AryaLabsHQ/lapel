@@ -25,6 +25,7 @@ interface Stamp {
 const compare = (a: Stamp, b: Stamp) => a.time - b.time || a.sequence - b.sequence
 
 export function traceBuffer() {
+  let since = -Infinity
   const contexts = new Map<string, TraceContext>()
   const runs = new Map<
     string,
@@ -35,7 +36,7 @@ export function traceBuffer() {
     if (Option.isNone(parsed)) return
     const event = parsed.value
     contexts.set(event.host, { host: event.host, revision: event.revision })
-    if (!("trace" in event)) return
+    if (!("trace" in event) || time < since) return
     let run = runs.get(event.trace)
     if (!run) {
       if (runs.size >= 16) {
@@ -69,7 +70,13 @@ export function traceBuffer() {
     if (!root) return null
     return { trace: root.trace, revision: root.revision, events, truncated: run.truncated }
   }
-  return { record, last, contexts: () => [...contexts.values()] }
+  // The same installed revision can serve a new test catalog. Preserve host
+  // observations, but discard prior runs and their delayed startup events.
+  function clearRuns() {
+    since = Date.now()
+    runs.clear()
+  }
+  return { record, last, clearRuns, contexts: () => [...contexts.values()] }
 }
 
 // Toolbar bubbles are "other" targets and do not appear in Playwright's page
@@ -135,6 +142,7 @@ export async function collectTraces(context: BrowserContext) {
   await session.send("Target.setDiscoverTargets", { discover: true })
   return {
     last: buffer.last,
+    clearRuns: buffer.clearRuns,
     contexts: buffer.contexts,
     loaded(id: string) {
       origin = `chrome-extension://${id}`

@@ -8,6 +8,7 @@ import { launchBrowser } from "./dev/browser.ts"
 import { Diagnostic, type TestRef } from "./protocol.ts"
 import type { Catalog } from "./report.ts"
 import { runFixture } from "./test-chrome.ts"
+import type { VisualReceipt } from "./visual-protocol.ts"
 
 export type StepObservation =
   | { readonly mode: "native"; readonly mechanism: "x11" }
@@ -16,6 +17,7 @@ export type StepObservation =
       readonly mechanism: "playwright" | "cdp" | "webdriver" | "bidi"
       readonly probe?: number
       readonly changed?: boolean
+      readonly visual?: VisualReceipt
     }
   | { readonly mode: "fixture"; readonly mechanism: "fixture" }
   | { readonly mode: "blocked" }

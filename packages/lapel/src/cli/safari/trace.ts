@@ -64,6 +64,7 @@ export function safariTraces() {
   })
   return {
     nonce: `${server.port}:${Buffer.from(secret).toString("base64")}`,
+    clearRuns: buffer.clearRuns,
     expectWorker(revision: string | null) {
       expectedWorker = revision
       observedWorker = false

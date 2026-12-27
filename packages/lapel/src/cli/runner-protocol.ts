@@ -2,11 +2,13 @@ import { isDeepStrictEqual } from "node:util"
 import { Result, Schema, SemVer } from "effect"
 import { BrowserOperation } from "../testing/protocol.ts"
 import { needsNative, toolbarUnavailable } from "./browser-driver.ts"
+import { validFailures } from "./failure.ts"
 import { installationResources, validInstallation } from "./installed-proof.ts"
 import { expected, validObservation } from "./observations.ts"
 import { appliesTo, TargetName, type TestRef } from "./protocol.ts"
 import { TestReceipt } from "./tests.ts"
 import { Revision } from "./trace-protocol.ts"
+import { collectVisuals } from "./visual.ts"
 
 function increasing(values: readonly number[]) {
   return values.every((value, index) => value > (values[index - 1] ?? -1))
@@ -197,7 +199,8 @@ function validGroup(
   if (
     failedCases.length !== failed ||
     !increasing(failedCases) ||
-    failedCases.some((n) => n > attempted)
+    failedCases.some((n) => n > attempted) ||
+    !validFailures(receipt, tests, browser.target)
   )
     return false
   if (fixture && !blocked)
@@ -254,6 +257,7 @@ export function decodeRunnerReply(
     !supported(browser)
   )
     return invalid()
+  collectVisuals(receipts)
   const groups = groupTests(tests)
   if (job.selection.length !== tests.length || receipts.length !== groups.size) return invalid()
   const resources = installationResources(nodes)

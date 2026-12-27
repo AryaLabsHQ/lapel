@@ -7,12 +7,21 @@ import type { TargetName } from "../target.ts"
 import { BrowserStep } from "../testing/protocol.ts"
 import { ToolbarFixture, testLayers } from "../testing.ts"
 import type { BrowserSession, Menus, StepObservation } from "./browser-driver.ts"
+import {
+  browserFailure,
+  CaseFailure,
+  CaseResult,
+  caseFailures,
+  type FailureDetail,
+} from "./failure.ts"
 import { installationResources, validInstallation } from "./installed-proof.ts"
+import { controlObserver } from "./journey.ts"
 import { Observation, validObservation } from "./observations.ts"
 import { Diagnostic, InstallationFailure, matchesId, TestRef } from "./protocol.ts"
 import type { Catalog } from "./report.ts"
 import { safariFixture } from "./safari/fixture.ts"
 import { clipboard, runFixture } from "./test-chrome.ts"
+import { collectVisuals } from "./visual.ts"
 
 const Layer = Schema.Literals(testLayers)
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -32,6 +41,7 @@ export const TestReceipt = Schema.Struct({
   passed: Count,
   failed: Count,
   failedCases: Schema.Array(Schema.Int.check(Schema.isGreaterThan(0))),
+  failures: Schema.optionalKey(Schema.Array(CaseFailure)),
   stale: Schema.Boolean,
   scenarios: Schema.optionalKey(Schema.Array(ScenarioResult)),
   clipboard: Schema.optionalKey(Schema.Literals(["fixture", "system"])),
@@ -185,11 +195,39 @@ export function receipt(selection: Selection, results: readonly boolean[]): Test
   }
 }
 
+const decodeResults = Schema.decodeUnknownOption(Schema.Array(CaseResult), {
+  onExcessProperty: "error",
+})
+
+export function caseResults(message: unknown): readonly CaseResult[] {
+  const decoded = decodeResults(message)
+  if (decoded._tag === "None") throw invalidCatalog()
+  return decoded.value
+}
+
+export function caseReceipt(
+  selection: Selection,
+  results: readonly CaseResult[],
+  refs = selection.tests?.filter(
+    (test) => test.id === selection.id && test.layer === selection.layer,
+  ),
+): TestReceipt {
+  const group = receipt(
+    selection,
+    results.map((item) => item === true),
+  )
+  if (refs && refs.length !== results.length) throw invalidCatalog()
+  if (!group.failed || !refs) return group
+  const target = selection.target ?? selection.session?.target ?? "chrome"
+  return { ...group, failures: caseFailures(results, refs, target) }
+}
+
 function observed(
   step: BrowserStep,
   result: Exclude<StepObservation, { mode: "blocked" }>,
   session: BrowserSession,
   installed: boolean,
+  control: ReturnType<typeof controlObserver>,
 ): typeof Observation.Type {
   const { op } = step
   const { mode, mechanism } = result
@@ -201,6 +239,8 @@ function observed(
     ...((step.op === "page.expectAction" || step.op === "popup.expectAction") && {
       reply: "error" in step ? ("failure" as const) : ("success" as const),
     }),
+    ...((step.op === "popup.control" || step.op === "page.control") && control(step)),
+    ...(result.mode === "browser" && result.visual && { visual: result.visual }),
     ...(result.mode === "browser" && result.probe !== undefined && { probe: result.probe }),
     ...(result.mode === "browser" && result.changed !== undefined && { changed: result.changed }),
   }
@@ -230,7 +270,7 @@ async function runScenario(
   selection: Selection,
   session: BrowserSession,
   ref: TestRef,
-): Promise<typeof ScenarioResult.Type> {
+): Promise<typeof ScenarioResult.Type & { readonly failure?: FailureDetail }> {
   const { needsNative } = await import("./browser-driver.ts")
   const { name, uses } = ref
   if (!name || !uses) throw invalidCatalog()
@@ -245,7 +285,8 @@ async function runScenario(
     return { name, status: "blocked", steps, failedStep: "display" }
   let failedStep: string | undefined
   let blocked = false
-  const detail: { previousSha256?: string } = {}
+  const detail: { previousSha256?: string; failure?: FailureDetail } = {}
+  const control = controlObserver()
   const timeout = () =>
     Math.min(installed ? 90_000 : 30_000, Math.floor((deadline ?? Infinity) - performance.now()))
   try {
@@ -289,20 +330,36 @@ async function runScenario(
               blocked = true
               return false
             }
-            steps.push(observed(step, result, session, installed))
+            const observation = observed(step, result, session, installed, control)
+            steps.push(observation)
+            if (observation.visual?.matched === false) {
+              // Retain the verified pixel counts without granting proof to a failed step.
+              detail.failure = {
+                ...browserFailure(step, undefined, steps.length),
+                category: "mismatch",
+              }
+              return false
+            }
             if (step.op === "extension.installPrevious" && ref.installation?.previous)
               detail.previousSha256 = ref.installation.previous.sha256
             failedStep = undefined
             return true
-          } catch {
+          } catch (error) {
+            detail.failure = browserFailure(step, error, steps.length + 1)
             return false
           }
         },
       },
     )
-    const [ok] = Schema.decodeUnknownSync(Schema.Tuple([Schema.Boolean]))(result)
+    const results = caseResults(result)
+    const [outcome] = results
+    if (!outcome || results.length !== 1) throw invalidCatalog()
+    if (outcome !== true)
+      detail.failure = detail.failure
+        ? { ...detail.failure, ...(outcome.line && { line: outcome.line }) }
+        : outcome
     if (blocked && failedStep) return { name, status: "blocked", steps, failedStep, ...detail }
-    if (!ok || failedStep)
+    if (outcome !== true || failedStep)
       return { name, status: "failed", steps, failedStep: failedStep ?? "effect", ...detail }
     if (installed) {
       const scenario = { name, status: "passed", steps, ...detail } as const
@@ -356,15 +413,23 @@ async function browserTests(selection: Selection): Promise<TestReceipt> {
   )
   if (!refs?.length) return receipt(selection, [])
   if (session) {
-    const scenarios = []
-    for (const ref of refs) scenarios.push(await runScenario(selection, session, ref))
-    return {
-      ...receipt(
-        selection,
-        scenarios.map((test) => test.status === "passed"),
-      ),
-      scenarios,
+    const scenarios: (typeof ScenarioResult.Type)[] = []
+    const results: CaseResult[] = []
+    for (const ref of refs) {
+      const { failure, ...scenario } = await runScenario(selection, session, ref)
+      scenarios.push(scenario)
+      if (scenario.status === "passed") results.push(true)
+      else if (scenario.status === "blocked") results.push({ category: "blocked" })
+      else
+        results.push(
+          failure ?? {
+            category: scenario.failedStep === "assertion" ? "assertion" : "browser",
+          },
+        )
     }
+    const group = { ...caseReceipt(selection, results, refs), scenarios }
+    collectVisuals([group])
+    return group
   }
   // The standalone browser layer must not reuse or instrument a dev session.
   using tmp = mkdtempDisposableSync(join(tmpdir(), "lapel-test-"))
@@ -415,10 +480,7 @@ export async function runTests(selection: Selection): Promise<TestReceipt> {
     const { requestChrome } = await import("./dev/client.ts")
     return requestChrome(entry, revision, id, selection.target, layer)
   }
-  const results = Schema.decodeUnknownSync(Schema.Array(Schema.Boolean))(
-    await catalog(entry, selection),
-  )
-  return receipt(selection, results)
+  return caseReceipt(selection, caseResults(await catalog(entry, selection)))
 }
 
 export async function runChrome({
@@ -458,9 +520,9 @@ export async function runFixtures(
     )
   }
   return {
-    ...receipt(
+    ...caseReceipt(
       selection,
-      results.map((result) => result?.passed === true),
+      results.map((result) => (result?.passed === true ? true : { category: "fixture" })),
     ),
     stale: results.some((result) => result?.stale),
     clipboard,

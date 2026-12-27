@@ -10,6 +10,8 @@ interface Entry {
   readonly symbol: SymbolName
   readonly source: string
   readonly signature: string
+  readonly methods?: readonly string[]
+  readonly receiver?: "Browser.Popup"
   readonly related: readonly SymbolName[]
   readonly commonErrors: readonly string[]
   readonly module: string
@@ -43,6 +45,7 @@ function describe(
   catalog.push({
     symbol,
     ...signatures[symbol],
+    ...(symbol.startsWith("Panel.") && { receiver: "Browser.Popup" as const }),
     module,
     hosts,
     permissions,
@@ -131,6 +134,8 @@ describe(
     "Chrome.Overlay",
     "Browser.Popup",
     "Browser.Storage.record",
+    "Browser.Storage.persistent",
+    "Panel.query",
     "Chrome.Target",
   ],
   [
@@ -268,7 +273,7 @@ describe(
     "Build commands with the same overlay declaration. Use Chrome.ContentScript for worker-addressable actions.",
     "Use a custom element name such as notes-overlay for mount.host and pass CSS text in mount.styles.",
   ],
-  ["BrowserTest.scriptHost", "BrowserTest.Page", "BrowserTest.scenario"],
+  ["BrowserTest.scriptHost", "BrowserTest.Page", "BrowserTest.Network", "BrowserTest.scenario"],
 )
 describe(
   "@lapeljs/core/chrome",
@@ -439,6 +444,10 @@ describe(
   "Declare one toolbar popup. Default-export Panel.implement with Panel.commands(message, table, { onDefect }) for Effect UI, or Panel.mount(root => setup) for a custom tree managed by a scoped Effect.",
   'Browser.Popup("Panel", { entry: "./src/Panel.ts", title: "Notes" })',
   [
+    "Panel.commands",
+    "Panel.command",
+    "Panel.query",
+    "Panel.mutation",
     "Browser.closePopup",
     "Browser.openShortcuts",
     "Browser.ContentScript",
@@ -449,7 +458,84 @@ describe(
     "Only one popup can own the toolbar action.",
     "The component and its commands must share a message schema.",
   ],
-  ["Test.story", "Test.scene", "BrowserTest.popup", "Test.toolbar", "BrowserTest.scenario"],
+  [
+    "Test.story",
+    "Test.scene",
+    "BrowserTest.popup",
+    "Test.toolbar",
+    "BrowserTest.scenario",
+    "BrowserTest.Popup",
+  ],
+)
+describe(
+  browser,
+  "Panel.commands",
+  popup,
+  [],
+  "Call commands on the result of Browser.Popup. Pass the returned table to Panel.implement and dispatch Commands.Save.make({ enabled: true }) from the component. Each entry may declare its own uses, args and run, or use Panel.command or Panel.mutation.",
+  `Panel.commands(Message, {
+  Read: Panel.command(Page.Read, {
+    onSuccess: title => Message.Loaded({ title }),
+    onFailure: () => Message.Failed()
+  }),
+  Save: Panel.mutation(Settings.SetEnabled, {
+    invalidates: [Enabled],
+    onSuccess: () => Message.Ready(),
+    onFailure: () => Message.Failed()
+  })
+}, { queries: [Enabled], onDefect: () => Message.Failed() })`,
+  ["Browser.Popup", "Panel.command", "Panel.query", "Panel.mutation"],
+  [
+    "Use the same popup declaration, message schema and query instances throughout. Query and command names must be distinct.",
+  ],
+  ["BrowserTest.popup", "BrowserTest.Popup"],
+)
+describe(
+  browser,
+  "Panel.command",
+  popup,
+  [],
+  "In the command table of a Browser.Popup, map one content or worker action to UI messages. Both callbacks receive the original decoded arguments after the result or error. Use mode to choose concurrent, switch or queue.",
+  `Panel.command(Page.Read, {
+  onSuccess: title => Message.Loaded({ title }),
+  onFailure: () => Message.Failed()
+})`,
+  ["Browser.Popup", "Panel.commands", "Action.make", "Panel.mutation"],
+  [
+    "Use a struct or void payload. Handle transport errors and action defects alongside declared errors. Worker actions must allow this popup in from.",
+  ],
+  ["BrowserTest.action", "BrowserTest.popup", "BrowserTest.Popup"],
+)
+describe(
+  browser,
+  "Panel.query",
+  popup,
+  [],
+  "Bind a read-only worker action on a Browser.Popup. Add the resulting Enabled service to Panel.commands using queries: [Enabled]. Watch it in the component’s queries with { query: Enabled, args: () => ({}) }. Dispatch Enabled.refresh() for an explicit refresh.",
+  'Panel.query("Enabled", Settings.GetEnabled, { poll: { initial: "2 seconds", max: "30 seconds" } })',
+  ["Browser.Popup", "Panel.commands", "Panel.mutation", "Chrome.Worker"],
+  [
+    "Allow this popup in the worker action’s from list. Polling backs off on failure or when healthy returns false. Use redact: true to wrap successful values in Redacted.",
+    'To prove this query, include Enabled in covers and check an exact change around yield* popup.button("Refresh").press("Enter", { command: Enabled }). A save that invalidates Enabled proves only the save.',
+  ],
+  ["BrowserTest.worker", "BrowserTest.popup", "BrowserTest.Popup"],
+)
+describe(
+  browser,
+  "Panel.mutation",
+  popup,
+  [],
+  "In a Browser.Popup command table, run a worker write once and refresh the listed queries before delivering the result message. Set afterRefetch to bound the wait.",
+  `Panel.mutation(Settings.SetEnabled, {
+  invalidates: [Enabled],
+  onSuccess: () => Message.Ready(),
+  onFailure: () => Message.Failed()
+})`,
+  ["Browser.Popup", "Panel.commands", "Panel.command", "Panel.query"],
+  [
+    "List every invalidated query in this table’s queries option. A lost reply can follow a successful write. Check the resulting state before deciding whether to retry.",
+  ],
+  ["BrowserTest.worker", "BrowserTest.popup", "BrowserTest.Popup"],
 )
 describe(
   browser,
@@ -458,7 +544,7 @@ describe(
   ["storage"],
   "Read and write versioned, schema-checked values. Only reachable reads and writes require storage.",
   'Browser.Storage("lastTitle", { version: 1, schema: Schema.String })',
-  ["Binding.make", "Browser.Storage.record"],
+  ["Binding.make", "Browser.Storage.record", "Browser.Storage.persistent"],
   [
     "Use a positive integer version. Missing records and unsupported versions are typed StorageError failures.",
   ],
@@ -471,12 +557,35 @@ describe(
   ["storage"],
   "Read existing local keys as a group. Each field is Present with a decoded value, Missing or Malformed. Write a patch to update just the supplied fields without a version wrapper.",
   'Browser.Storage.record("Preferences", { area: "local", fields: { enabled: Schema.Boolean, size: Schema.NumberFromString } })',
-  ["Browser.Storage", "Binding.make", "Chrome.Worker"],
+  ["Browser.Storage", "Browser.Storage.persistent", "Binding.make", "Chrome.Worker"],
   [
     "Field names are the physical keys. Do not reuse a key in another record or versioned store.",
     "A failed browser read raises StorageError. Check each field’s _tag before using its value.",
   ],
   ["BrowserTest.storageRecord", "BrowserTest.Storage"],
+)
+describe(
+  browser,
+  "Browser.Storage.persistent",
+  ["worker"],
+  ["storage"],
+  "Create one cell in a worker layer using resolved Preferences.read and Preferences.write bindings. current() is synchronous. Yield restore before editing, then call change(patch) and yield save(). To publish a patch only after a successful write, yield save(patch).",
+  `({ read, write }: {
+  read: Effect.Success<typeof Preferences.read>
+  write: Effect.Success<typeof Preferences.write>
+}) => Browser.Storage.persistent({
+  cold: { enabled: false },
+  read: read().pipe(Effect.map(({ enabled }) => ({
+    enabled: enabled._tag === "Present" && enabled.value
+  }))),
+  write: snapshot => write(snapshot)
+})`,
+  ["Browser.Storage.record", "Browser.Storage", "Chrome.Worker"],
+  [
+    "Before restore succeeds, change ignores edits and save returns false. Inspect committed(), dirty() and saveFailed() after a failed write.",
+    "Storage permission comes from the supplied bindings. Use a single writer and opt into retryIdempotentWrite only for safe replacements with a finite retry policy.",
+  ],
+  ["Test.worker", "BrowserTest.workerHost", "BrowserTest.Storage", "BrowserTest.Background"],
 )
 describe(
   browser,
@@ -693,7 +802,7 @@ describe(
   [],
   "Register a rendered view test using HtmlScene from effect/ui/html/testing.",
   'Test.scene("Panel/Copy", import.meta.url, scene)',
-  ["Test.story", "Test.play"],
+  ["Test.story", "Test.play", "Test.expectChecked"],
   ["Register a scoped Effect with a local source URL."],
 )
 describe(
@@ -722,7 +831,7 @@ describe(
     "BrowserTest.scenario",
   ],
   [
-    "The worker layer runs locally. For an installed case that covers this action, use lapel test --target chrome --id Capture/GetSource --layer browser in the offline container.",
+    "The worker layer runs locally. For an installed case that covers this action, use bun lapel test --target chrome --id Capture/GetSource --layer browser --offline --json.",
   ],
 )
 describe(
@@ -748,6 +857,51 @@ describe(
   ["The active development session must have loaded the current revision."],
 )
 
+describe(
+  "@lapeljs/core/testing",
+  "Test.expectChecked",
+  ["test"],
+  [],
+  "Filter an Effect UI testing Locator by the rendered checked property. Pass the resulting locator to scene.expect(...).toExist().",
+  'Test.expectChecked(Locator.attr("id", "enabled"), false)',
+  ["Test.scene", "Test.play", "BrowserTest.Popup"],
+  [
+    "Import Locator from effect/ui/testing. An absent property does not match false. For installed controls, call expectChecked on the locator itself.",
+  ],
+)
+describe(
+  "@lapeljs/core/testing",
+  "Test.Fixture.compose",
+  ["test"],
+  [],
+  "Combine offline setup fragments. Pass fixture.installation to the scenario and yield* fixture.setup(api) once at the start. Supply extension, network and storage only as needed. Setup installs a previous package when declared, sets service routes, then seeds raw storage. The scenario controls when to upgrade.",
+  `Test.Fixture.compose(
+  { origins: ["https://example.test"], storage: { enabled: false } },
+  { services: [{ method: "GET", url: "https://example.test/status", json: { ready: true } }] }
+)`,
+  [
+    "Test.Fixture.Network",
+    "BrowserTest.Network",
+    "BrowserTest.Storage",
+    "BrowserTest.Extension",
+    "BrowserTest.Popup",
+    "BrowserTest.scenario",
+  ],
+  [
+    "Declare every service origin. Duplicate storage keys, method and URL pairs, or previous packages are errors. Use network.service during a run to replace a route.",
+  ],
+)
+describe(
+  "@lapeljs/core/testing",
+  "Test.Fixture.Network",
+  ["test"],
+  [],
+  "Request the same installed service as BrowserTest.Network. Pass network to a composed fixture’s setup.",
+  "{ network: Test.Fixture.Network }",
+  ["Test.Fixture.compose", "BrowserTest.Network"],
+  ["Only offline Chrome scenarios support service routes."],
+)
+
 const services = [
   [
     "BrowserTest.Page",
@@ -761,15 +915,50 @@ const services = [
     const doc = yield* page.open({
       url: "https://example.test/article",
       html: "<article>Notes</article>",
+      viewport: { width: 800, height: 480 },
+      media: { reducedMotion: "reduce" },
       responses: [{ url: "https://example.test/items", json: [{ id: 1 }] }]
     })
     yield* doc.expectScript(Reader)
     yield* doc.expectAction(Reader, Capture.GetSource, { success: "https://example.test" })
+    const next = yield* doc.history({ kind: "pushState", url: "https://example.test/next" })
+    yield* next.permission({ name: "notifications", state: "denied" })
+    yield* next.fetch("https://example.test/items")
   })
 })`,
-    "Open a local HTML fixture and select text, click or check elements. For offline Chrome installs, open and navigate require an exact URL on a declared origin. Supply distinct same-origin JSON responses for fixture GET requests. Pair expectScript with an outcome in that document.",
-    "Navigation and upgrade invalidate document handles. Use open for the first page after installation or replacement. expectAction sends a separate worker request and checks an exact success or declared error. It cannot prove the script called the worker automatically.",
-    ["Chrome.ContentScript", "Chrome.Worker", "BrowserTest.Extension"],
+    "Open local HTML. Offline Chrome requires exact URLs on declared origins. Supply same-origin GET responses, viewport, media, time or a decoy tab on open. Use the returned doc for controls and doc.overlay(hostSelector) for a closed shadow root. See BrowserTest.Network for an overlay example. Pair expectScript with an outcome in that document.",
+    "Use open after installation or replacement. Use the new handle returned by navigate or doc.history after navigation. expectActive requires visibility of the tab URL. permission changes the HTTPS fixture origin’s notification permission. expectAction sends a separate worker request and checks an exact success or declared error. It cannot prove the script called the worker automatically.",
+    [
+      "Chrome.ContentScript",
+      "Chrome.Overlay",
+      "Chrome.Worker",
+      "BrowserTest.Extension",
+      "BrowserTest.Network",
+      "BrowserTest.Popup",
+    ],
+  ],
+  [
+    "BrowserTest.Network",
+    `BrowserTest.scenario("OverlayStatus", {
+  target: Overlay,
+  covers: [commands.Start],
+  source: import.meta.url,
+  installation: { network: "offline", origins: ["https://example.test"] },
+  uses: { page: BrowserTest.Page, network: BrowserTest.Network },
+  run: ({ page, network }) => Effect.gen(function* () {
+    yield* network.service({ method: "GET", url: "https://example.test/status", json: { ready: true } })
+    const doc = yield* page.open({ url: "https://example.test/article", html: "<article>Notes</article>" })
+    yield* doc.expectScript(Overlay)
+    const overlay = doc.overlay("notes-overlay")
+    const status = overlay.locator("output")
+    yield* status.expectText("Idle")
+    yield* overlay.button("Start").click({ command: commands.Start })
+    yield* status.expectText("Ready")
+  })
+})`,
+    "In offline Chrome, set or replace an exact method and URL for extension fetch or XHR from a worker or extension document. Supply json with optional status, unavailable: true for a connection failure, or stall: true to hold a worker request. Check the held request with network.expectPending({ method, url }). Replacing the route aborts it. For page requests use page.open responses.",
+    "Use a declared origin and supply the extension’s normal host permissions. A route alone does not prove a request. Check a resulting change. For a covered overlay command, call expectScript first and scope the input to the closed shadow host.",
+    ["Test.Fixture.compose", "Test.Fixture.Network", "BrowserTest.Page", "Chrome.Overlay"],
   ],
   [
     "BrowserTest.Extension",
@@ -796,7 +985,7 @@ const services = [
     yield* doc.expectAction(Reader, Capture.GetSource, { success: "https://example.test" })
   })
 })`,
-    "Test a Chrome upgrade in a disposable Linux Docker container with --network none. Set reviewedSha256 to the trusted ZIP’s 64-digit lowercase hex digest and LAPEL_PREVIOUS_ZIP to its path on the runner. Call installPrevious first, replace the unpacked extension in place with upgrade, then check expectSameId. Omit previous and these steps for a fresh install.",
+    "Test a Chrome upgrade in a disposable Linux Docker container with --network none. Set reviewedSha256 to the trusted ZIP’s 64-digit lowercase hex digest and run bun lapel verify --target chrome --offline --previous-zip ./previous.zip --json. The host sets LAPEL_PREVIOUS_ZIP inside the runner. Call installPrevious first, replace the unpacked extension in place with upgrade, then check expectSameId. Omit previous and these steps for a fresh install.",
     "Both builds in this example need storage access. Only observations on the current build count toward verification. The driver checks a local replacement, outside the Chrome Web Store update process.",
     ["BrowserTest.Storage", "BrowserTest.Page", "BrowserTest.Background"],
   ],
@@ -814,10 +1003,31 @@ const services = [
   ],
   [
     "BrowserTest.Popup",
-    "{ popup: BrowserTest.Popup }",
-    "Open the toolbar popup, click a control, check text and close the popup. In an installed Chrome case, open a fixture page first. Use popup.expectAction(action, { payload, success }) for an exact reply or { payload, error } for a declared failure. A defect or lost reply fails either assertion.",
-    "A direct action call sends a separate request. It cannot establish that a click sent the request. Close the popup before upgrading or terminating the worker.",
-    ["BrowserTest.Extension", "BrowserTest.Page"],
+    `BrowserTest.scenario("Enable", {
+  target: Panel,
+  covers: [Commands.Save],
+  source: import.meta.url,
+  installation: fixture.installation,
+  uses: { page: BrowserTest.Page, popup: BrowserTest.Popup, network: BrowserTest.Network, storage: BrowserTest.Storage },
+  run: ({ page, popup, network, storage }) => Effect.gen(function* () {
+    yield* fixture.setup({ network, storage })
+    yield* page.open({ url: "https://example.test/article", html: "<article>Notes</article>" })
+    yield* popup.open(Panel)
+    const toggle = popup.switch("Enabled")
+    yield* toggle.expectChecked(false)
+    yield* toggle.click({ command: Commands.Save })
+    yield* toggle.expectChecked()
+    yield* popup.expectNoOverflow()
+    yield* popup.screenshot("enabled")
+    yield* popup.preview({ width: 320, height: 420, reducedMotion: true })
+    yield* popup.expectNoLoopingAnimations()
+    yield* popup.endPreview()
+    yield* popup.close()
+  })
+})`,
+    "Use fixture from Test.Fixture.compose and Commands from Panel.commands. Open the fixture page before the installed toolbar. Locate a single control by role and name or CSS. Preview opens a separate document for layout checks. End it to return to the toolbar. Use screenshot for a measurement and expectScreenshot for a comparison against a reviewed PNG.",
+    "Preview and screenshots cannot prove a toolbar command. Use the real toolbar and check a change. popup.expectAction sends a separate request for an exact success or declared error. Close the popup before upgrading or terminating the worker.",
+    ["BrowserTest.Extension", "BrowserTest.Page", "Test.Fixture.compose", "Panel.commands"],
   ],
   [
     "BrowserTest.Clipboard",
@@ -828,7 +1038,7 @@ const services = [
   [
     "BrowserTest.Storage",
     "{ storage: BrowserTest.Storage }",
-    "Compare versioned values with expect or selected primitive fields with expectFields. In installed Chrome cases, seed raw JSON and use expectRaw(key, path, expected) for an exact match. Use [] for the whole value. A checkpoint requires every named key and returns a handle local to the case.",
+    "Compare versioned values with expect or selected primitive fields with expectFields. In installed Chrome cases, seed raw JSON. Use expectRaw(key, path, expected) for an exact match, [] for the whole value, expectAll for the entire storage area or expectAbsent for a missing key. A checkpoint requires every named key and returns a handle local to the case.",
     "expectUnchanged checks whole values and observed writes, with an optional wait of up to five seconds. A change reversed while the observer is detached during replacement can escape detection.",
     ["BrowserTest.Extension", "Browser.Storage.record"],
   ],
@@ -859,11 +1069,14 @@ describe(
   [],
   "Register a scoped Effect in lapel.tests.ts. For a standard scenario, target a command, context menu or popup. For a Chrome-only installation, target a worker, automatic script or popup. See BrowserTest.Page for a fresh install and BrowserTest.Extension for an upgrade.",
   'BrowserTest.scenario("CopyTitle", { target: Shortcut, source: import.meta.url, uses: { page: BrowserTest.Page, keyboard: BrowserTest.Keyboard, clipboard: BrowserTest.Clipboard }, run: ({ page, keyboard, clipboard }) => Effect.gen(function* () { yield* page.open({ html: "<title>Notes</title>" }); yield* keyboard.press(Shortcut); yield* clipboard.expectText("Notes") }) })',
-  services.map(([symbol]) => symbol),
+  [...services.map(([symbol]) => symbol), "Test.Fixture.compose"],
   [
     "Choose a unique name per target. Standard keyboard, menu and clipboard checks require an isolated display and cannot run in installation scenarios.",
-    'Installed cases require installation: { network: "offline", origins: ["https://example.test"] } and a disposable Linux Docker container with --network none. Use exact origins without paths.',
-    "Use covers: [Capture.GetSource] to select the case with lapel test --target chrome --id Capture/GetSource --layer browser. Verification requires an observed result on the current build for the target and every covered resource or action.",
+    "For a failed step, inspect failures in the receipt. Use the case, stepIndex and control to find the operation in the registered file. Check any measurements, then follow rerun with the same fixture inputs.",
+    'Use installation: { network: "offline", origins: ["https://example.test"] } and BrowserTest.Page. Run bun lapel verify --target chrome --offline --json for an isolated Docker runner with --network none.',
+    "List UI commands in covers. Name each on a locator click or Enter or Space press, then check a changed exact value on the same locator and property or a new storage match. A command label associates the input with an outcome without observing internal dispatch.",
+    'Use synthetic data for screenshots. Pass --artifacts ./captures to save PNGs in an empty directory. Add --baselines ./approved for yield* popup.expectScreenshot("enabled"). Comparisons are exact unless threshold or maxDiffPixels is set.',
+    "Use covers: [Capture.GetSource] to include this group in bun lapel test --target chrome --id Capture/GetSource --layer browser --offline --json. Verification requires an observed result on the current build for the target and every covered resource or action.",
   ],
 )
 
@@ -872,7 +1085,10 @@ catalog.sort((a, b) => (a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0))
 export function api(symbol?: string) {
   const release = { package: name, version, effectVersion }
   if (symbol === undefined) return { ...release, symbols: catalog }
-  const canonical = symbol.replace(/^Chrome(Test)?\./, "Browser$1.")
+  const canonical = symbol
+    .replace(/^Chrome(Test)?\./, "Browser$1.")
+    .replace(/^Fixture\./, "Test.Fixture.")
+    .replace(/^Storage\./, "Browser.Storage.")
   const selected =
     catalog.find((item) => item.symbol === symbol) ??
     catalog.find((item) => item.symbol === canonical)

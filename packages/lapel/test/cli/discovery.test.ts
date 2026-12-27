@@ -17,6 +17,8 @@ import { version } from "../../package.json" with { type: "json" }
 import { Inspection } from "../../src/cli/check.ts"
 import signatures from "../../src/cli/discovery/signatures.json" with { type: "json" }
 import { api, inspect } from "../../src/cli/discovery.ts"
+import { commandJourney, controlObserver } from "../../src/cli/journey.ts"
+import { cdp } from "../../src/cli/observations.ts"
 import { Diagnostic } from "../../src/cli/protocol.ts"
 import type { Plan } from "../../src/plan.ts"
 import type { BrowserStep } from "../../src/testing/protocol.ts"
@@ -133,6 +135,63 @@ test("api connects Chrome entry points to their permissions, hosts and local tes
   expect(api("BrowserTest.worker")).toMatchObject({ module: "@lapeljs/core/browser/testing" })
 })
 
+test("api connects popup actions, offline fixtures and installed controls", () => {
+  for (const symbol of ["Panel.command", "Panel.query", "Panel.mutation"])
+    expect(api(symbol)).toMatchObject({
+      receiver: "Browser.Popup",
+      hosts: ["popup"],
+      related: expect.arrayContaining(["Panel.commands"]),
+      testTools: expect.arrayContaining(["BrowserTest.Popup"]),
+    })
+  expect(api("Storage.persistent")).toEqual(api("Browser.Storage.persistent"))
+  expect(api("Fixture.compose")).toEqual(api("Test.Fixture.compose"))
+  expect(api("Fixture.Network")).toEqual(api("Test.Fixture.Network"))
+  expect(api("Test.Fixture.compose")).toMatchObject({
+    related: expect.arrayContaining(["BrowserTest.Network", "BrowserTest.Popup"]),
+  })
+  expect(run(["api", "BrowserTest.Popup"])).toMatchObject({
+    methods: expect.arrayContaining([
+      "popup.switch(name: string, options?: Match)",
+      "popup.locator(...).expectChecked(value?: boolean)",
+      "popup.expectScreenshot(name: string, options?: Compare)",
+    ]),
+  })
+  expect(api("BrowserTest.Page")).toMatchObject({
+    methods: expect.arrayContaining(["doc.overlay(host: string)", "doc.expectActive()"]),
+  })
+  expect(api("BrowserTest.Network")).toMatchObject({
+    methods: expect.arrayContaining([expect.stringContaining("network.expectPending(")]),
+  })
+})
+
+function scenarioDeclarations(example: (symbol: string) => string | undefined) {
+  return `
+    import { Action } from "@lapeljs/core"
+    import * as Browser from "@lapeljs/core/browser"
+    import * as Chrome from "@lapeljs/core/chrome"
+    import * as BrowserTest from "@lapeljs/core/browser/testing"
+    import * as Test from "@lapeljs/core/testing"
+    import { Effect, Schema } from "effect"
+    import { UiSchema } from "effect/ui"
+    const Page = ${example("Browser.ContentScript")}
+    const Panel = ${example("Browser.Popup")}
+    const Reader = ${example("Chrome.ContentScript")}
+    const Capture = ${example("Chrome.Worker")}
+    const Overlay = ${example("Chrome.Overlay")}
+    const Message = UiSchema.TaggedEnum({ Ready: {}, Failed: {}, Loaded: { title: Schema.String } })
+    const commands = Overlay.commands(Message, {
+      Start: { uses: {}, run: () => Effect.succeed(Message.Ready()) }
+    }, { onDefect: () => Message.Failed() })
+    const Settings = Chrome.Worker("Settings", { entry: "./settings.ts", actions: {
+      GetEnabled: Action.make({ from: [Panel], success: Schema.Boolean }),
+      SetEnabled: Action.make({ from: [Panel], payload: Schema.Struct({ enabled: Schema.Boolean }) })
+    } })
+    const Enabled = ${example("Panel.query")}
+    const Commands = ${example("Panel.commands")}
+    const fixture = ${example("Test.Fixture.compose")}
+  `
+}
+
 test("the CLI’s installed examples register and issue the documented checks in order", async () => {
   const catalog = api()
   if (!("symbols" in catalog)) throw new Error("Missing catalog")
@@ -156,15 +215,10 @@ test("the CLI’s installed examples register and issue the documented checks in
   writeFileSync(
     file,
     `
-    import { Action } from "@lapeljs/core"
-    import * as Browser from "@lapeljs/core/browser"
-    import * as Chrome from "@lapeljs/core/chrome"
-    import * as BrowserTest from "@lapeljs/core/browser/testing"
-    import { Effect, Schema } from "effect"
+    ${scenarioDeclarations(example)}
     const reviewedSha256 = "${pin}"
-    const Panel = ${example("Browser.Popup")}
-    const Reader = ${example("Chrome.ContentScript")}
-    const Capture = ${example("Chrome.Worker")}
+    export const popup = ${example("BrowserTest.Popup")}
+    export const overlay = ${example("BrowserTest.Network")}
     export const fresh = ${example("BrowserTest.Page")}
     export const upgrade = ${upgrade.example}
   `,
@@ -192,6 +246,8 @@ test("the CLI’s installed examples register and issue the documented checks in
     op: "page.open",
     url: "https://example.test/article",
     responses: [{ url: "https://example.test/items", json: [{ id: 1 }] }],
+    viewport: { width: 800, height: 480 },
+    media: { reducedMotion: "reduce" },
   })
   expect(fresh.slice(1)).toEqual([
     { op: "page.expectScript", script: "Reader" },
@@ -202,7 +258,43 @@ test("the CLI’s installed examples register and issue the documented checks in
       payload: null,
       success: "https://example.test",
     },
+    { op: "page.history", kind: "pushState", url: "https://example.test/next" },
+    { op: "page.permission", permission: { name: "notifications", state: "denied" } },
+    { op: "page.fetch", url: "https://example.test/items" },
   ])
+  // Use the grading path too. Matching an expected label on a different locator must not count.
+  function interaction(steps: BrowserStep[], id: string) {
+    const observe = controlObserver()
+    const controls = steps
+      .filter((step) => step.op === "popup.control" || step.op === "page.control")
+      .map((step) => ({ ...cdp, op: step.op, ...observe(step) }))
+    return commandJourney(id, controls)
+  }
+  expect(cases.popup.covers).toEqual(["Panel/Save"])
+  const popup = await steps(cases.popup)
+  expect(popup.slice(0, 2)).toMatchObject([
+    { op: "fixture.service", route: { method: "GET", url: "https://example.test/status" } },
+    { op: "storage.seed", values: { enabled: false } },
+  ])
+  expect(interaction(popup, "Panel/Save")).toMatchObject({
+    input: "click",
+    outcome: "popup.control",
+    assertion: "expectChecked",
+  })
+  expect(popup.slice(-5)).toMatchObject([
+    { control: { kind: "screenshot", name: "enabled" } },
+    { control: { kind: "preview", width: 320, height: 420 } },
+    { control: { kind: "expectNoLoopingAnimations" } },
+    { control: { kind: "endPreview" } },
+    { op: "popup.close" },
+  ])
+  expect(cases.overlay.covers).toEqual(["Overlay/Start"])
+  const overlay = await steps(cases.overlay)
+  expect(interaction(overlay, "Overlay/Start")).toMatchObject({
+    input: "click",
+    outcome: "page.control",
+    assertion: "expectText",
+  })
   expect(cases.upgrade.installation.previous).toEqual({ sha256: pin })
   const replacement = await steps(cases.upgrade)
   expect(replacement.map(({ op }) => op)).toEqual([
@@ -226,35 +318,41 @@ test("installed TypeScript signatures and examples agree with the public API", a
   if (!("symbols" in catalog)) throw new Error("Missing catalog")
   const symbols = catalog.symbols
   const example = (id: string) => symbols.find((row) => row.symbol === id)?.example
+  // Inspect the actual scenario receivers. The service exports themselves are just string keys.
+  const services = symbols
+    .filter(({ symbol }) => /^BrowserTest\.[A-Z]/.test(symbol))
+    .map(({ symbol }) => ({ symbol, name: symbol.slice("BrowserTest.".length).toLowerCase() }))
+  const receivers = [
+    ...services.map(({ symbol, name }) => ({ symbol, name, expression: `services.${name}` })),
+    { symbol: "Test.Fixture.compose", name: "fixture", expression: "fixture" },
+    { symbol: "BrowserTest.Page", name: "doc", expression: "doc" },
+    { symbol: "BrowserTest.Page", name: "doc.locator(...)", expression: 'doc.locator("output")' },
+    {
+      symbol: "BrowserTest.Popup",
+      name: "popup.locator(...)",
+      expression: 'services.popup.locator("output")',
+    },
+  ]
   using temp = mkdtempDisposableSync(resolve(import.meta.dir, "../../../../.lapel-api-"))
   const file = join(temp.path, "consumer.ts")
   writeFileSync(
     file,
     `
-    import { Action, Binding, Extension } from "@lapeljs/core"
-    import * as Browser from "@lapeljs/core/browser"
-    import * as Chrome from "@lapeljs/core/chrome"
+    ${scenarioDeclarations(example)}
+    import { Binding, Extension } from "@lapeljs/core"
     import * as Firefox from "@lapeljs/core/firefox"
     import * as Safari from "@lapeljs/core/safari"
-    import * as BrowserTest from "@lapeljs/core/browser/testing"
-    import * as Test from "@lapeljs/core/testing"
-    import { Effect, Schema } from "effect"
     import implementation from "../examples/markdown-it/src/Panel.ts"
-    import { UiSchema } from "effect/ui"
+    import { Locator } from "effect/ui/testing"
     import { Html } from "effect/ui/html"
-    const Page = ${example("Browser.ContentScript")}
-    const Panel = ${example("Browser.Popup")}
-    const Reader = ${example("Chrome.ContentScript")}
-    const Overlay = ${example("Chrome.Overlay")}
-    const Message = UiSchema.TaggedEnum({ Ready: {} })
-    const commands = Overlay.commands(Message, {
-      Start: { uses: {}, run: () => Effect.succeed(Message.Ready()) }
-    }, { onDefect: () => Message.Ready() })
+    declare const doc: BrowserTest.Document
+    type Uses = { ${services.map(({ symbol, name }) => `${name}: typeof ${symbol}`).join("; ")} }
+    declare const services: Parameters<Parameters<typeof BrowserTest.scenario<Uses>>[1]["run"]>[0]
     const component = Html.component({
       name: "Notes", model: Schema.Struct({}), message: Message
     }).make({
       init: ($) => $.set({}).run(commands.Start.make()),
-      update: { Ready: ($) => $.model },
+      update: { Ready: ($) => $.model, Failed: ($) => $.model, Loaded: ($) => $.model },
       view: (h) => h.p("Notes")
     })
     const Tracker = Chrome.ContentScript("Tracker", {
@@ -265,7 +363,6 @@ test("installed TypeScript signatures and examples agree with the public API", a
     Tracker.commands
     // @ts-expect-error An overlay requires a component, commands and a mount.
     Overlay.implement(Effect.void)
-    const Capture = ${example("Chrome.Worker")}
     const workerEntry = ${example("Chrome.sender")}
     declare const reviewedSha256: string
     // @ts-expect-error A worker is only a browser scenario target with an installation.
@@ -289,6 +386,7 @@ test("installed TypeScript signatures and examples agree with the public API", a
     // @ts-expect-error The handler must implement the declared string result.
     BrowserTest.worker(Capture, { GetSource: () => Effect.succeed(42) })
     ${symbols.map((row) => `void (${row.example})`).join("\n")}
+    ${receivers.map(({ expression }) => expression).join("\n")}
     ${symbols.map((row) => row.symbol).join("\n")}
   `,
   )
@@ -317,7 +415,7 @@ test("installed TypeScript signatures and examples agree with the public API", a
   expect(await program.getSemanticDiagnostics(file)).toEqual([])
   const source = await program.getSourceFile(file)
   if (!source) throw new Error("Missing public API consumer")
-  const generated: Record<string, { source: string; signature: string }> = {}
+  const generated: Record<string, { source: string; signature: string; methods?: string[] }> = {}
   const flags = TypeFormatFlags.NoTruncation | TypeFormatFlags.UseAliasDefinedOutsideCurrentScope
   for (const [i, statement] of source.statements.slice(-symbols.length).entries()) {
     const row = symbols[i]
@@ -345,6 +443,36 @@ test("installed TypeScript signatures and examples agree with the public API", a
       : `${row.symbol}: ${await checker.typeToString(type, statement, flags)}`
     generated[row.symbol] = { source, signature }
   }
+  const handles = source.statements.slice(-symbols.length - receivers.length, -symbols.length)
+  for (const [i, statement] of handles.entries()) {
+    const receiver = receivers[i]
+    if (!receiver || !isExpressionStatement(statement)) throw new Error("Missing service receiver")
+    const row = generated[receiver.symbol]
+    if (!row) throw new Error(`Missing service entry for ${receiver.symbol}`)
+    const type = await checker.getTypeAtLocation(statement.expression)
+    const methods: string[] = []
+    for (const member of await checker.getPropertiesOfType(type)) {
+      const method = await checker.getTypeOfSymbolAtLocation(member, statement.expression)
+      for (const call of await checker.getSignaturesOfType(method, SignatureKind.Call)) {
+        const signature = await checker.signatureToString(call, statement, flags)
+        methods.push(`${receiver.name}.${member.name}${signature.replace(/\): .*$/s, ")")}`)
+      }
+    }
+    if (!methods.length) throw new Error(`Missing methods for ${receiver.name}`)
+    row.methods = [...(row.methods ?? []), ...methods.sort()]
+  }
+  if (process.env.LAPEL_UPDATE_SIGNATURES === "1") {
+    const path = resolve(import.meta.dir, "../../src/cli/discovery/signatures.json")
+    const format = Bun.spawnSync(
+      [process.execPath, "run", "biome", "format", "--stdin-file-path", path],
+      {
+        stdin: Buffer.from(JSON.stringify(generated)),
+      },
+    )
+    expect(format.exitCode, format.stderr.toString()).toBe(0)
+    writeFileSync(path, format.stdout)
+    return
+  }
   expect(generated).toEqual(signatures)
 }, 20000)
 
@@ -355,6 +483,8 @@ test("api symbols resolve against public module exports", async () => {
     const path = row.symbol.split(".")
     if (row.module !== "@lapeljs/core") path.shift()
     let member = await import(row.module)
+    if (row.receiver === "Browser.Popup")
+      member = member.Popup("Panel", { title: "Notes", entry: "./Panel.ts" })
     for (const key of path) {
       expect(Object.hasOwn(member, key), row.symbol).toBe(true)
       member = member[key]
