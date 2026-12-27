@@ -206,6 +206,9 @@ function inspect(this: Element, control: Control, point: Point | null, other?: E
               continue
             }
             if (node.contains(hit)) return true
+            // The forwarding component can wrap its slot in a label or span.
+            if (node instanceof Element && node.getRootNode() instanceof ShadowRoot)
+              for (const nested of node.querySelectorAll("slot")) slots.add(nested)
             if (node instanceof Text && hit === node.parentElement) {
               // A non-interactive slot lets the pointer fall through to the
               // same host without activating the control.

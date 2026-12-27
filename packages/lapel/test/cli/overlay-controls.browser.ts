@@ -30,6 +30,8 @@ await Bun.write(
   <rich-label><span><b>Save rich</b></span></rich-label>
   <forward-label>Save forward</forward-label>
   <override-label>Save override</override-label>
+  <wrapped-label>Save wrapped</wrapped-label>
+  <muted-label>Save muted</muted-label>
   <blocked-label>Save blocked</blocked-label>
   <loading-label>Save loading</loading-label>
   <script src="popup.js"></script>`,
@@ -41,17 +43,21 @@ const first = document.querySelector("first-control").attachShadow({mode:"open"}
 first.innerHTML = "<button>Open component</button><nested-control></nested-control>"
 const nested = first.querySelector("nested-control").attachShadow({mode:"closed"})
 nested.innerHTML = "<button>Closed component</button><button>Duplicate</button>"
-for (const label of ["text","rich","forward","override","blocked","loading"]) {
+const forwarded = ["forward","override","wrapped","muted"]
+for (const label of ["text","rich",...forwarded,"blocked","loading"]) {
   const host = document.querySelector(label+"-label")
   let inner = host.attachShadow({ mode: label==="text" ? "open" : "closed" })
-  if (label==="forward" || label==="override") {
-    inner.innerHTML = "<base-control><slot></slot></base-control>"
+  if (forwarded.includes(label)) {
+    const content = label==="wrapped" ? "<span><slot></slot></span>" : "<slot></slot>"
+    inner.innerHTML = "<base-control>"+content+"</base-control>"
     if (label==="override") inner.querySelector("slot").style.pointerEvents="auto"
+    if (label==="muted") inner.querySelector("slot").style.pointerEvents="none"
     inner = inner.querySelector("base-control").attachShadow({ mode:"closed" })
   }
   inner.innerHTML = "<button><slot></slot></button>"
   if (label==="override") inner.querySelector("slot").style.pointerEvents="none"
-  if (label==="loading") {
+  if (label==="muted") inner.querySelector("slot").style.pointerEvents="auto"
+  if (label==="loading" || label==="muted") {
     host.style.display="inline-block"
     inner.querySelector("button").style.pointerEvents="none"
   }
@@ -305,7 +311,8 @@ await toolbar.button("Closed component").click()
 await toolbar.button("Closed component").expectFocused()
 await assert.rejects(toolbar.button("Save blocked").click(), failure("covered"))
 await assert.rejects(toolbar.button("Save loading").click(), failure("covered"))
-for (const label of ["text", "rich", "forward", "override"]) {
+await assert.rejects(toolbar.button("Save muted").click(), failure("covered"))
+for (const label of ["text", "rich", "forward", "override", "wrapped"]) {
   await toolbar.button(`Save ${label}`).click()
   await toolbar.locator(`${label}-label`).expectAttribute("data-clicked", "true")
 }
