@@ -1,10 +1,10 @@
 core:changelogs:
-  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: patch\n---\n\n### Build Manifest V3 browser extensions with Bun and Effect\n\nDeclare extension resources, connect actions to browser events and build with the Lapel CLI. Inspect the generated permissions and run browser tests against the packaged extension.\n"
-    filename: 2026-12-27-5b8c91.md
+  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: minor\n---\n\n### Connect Chrome workers, popups and automatic scripts\n\nDeclare worker actions with typed payloads, results, errors and allowed callers. Bind actions directly in Effect UI commands and content scripts, share a scoped worker Layer across Chrome events, and send commands to an existing document. Inspect the resulting graph and exercise failures with the worker test layer and controlled fixtures.\n\n### Mount Effect UI and preserve existing storage\n\nMount an Effect UI component in a shadow root, follow page navigation and release resources when the document or extension changes. Read and patch schema-checked storage records without changing existing keys.\n\n### Track changes across workspaces\n\nDevelopment reloads and changed-file checks now follow imported workspace packages and their exports.\n"
+    filename: 2026-12-27-gt45jhc.md
     v: 0.0.0
 core:packages:
   - changelogIds:
-      - 2026-12-27-5b8c91.md
+      - 2026-12-27-gt45jhc.md
     id: npm:@lapeljs/core
     updated: true
 npm:packages:

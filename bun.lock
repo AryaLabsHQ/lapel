@@ -40,7 +40,7 @@
     },
     "packages/lapel": {
       "name": "@lapeljs/core",
-      "version": "0.0.1",
+      "version": "0.1.0",
       "bin": {
         "lapel": "./src/cli/lapel.ts",
         "create-lapel": "./src/cli/create-lapel.ts",
