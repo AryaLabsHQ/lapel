@@ -56,7 +56,7 @@ A sibling call such as `read()` stays in the same script. Lapel exposes `Page.Re
 
 ## Render a popup with Effect UI
 
-If you already have a renderer, [mount it with a scoped Effect](chrome.md#mount-the-popup). The example below uses Effect UI to connect a command to the page. For a single action, [map the reply with `Panel.command`](panel-state.md#map-an-action-to-a-message). For a live view, [watch worker state and reconcile writes](panel-state.md#watch-a-read-and-reconcile-a-write).
+If you already have a renderer, [mount it with a scoped Effect](chrome.md#mount-the-popup). The example below uses Effect UI to connect a command to the page. For a single action, [map the reply with `Panel.command`](panel-state.md#map-an-action-to-a-message). To watch a Chrome worker, declare the popup with `Chrome.Popup` and [reconcile reads after writes](panel-state.md#watch-a-read-and-reconcile-a-write).
 
 Declare the popup alongside the page. Lapel uses `entry` to load the component and `title` for the toolbar action. Add `styles: ["./popup.css"]` here if you have a stylesheet. Style paths use the same base as entries. The build emits one local stylesheet and links it from the generated HTML. The optional pure annotation lets Bun omit the unused popup and its UI services from the content script when both entries import the same resource module.
 

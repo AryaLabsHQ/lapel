@@ -17,8 +17,8 @@ import { scriptObserver } from "./script-observer.ts"
 type PageStep = Exclude<Extract<BrowserStep, { op: `page.${string}` }>, { op: "page.control" }>
 type DocumentStep = Extract<PageStep, { op: "page.open" | "page.navigate" }>
 
-// Only this tab can reach these in-memory routes. The whole context, including
-// extension workers and windows opened by the document, denies other requests.
+// Only this tab's main frame can reach the page's own response table.
+// Requests from subframes never fall back to the extension worker routes.
 export async function installedPage(
   context: BrowserContext,
   pkg: InstalledPackage,
@@ -109,9 +109,13 @@ export async function installedPage(
       if (step.op === "page.open" || step.op === "page.navigate") {
         if (!step.url || !isFixturePage(step, installation) || (step.op === "page.open") === !!url)
           throw new Error("Invalid installed fixture")
-        url = new URL(step.url).href
+        const original = new URL(step.url).href
+        // Chrome can keep the existing document when only a text directive
+        // changes. Reject before applying viewport, clock or trigger changes.
+        if (step.fragment && original === url?.split("#")[0])
+          throw new Error("A text directive requires a different document URL")
         if (step.decoy) {
-          if (decoy || step.op !== "page.open" || new URL(step.decoy.url).href === url)
+          if (decoy || step.op !== "page.open" || new URL(step.decoy.url).href === original)
             throw new Error("Invalid decoy tab")
           decoy = await decoyPage(context, step.decoy)
         }
@@ -126,8 +130,7 @@ export async function installedPage(
         await pkg.beforeTrigger()
         // Chrome keeps a text directive on the tab but hides it from location.href.
         // On Back, Playwright also reports the document URL without that directive.
-        const original = url
-        url += step.fragment ?? ""
+        url = original + (step.fragment ?? "")
         history.splice(0, history.length, { url: original, tabUrl: url })
         await using _clock =
           step.time === undefined ? undefined : await page.addInitScript(fixtureTime, step.time)

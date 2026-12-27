@@ -15,10 +15,11 @@ const result = Schema.Struct({
   measurement: Schema.optionalKey(Measurement),
 })
 type Result = typeof result.Type
+type Point = Pick<typeof bounds.Type, "x" | "y">
 
 // Serialized as one fixed function. Locators, text and requested values are
 // CDP arguments. Never return document text or input values to the runner.
-function inspect(this: Element, control: Control, other?: Element): Result {
+function inspect(this: Element, control: Control, point: Point | null, other?: Element): Result {
   const test = (pass: boolean): Result => ({ status: pass ? "ok" : "mismatch" })
   const size = (
     kind: (typeof Measurement.Type)["kind"],
@@ -158,7 +159,6 @@ function inspect(this: Element, control: Control, other?: Element): Result {
     }
     case "screenshot":
     case "expectScreenshot":
-      if (document.fonts.status !== "loaded") return { status: "hidden" }
       if (
         (control.locator || this !== document.documentElement) &&
         Math.max(rect.width, rect.height) * devicePixelRatio > 4096
@@ -179,17 +179,24 @@ function inspect(this: Element, control: Control, other?: Element): Result {
     case "click": {
       if (disabled && control.kind !== "hover" && control.kind !== "pointerUp")
         return { status: "disabled" }
-      if (rect.top < 0 || rect.bottom > innerHeight || rect.left < 0 || rect.right > innerWidth)
+      if (
+        !point &&
+        (rect.top < 0 || rect.bottom > innerHeight || rect.left < 0 || rect.right > innerWidth)
+      )
         this.scrollIntoView({ behavior: "instant", block: "nearest", inline: "nearest" })
       const box = this.getBoundingClientRect()
-      const x = (Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2
-      const y = (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2
-      const hit = (root instanceof ShadowRoot ? root : document).elementFromPoint(x, y)
-      if (
-        !this.contains(hit) ||
-        (root instanceof ShadowRoot && document.elementFromPoint(x, y) !== root.host)
-      )
-        return { status: "covered" }
+      const x = point?.x ?? (Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2
+      const y = point?.y ?? (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2
+      let target = this
+      for (;;) {
+        const owner = target.getRootNode()
+        if (!(owner instanceof ShadowRoot || owner instanceof Document))
+          return { status: "covered" }
+        const hit = owner.elementFromPoint(x, y)
+        if (target === this ? !target.contains(hit) : target !== hit) return { status: "covered" }
+        if (owner instanceof Document) break
+        target = owner.host
+      }
       return { status: "ok", box: { x, y, width: box.width, height: box.height } }
     }
     case "fill":
@@ -213,7 +220,7 @@ export async function observeControl(
   session: Pick<CDPSession, "send">,
   control: Control,
   node: number,
-  other?: number,
+  { other, point }: { other?: number | undefined; point?: Point } = {},
 ) {
   const objectGroup = "lapel-inspect"
   // Page scripts must not intercept DOM calls on nodes from a closed root.
@@ -238,6 +245,7 @@ export async function observeControl(
       functionDeclaration: inspect.toString(),
       arguments: [
         { value: control },
+        { value: point ?? null },
         ...(other === undefined ? [] : [{ objectId: await resolve(other) }]),
       ],
       returnByValue: true,

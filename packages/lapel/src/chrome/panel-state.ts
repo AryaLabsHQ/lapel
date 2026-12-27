@@ -1,4 +1,15 @@
-import { Duration, Effect, Exit, Fiber, type Layer, Redacted, Schema, type Scope } from "effect"
+import {
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  type Layer,
+  Redacted,
+  Schema,
+  type Scope,
+  Tracer,
+} from "effect"
 import { Command, Query } from "effect/ui"
 import type { Contract } from "../action.ts"
 import * as Binding from "../binding.ts"
@@ -91,7 +102,7 @@ export function mutation<
   return {
     ...command(action, options),
     invalidates: options.invalidates,
-    afterRefetch: options.afterRefetch ?? "Infinity",
+    afterRefetch: options.afterRefetch === undefined ? "Infinity" : options.afterRefetch,
   }
 }
 
@@ -129,9 +140,17 @@ function interval<S, Value>(poll: Poll<S>, read: (value: Value) => S) {
   const delays = new WeakMap<object, number>()
   type Result =
     Pick<Exit.Success<Value>, "_tag" | "value"> | Pick<Exit.Failure<never, unknown>, "_tag">
+  const healthy = (value: Value) => {
+    try {
+      return poll.healthy?.(read(value)) ?? true
+    } catch {
+      // Keep the successful read. A predicate can throw sensitive worker data.
+      return false
+    }
+  }
   return (result: Result, args: object) => {
     const delay =
-      result._tag === "Success" && (poll.healthy?.(read(result.value)) ?? true)
+      result._tag === "Success" && healthy(result.value)
         ? initial
         : Math.min(max, (delays.get(args) ?? initial) * 2)
     delays.set(args, delay)
@@ -174,7 +193,11 @@ function localPoll<A extends object, S, E>(
           Effect.andThen(whenVisible),
           Effect.andThen(invalidate(args)),
         )
-        timers.set(args, yield* Effect.forkIn(timer, scope, { startImmediately: true }))
+        // Each poll starts a fresh trace, even after a command initiated the last read.
+        const scheduled = Effect.forkIn(timer, scope, { startImmediately: true }).pipe(
+          Effect.updateContext(Context.omit(Tracer.ParentSpan)<Query.Cache>),
+        )
+        timers.set(args, yield* scheduled)
       }
       return yield* exit
     })

@@ -122,6 +122,7 @@ export function commandJourney(id: string, steps: readonly Step[]) {
         continue
       }
     } else if (
+      op === "fixture.expectPending" ||
       op === "storage.checkpoint" ||
       op === "storage.expectUnchanged" ||
       storageExpectation(op) ||

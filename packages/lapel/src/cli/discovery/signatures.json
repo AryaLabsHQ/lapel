@@ -295,6 +295,10 @@
     "source": "src/chrome/shadow.ts",
     "signature": "Chrome.Overlay<const Id extends string>(id: Id, props: Chrome.AutomaticContentScriptProps)"
   },
+  "Chrome.Popup": {
+    "source": "src/chrome/panel.ts",
+    "signature": "Chrome.Popup<const Id extends string>(id: Id, props: Browser.PopupProps)"
+  },
   "Chrome.Tabs.removed": {
     "source": "src/chrome/events.ts",
     "signature": "Chrome.Tabs.removed: EventSource<{ windowId: number; isWindowClosing: boolean; tabId: number; }>"

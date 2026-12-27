@@ -1,8 +1,17 @@
 import { expect, test } from "bun:test"
-import { appendFileSync, cpSync, mkdtempDisposableSync, readdirSync, writeFileSync } from "node:fs"
+import {
+  appendFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempDisposableSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs"
 import { join, resolve } from "node:path"
 import { cleanPlan, loadInspection } from "../../src/cli/change-select.ts"
 import { focusPlan, unchangedVisual } from "../../src/cli/focused.ts"
+import { stageProject } from "../../src/cli/offline/inputs.ts"
+import { sourceRevision } from "../../src/cli/revision.ts"
 import { runnerInputs } from "../../src/cli/verify-inputs.ts"
 
 const root = resolve(import.meta.dir, "../../../..")
@@ -56,7 +65,10 @@ test("visual and focused checks select complete browser groups without advancing
     ok: true,
     receipts: [],
     evidence: [],
-    checks: { scenarios: "not-run", chrome: "not-run" },
+    planOnly: false,
+    catalogSha256: null,
+    required: [],
+    checks: { archive: "not-run", catalog: "not-run", scenarios: "not-run", chrome: "not-run" },
     browser: null,
     artifact: null,
   })
@@ -70,6 +82,83 @@ test("visual and focused checks select complete browser groups without advancing
   selected.accept()
   expect(unchangedVisual(entry)?.revision).toBe(next.revision)
   writeFileSync(join(folder.path, "bun.lock"), "other dependency graph")
+  expect(unchangedVisual(entry)).toBeUndefined()
+}, 20_000)
+
+test("nested visual selection rechecks the staged workspace inputs before skipping and accepting", async () => {
+  using folder = mkdtempDisposableSync(join(import.meta.dir, "visual-workspace-"))
+  const app = join(folder.path, "apps/extension")
+  const entry = join(app, "extension.ts")
+  cpSync(fixture, app, { recursive: true })
+  const sibling = join(folder.path, "packages/shared")
+  mkdirSync(sibling, { recursive: true })
+  const workspaces = {
+    "": { name: "example" },
+    "apps/extension": { name: "extension" },
+    "packages/shared": { name: "shared" },
+  }
+  const patchedDependencies = { "dep@1.0.0": "dep.patch" }
+  writeFileSync(
+    join(folder.path, "bun.lock"),
+    JSON.stringify({ workspaces, packages: {}, patchedDependencies }),
+  )
+  const rootManifest = join(folder.path, "package.json")
+  const siblingManifest = join(sibling, "package.json")
+  const config = join(folder.path, "tsconfig.base.json")
+  const patch = join(folder.path, "dep.patch")
+  writeFileSync(
+    rootManifest,
+    JSON.stringify({ workspaces: ["apps/*", "packages/*"], patchedDependencies }),
+  )
+  writeFileSync(join(app, "package.json"), JSON.stringify(workspaces["apps/extension"]))
+  writeFileSync(siblingManifest, JSON.stringify(workspaces["packages/shared"]))
+  writeFileSync(config, "{}")
+  writeFileSync(patch, "patch")
+  const catalog = await loadInspection(entry, "chrome")
+  const plan = cleanPlan(entry, "chrome", catalog)
+  const inputs = await runnerInputs(entry)
+  const select = () =>
+    focusPlan(entry, inputs, catalog, plan, { kind: "visual", changed: true }, {})
+  const first = select()
+  const all = first.plan.affected.tests
+  expect(all.length).toBeGreaterThan(0)
+  expect(first.dependencyDigest).toBeDefined()
+  // Drift before the first acceptance must not publish even the old key.
+  writeFileSync(config, '{"compilerOptions":{"strict":true}}')
+  expect(first.stale()).toBeTrue()
+  first.accept()
+  expect(() => stageProject(entry, folder.path, first.dependencyDigest)).toThrow(
+    "dependency inputs changed",
+  )
+  writeFileSync(config, "{}")
+  expect(unchangedVisual(entry)).toBeUndefined()
+  for (const path of [
+    rootManifest,
+    siblingManifest,
+    config,
+    patch,
+    join(folder.path, "tsconfig.extra.json"),
+  ]) {
+    const previous = select()
+    previous.accept()
+    expect(unchangedVisual(entry)?.status).toBe("unaffected")
+    expect(select().plan.affected.tests).toEqual([])
+    appendFileSync(path, path.endsWith("extra.json") ? "{}" : "\n")
+    // Neither the extension source revision nor the toolchain noticed this edit.
+    expect(sourceRevision(entry)).toBe(inputs.revision)
+    expect(previous.stale()).toBeTrue()
+    expect(unchangedVisual(entry)).toBeUndefined()
+    const current = select()
+    expect(current.baseline).toBeNull()
+    expect(current.plan.affected.tests).toEqual(all)
+  }
+  select().accept()
+  writeFileSync(siblingManifest, "{")
+  expect(unchangedVisual(entry)).toBeUndefined()
+  const uncertain = select()
+  expect(uncertain.dependencyDigest).toBeUndefined()
+  expect(uncertain.plan.affected.tests).toEqual(all)
+  uncertain.accept()
   expect(unchangedVisual(entry)).toBeUndefined()
 }, 20_000)
 

@@ -4,7 +4,7 @@ import type { BrowserStep } from "../testing/protocol.ts"
 import { chromeControl } from "./chrome-controls.ts"
 import { BrowserFailure, browserFailure, Viewport } from "./failure.ts"
 import type { openToolbar } from "./test-chrome.ts"
-import { captureVisual } from "./visual.ts"
+import { captureVisual, type VisualBudget } from "./visual.ts"
 
 const parse = Schema.decodeUnknownOption(Viewport, { onExcessProperty: "error" })
 
@@ -14,6 +14,7 @@ export async function controlFailure(
   step: Extract<BrowserStep, { op: "popup.control" | "page.control" }>,
   error: unknown,
   target: Awaited<ReturnType<typeof openToolbar>> | Page,
+  visuals: VisualBudget,
 ) {
   const detail = browserFailure(step, error)
   const read = async () => {
@@ -45,7 +46,7 @@ export async function controlFailure(
     if (!result) return new BrowserFailure(detail)
     const { dimensions, control, png } = result
     const visual =
-      control && png ? await captureVisual(control, png).catch(() => undefined) : undefined
+      control && png ? await captureVisual(control, png, visuals).catch(() => undefined) : undefined
     return new BrowserFailure({
       ...detail,
       ...(dimensions._tag === "Some" && { viewport: dimensions.value }),

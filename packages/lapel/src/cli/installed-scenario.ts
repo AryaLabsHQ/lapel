@@ -15,11 +15,12 @@ import { installationResources, validCommand } from "./installed-proof.ts"
 import { isInput } from "./journey.ts"
 import * as Observation from "./observations.ts"
 import { overlayControl } from "./overlay-controls.ts"
+import { waitForPaint } from "./overlay-controls-scope.ts"
 import { Diagnostic, installationIssue, type TestRef } from "./protocol.ts"
 import type { Catalog } from "./report.ts"
 import { storageCheckpoints } from "./storage-checkpoints.ts"
 import { openToolbar } from "./test-chrome.ts"
-import { captureVisual } from "./visual.ts"
+import { captureVisual, type VisualBudget } from "./visual.ts"
 
 // Request interception cannot isolate an extension worker, WebSocket or
 // browser API. Require an externally isolated network namespace as well.
@@ -41,6 +42,7 @@ export async function installedScenario(
   installation: Installation,
   nodes: typeof Catalog.Type.nodes,
   version: string,
+  visuals: VisualBudget,
 ): Promise<ScenarioDriver> {
   requireOffline("chrome")
   const resources = installationResources(nodes)
@@ -111,9 +113,11 @@ export async function installedScenario(
           throw new Error("Unexpected preview transition")
         const target = popup
         try {
+          if (control.kind === "screenshot" || control.kind === "expectScreenshot")
+            await waitForPaint(target)
           png = await chromeControl(target, step.control)
         } catch (error) {
-          throw await controlFailure(step, error, target)
+          throw await controlFailure(step, error, target, visuals)
         }
         if (control.kind === "preview" || control.kind === "endPreview")
           preview = control.kind === "preview"
@@ -123,20 +127,23 @@ export async function installedScenario(
         try {
           png = await overlayControl(target, step.control, step.host)
         } catch (error) {
-          throw await controlFailure(step, error, target)
+          throw await controlFailure(step, error, target, visuals)
         }
       }
       if (control.kind !== "screenshot" && control.kind !== "expectScreenshot")
         return Observation.cdp
       if (!png) throw new Error("Missing screenshot")
       const source = step.op === "page.control" ? Observation.playwright : Observation.cdp
-      return { ...source, visual: await captureVisual(control, png) }
+      return { ...source, visual: await captureVisual(control, png, visuals) }
     }
 
     async function execute(step: BrowserStep): Promise<StepObservation> {
       if (!page || (!started && step.op !== "extension.installPrevious"))
         throw new Error("Expected an installed extension")
       if (cold === "stopped") {
+        // Opening a second tab first could wake the worker before the intended trigger.
+        if (step.op === "page.open" && step.decoy)
+          throw new Error("Open the decoy before termination")
         if (step.op !== "page.open" && step.op !== "page.navigate" && step.op !== "popup.open")
           throw new Error("Expected a cold worker trigger")
         cold = "triggered"

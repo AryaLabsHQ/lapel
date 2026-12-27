@@ -4,6 +4,7 @@ import { Schema } from "effect"
 import { workdir } from "./cache.ts"
 import type { Inspection, VerificationPlan } from "./change-select.ts"
 import { Baseline, impact, projectBaseline } from "./check.ts"
+import { offlineDependencyDigest } from "./offline/inputs.ts"
 import type { OfflineOptions } from "./offline.ts"
 import { Diagnostic, matchesId } from "./protocol.ts"
 import { digest, snapshot } from "./revision.ts"
@@ -17,14 +18,21 @@ const parseBaseline = Schema.decodeUnknownSync(Baseline, { onExcessProperty: "er
 
 // A check and a visual run have separate baselines. A planning-only invocation
 // must never make a changed interaction disappear from the next test run.
-function visualBaseline(entry: string, inputs: Pick<RunnerInputs, "toolchain">) {
-  const key = digest(JSON.stringify([basename(entry), inputs.toolchain]))
-  return join(workdir(entry), `visual-${key}.json`)
+function visualBaseline(entry: string, tools?: RunnerInputs["toolchain"]) {
+  const dependencyDigest = offlineDependencyDigest(entry)
+  if (!dependencyDigest) return
+  try {
+    const key = digest(
+      JSON.stringify([basename(entry), tools ?? toolchain(entry), dependencyDigest]),
+    )
+    return { dependencyDigest, file: join(workdir(entry), `visual-${key}.json`) }
+  } catch {
+    return undefined
+  }
 }
 
-function prior(entry: string, inputs: Pick<RunnerInputs, "toolchain">) {
+function prior(file: string) {
   try {
-    const file = visualBaseline(entry, inputs)
     if (!lstatSync(file).isFile()) return null
     const baseline = parseBaseline(JSON.parse(readFileSync(file, "utf8")))
     return baseline.target === "chrome" ? baseline : null
@@ -36,12 +44,17 @@ function prior(entry: string, inputs: Pick<RunnerInputs, "toolchain">) {
 // This fast path makes no browser assertion and cannot publish a baseline.
 // Re-read both the source and the toolchain before reporting that nothing changed.
 export function unchangedVisual(entry: string) {
-  const current = { toolchain: toolchain(entry) }
-  const last = prior(entry, current)
-  if (!last || snapshot(entry).revision !== last.revision) return
-  if (visualBaseline(entry, current) !== visualBaseline(entry, { toolchain: toolchain(entry) }))
+  const current = visualBaseline(entry)
+  if (!current) return
+  const last = prior(current.file)
+  if (!last) return
+  try {
+    if (snapshot(entry).revision !== last.revision) return
+    if (visualBaseline(entry)?.file !== current.file) return
+    if (snapshot(entry).revision !== last.revision) return
+  } catch {
     return
-  if (snapshot(entry).revision !== last.revision) return
+  }
   return {
     ok: true,
     status: "unaffected",
@@ -51,8 +64,19 @@ export function unchangedVisual(entry: string) {
     focus: { kind: "visual", changed: true },
     baseline: last.revision,
     stale: false,
-    checks: { typecheck: "not-run", build: "not-run", chrome: "not-run", scenarios: "not-run" },
+    checks: {
+      inputs: "not-run",
+      typecheck: "not-run",
+      build: "not-run",
+      archive: "not-run",
+      catalog: "not-run",
+      chrome: "not-run",
+      scenarios: "not-run",
+    },
+    planOnly: false,
     plan: null,
+    required: [],
+    catalogSha256: null,
     artifact: null,
     browser: null,
     receipts: [],
@@ -78,8 +102,13 @@ export function focusPlan(
       message: "Sources changed during test selection.",
       next: "Retry on a stable revision.",
     })
+  const selected = visual ? visualBaseline(entry, inputs.toolchain) : undefined
+  const stale = () => selected !== undefined && visualBaseline(entry)?.file !== selected.file
   // PNG baselines are external inputs, so always check them when supplied.
-  const before = visual && focus.changed && !options.baselines ? prior(entry, inputs) : null
+  const before =
+    selected && focus.kind === "visual" && focus.changed && !options.baselines
+      ? prior(selected.file)
+      : null
   const delta = impact(before, current, basename(entry))
   const groups = new Set(
     catalog.tests
@@ -119,9 +148,11 @@ export function focusPlan(
   return {
     plan: focused,
     baseline: before?.revision ?? null,
+    dependencyDigest: selected?.dependencyDigest,
+    stale,
     accept() {
-      if (!visual) return
-      const file = visualBaseline(entry, inputs)
+      if (!selected || stale()) return
+      const { file } = selected
       const stage = `${file}.${crypto.randomUUID()}`
       writeFileSync(stage, JSON.stringify(current), { flag: "wx", mode: 0o600 })
       renameSync(stage, file)

@@ -34,7 +34,10 @@ const component = Html.component({ name: "Notebook", message: Message, model: Sc
       Failed: () => "PRIVATE_FAILED",
     },
     view: (h, status) =>
-      h.div(h.p(status), h.button.on("click", Message.Save()).children("PRIVATE_SAVE")),
+      h.div(
+        h.p.class(status === "PRIVATE_SAVED" ? "saved" : "draft").children(status),
+        h.button.on("click", Message.Save()).children("PRIVATE_SAVE"),
+      ),
   },
 )
 

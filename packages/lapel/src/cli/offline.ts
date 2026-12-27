@@ -220,12 +220,17 @@ export async function runOffline(
   plan: VerificationPlan,
   artifactSha256: string,
   signal?: AbortSignal,
+  dependencyDigest?: string,
 ) {
   using scratch = mkdtempDisposableSync(join(tmpdir(), "lapel-offline-"))
   let field: keyof typeof errors = "project"
   try {
     const previous = stagePrevious(scratch.path, plan.affected.tests, options.previousZip)
-    const { build, input, project, filter, checkInputs } = stageProject(entry, scratch.path)
+    const { build, input, project, filter, checkInputs } = stageProject(
+      entry,
+      scratch.path,
+      dependencyDigest,
+    )
     field = "visuals"
     const artifacts =
       options.artifacts && checkDestination(entry, options.artifacts, options.baselines)
@@ -272,6 +277,10 @@ export async function runOffline(
       "-i",
       "--network",
       "none",
+      "--cap-drop",
+      "ALL",
+      "--security-opt",
+      "no-new-privileges",
       "--shm-size",
       "1g",
       "-e",

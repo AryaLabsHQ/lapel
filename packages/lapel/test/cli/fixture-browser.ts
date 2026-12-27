@@ -8,6 +8,7 @@ import { fixtureNetwork } from "../../src/cli/fixture-network.ts"
 import { installedPackage } from "../../src/cli/installed-package.ts"
 import { installedPage } from "../../src/cli/installed-page.ts"
 import { requireOffline } from "../../src/cli/installed-scenario.ts"
+import { openToolbar } from "../../src/cli/test-chrome.ts"
 
 requireOffline("chrome")
 const origin = "https://fixture.test"
@@ -26,6 +27,7 @@ await Bun.write(
     manifest_version: 3,
     name: "Offline",
     version: "1",
+    action: { default_popup: "popup.html" },
     background: { service_worker: "worker.js" },
     permissions: ["tabs", "webNavigation"],
     host_permissions: ["http://127.0.0.1/*"],
@@ -35,6 +37,11 @@ await Bun.write(
   join(scratch.path, "worker.js"),
   "chrome.webNavigation.onCommitted.addListener(() => {})",
 )
+await Bun.write(
+  join(scratch.path, "popup.html"),
+  '<!doctype html><iframe src="child.html"></iframe>',
+)
+await Bun.write(join(scratch.path, "child.html"), "<!doctype html><p>Child frame</p>")
 await using context = await launchBrowser(true)
 context.setDefaultTimeout(4000)
 await context.route(/^https?:/, (route) => route.abort())
@@ -48,7 +55,7 @@ await doc.step({
   url,
   decoy,
   fragment: "#:~:text=Synthetic",
-  html: "<main>Synthetic <a>Saved</a></main><script>document.body.dataset.time = Date.now()</script>",
+  html: '<main>Synthetic <a>Saved</a></main><iframe srcdoc="Child"></iframe><script>document.body.dataset.time = Date.now()</script>',
   viewport: { width: 800, height: 480 },
   media: { reducedMotion: "reduce" },
   time: 1700000000000,
@@ -59,6 +66,17 @@ await doc.step({
   ],
 })
 const page = doc.active()
+await assert.rejects(
+  doc.step({
+    op: "page.navigate",
+    url,
+    fragment: "#:~:text=Changed",
+    html: "<p>Changed</p>",
+    viewport: { width: 240, height: 240 },
+  }),
+  /different document URL/,
+)
+doc.check()
 await doc.step({ op: "page.expectActive" })
 assert.equal(await page.evaluate(() => document.body.dataset.time), "1700000000000")
 assert.equal(
@@ -102,6 +120,42 @@ const call = (method = "POST", url: string = route.url) =>
   )
 await network.step({ op: "fixture.service", route: { ...route, json: { state: "ready" } } })
 assert.deepEqual(await call(), [200, { state: "ready" }])
+{
+  const child = page.frames().find((frame) => frame.parentFrame() === page.mainFrame())
+  assert(child)
+  const read = async (url: string) =>
+    fetch(url).then(
+      () => "served",
+      () => "blocked",
+    )
+  assert.equal(await child.evaluate(read, item), "blocked")
+  const extra = `${origin}/worker`
+  await network.step({
+    op: "fixture.service",
+    route: { method: "GET", url: extra, json: { state: "ready" } },
+  })
+  assert.equal(await page.evaluate(read, extra), "blocked")
+  assert.equal(await child.evaluate(read, extra), "blocked")
+  await using popup = await openToolbar(page, pkg.id)
+  const check = (frame = "") =>
+    popup.evaluate(
+      `${frame}fetch(${JSON.stringify(route.url)}, {method:"POST"}).then(async r => (await r.json()).state, () => "blocked")`,
+    )
+  assert.equal(await check(), "blocked")
+  assert.equal(await check("frames[0]."), "blocked")
+  await popup.preview({ kind: "preview", width: 320, height: 420 })
+  assert.equal(await check(), "blocked")
+  assert.equal(await check("frames[0]."), "blocked")
+  await popup.endPreview()
+}
+assert.deepEqual(await call(), [200, { state: "ready" }])
+await assert.rejects(
+  network.step({
+    op: "fixture.service",
+    route: { ...route, url: "http://synthetic:only@127.0.0.1:17381/rpc", json: {} },
+  }),
+  /Undeclared fixture service/,
+)
 assert.equal(await call("GET"), null)
 assert.equal(await call("POST", `${route.url}?more`), null)
 await network.step({ op: "fixture.service", route: { ...route, json: null, status: 503 } })
@@ -197,5 +251,5 @@ await assert.rejects(doc.step({ op: "page.expectActive" }), /Unexpected decoy st
 await page.evaluate(() => history.pushState(null, "", "/unexpected"))
 assert.throws(() => doc.check())
 console.log(
-  `Chromium ${context.browser()?.version()} verified offline history, page permission revocation and worker restart during a stalled fetch`,
+  `Chromium ${context.browser()?.version()} verified worker-only service routes, toolbar and preview isolation, offline history, permissions and restart during a stalled fetch`,
 )

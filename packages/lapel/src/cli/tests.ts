@@ -14,7 +14,7 @@ import {
   caseFailures,
   type FailureDetail,
 } from "./failure.ts"
-import { installationResources, validInstallation } from "./installed-proof.ts"
+import { installationResources, missingOutcome, validInstallation } from "./installed-proof.ts"
 import { controlObserver } from "./journey.ts"
 import { Observation, validObservation } from "./observations.ts"
 import { Diagnostic, InstallationFailure, matchesId, TestRef } from "./protocol.ts"
@@ -363,10 +363,15 @@ async function runScenario(
       return { name, status: "failed", steps, failedStep: failedStep ?? "effect", ...detail }
     if (installed) {
       const scenario = { name, status: "passed", steps, ...detail } as const
-      return selection.nodes &&
-        validInstallation(scenario, ref, installationResources(selection.nodes))
-        ? scenario
-        : { ...scenario, status: "failed", failedStep: "assertion" }
+      const resources = installationResources(selection.nodes ?? [])
+      if (selection.nodes && validInstallation(scenario, ref, resources)) return scenario
+      const missing = selection.nodes && missingOutcome(scenario, ref, resources)
+      return {
+        ...scenario,
+        status: "failed",
+        failedStep: "assertion",
+        ...(missing && { failure: { category: "assertion", missingOutcome: missing } as const }),
+      }
     }
     const trigger = steps.findIndex(
       (step) =>

@@ -54,13 +54,17 @@ Use `doc.history` for a same-document transition. Supply the exact absolute dest
 
 Keep the returned handle. A transition retires the old handle even if the driver loses confirmation. Undeclared navigation fails the case. To start over with new HTML and responses, use `page.navigate`.
 
-Use `fragment: "#:~:text=Brewing"` separately from the document URL to test a text directive. Chrome keeps it on the tab and hides it from the document. Pass the document URL without the directive when going back. To catch an extension using the wrong tab, pass `decoy: { url: "https://other.test/", html: "<p>Other</p>", expectAbsent: "reader-panel" }` to `page.open` and include that origin in the installation. Each `yield* doc.expectActive()` checks the exact active tab URL and tests the optional selector on the decoy at that moment. Chrome must already grant the extension visibility of the active URL for either tab check.
+Use `fragment: "#:~:text=Brewing"` separately from the document URL to test a text directive. Chrome keeps it on the tab and hides it from the document. Pass the document URL without the directive when going back. Chrome can keep the existing document if only a directive changes. For this reason, `page.navigate` rejects a text directive when the destination matches the current URL apart from the fragment. Open the directive on the first visit or navigate to a different URL before returning.
+
+To catch an extension using the wrong tab, pass `decoy: { url: "https://other.test/", html: "<p>Other</p>", expectAbsent: "reader-panel" }` to `page.open` and include that origin in the installation. Each `yield* doc.expectActive()` checks the exact active tab URL and tests the optional selector on the decoy at that moment. Chrome must already grant the extension visibility of the active URL for either tab check.
+
+Opening the decoy can wake the worker. Open both tabs before `background.terminate()`, then use `page.navigate` on the main tab as the wake trigger. The driver rejects `page.open` with a decoy while the worker is waiting for that trigger.
 
 ## Simulate requests
 
-A document can fetch exact same-origin JSON responses declared on that document. For example, add `responses: [{ url: "https://docs.example.test/items", json: [1, 2] }]` to the article. Trigger the request with `yield* first.fetch("https://docs.example.test/items")`. The driver checks that the request reached its route and saw the expected status. Use a separate assertion for the extension's response to that traffic.
+Only the main frame of the fixture tab can fetch its declared `responses`. Use distinct, same-origin GET URLs. Subframes and other tabs cannot consume them. For example, add `responses: [{ url: "https://docs.example.test/items", json: [1, 2] }]` to the article. Trigger the request with `yield* first.fetch("https://docs.example.test/items")`. The driver checks that the request reached its route and saw the expected status. Use a separate assertion for the extension's response to that traffic.
 
-For an extension that talks to a local daemon, declare an exact service route and request `network: Fixture.Network` in `uses`.
+For a worker that talks to a local daemon, declare an exact service route and request `network: Fixture.Network` in `uses`.
 
 ```ts
 const daemon = "http://127.0.0.1:17381"
@@ -73,7 +77,9 @@ const offline = Fixture.compose(site, {
 
 Use `offline.installation` and `yield* offline.setup(api)`. After observing the offline state, replace the response for future requests with `yield* api.network.service({ ...status, status: 503, json: { retry: true } })`. Restore success with `yield* api.network.service({ ...status, json: { ready: true } })`. Trigger the application's own refresh after each change.
 
-The driver intercepts extension worker and extension document fetches in memory, including loopback. It opens no listening socket. Only the specified method and complete URL, including the query, match. Responses stay in effect through an upgrade until replaced or the case ends. Unmatched requests are blocked. Redirects, credentials in URLs and wildcards are unsupported. The runner also isolates the browser's network.
+**Only the installed extension's service worker can use `network.service`.** A toolbar popup can call a worker action that fetches the data. Direct requests from the toolbar, a preview, a page or a subframe cannot receive these responses. Chrome opens the real toolbar outside Playwright's page routing. The preview follows the same restriction so that preview results cannot imply that a direct toolbar fetch will succeed.
+
+The driver intercepts worker fetches in memory, including loopback. It opens no listening socket. Only the specified method and complete URL, including the query, match. Routes persist through an upgrade until replaced or the case ends. The driver blocks unmatched worker requests. Redirects, credentials in URLs and wildcards are unsupported. Keep the [offline runner](offline.md) isolated and free of listening services. A direct toolbar request can still attempt to reach loopback inside the container.
 
 ## Change the environment
 

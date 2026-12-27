@@ -136,9 +136,24 @@ test("api connects Chrome entry points to their permissions, hosts and local tes
 })
 
 test("api connects popup actions, offline fixtures and installed controls", () => {
-  for (const symbol of ["Panel.command", "Panel.query", "Panel.mutation"])
+  expect(api("Browser.Popup")).toMatchObject({
+    module: "@lapeljs/core/browser",
+    related: expect.arrayContaining(["Chrome.Popup", "Panel.command"]),
+  })
+  expect(run(["api", "Chrome.Popup"])).toMatchObject({
+    symbol: "Chrome.Popup",
+    module: "@lapeljs/core/chrome",
+    related: expect.arrayContaining(["Panel.command", "Panel.query", "Panel.mutation"]),
+  })
+  for (const symbol of ["Panel.commands", "Panel.command"])
     expect(api(symbol)).toMatchObject({
+      module: "@lapeljs/core/browser",
       receiver: "Browser.Popup",
+    })
+  for (const symbol of ["Panel.query", "Panel.mutation"])
+    expect(api(symbol)).toMatchObject({
+      module: "@lapeljs/core/chrome",
+      receiver: "Chrome.Popup",
       hosts: ["popup"],
       related: expect.arrayContaining(["Panel.commands"]),
       testTools: expect.arrayContaining(["BrowserTest.Popup"]),
@@ -174,7 +189,7 @@ function scenarioDeclarations(example: (symbol: string) => string | undefined) {
     import { Effect, Schema } from "effect"
     import { UiSchema } from "effect/ui"
     const Page = ${example("Browser.ContentScript")}
-    const Panel = ${example("Browser.Popup")}
+    const Panel = ${example("Chrome.Popup")}
     const Reader = ${example("Chrome.ContentScript")}
     const Capture = ${example("Chrome.Worker")}
     const Overlay = ${example("Chrome.Overlay")}
@@ -187,7 +202,7 @@ function scenarioDeclarations(example: (symbol: string) => string | undefined) {
       SetEnabled: Action.make({ from: [Panel], payload: Schema.Struct({ enabled: Schema.Boolean }) })
     } })
     const Enabled = ${example("Panel.query")}
-    const Commands = ${example("Panel.commands")}
+    const Commands = ${example("Panel.mutation")}
     const fixture = ${example("Test.Fixture.compose")}
   `
 }
@@ -345,6 +360,16 @@ test("installed TypeScript signatures and examples agree with the public API", a
     import implementation from "../examples/markdown-it/src/Panel.ts"
     import { Locator } from "effect/ui/testing"
     import { Html } from "effect/ui/html"
+    const SharedPanel = ${example("Browser.Popup")}
+    {
+      const Panel = SharedPanel
+      const Commands = ${example("Panel.commands")}
+      Commands.Read.make()
+      // @ts-expect-error Only a Chrome popup declares worker queries.
+      Panel.query
+      // @ts-expect-error Only a Chrome popup declares worker mutations.
+      Panel.mutation
+    }
     declare const doc: BrowserTest.Document
     type Uses = { ${services.map(({ symbol, name }) => `${name}: typeof ${symbol}`).join("; ")} }
     declare const services: Parameters<Parameters<typeof BrowserTest.scenario<Uses>>[1]["run"]>[0]
@@ -387,7 +412,7 @@ test("installed TypeScript signatures and examples agree with the public API", a
     BrowserTest.worker(Capture, { GetSource: () => Effect.succeed(42) })
     ${symbols.map((row) => `void (${row.example})`).join("\n")}
     ${receivers.map(({ expression }) => expression).join("\n")}
-    ${symbols.map((row) => row.symbol).join("\n")}
+    ${symbols.map((row) => (row.receiver === "Browser.Popup" ? `Shared${row.symbol}` : row.symbol)).join("\n")}
   `,
   )
   await using compiler = new API()
@@ -483,8 +508,7 @@ test("api symbols resolve against public module exports", async () => {
     const path = row.symbol.split(".")
     if (row.module !== "@lapeljs/core") path.shift()
     let member = await import(row.module)
-    if (row.receiver === "Browser.Popup")
-      member = member.Popup("Panel", { title: "Notes", entry: "./Panel.ts" })
+    if (row.receiver) member = member.Popup("Panel", { title: "Notes", entry: "./Panel.ts" })
     for (const key of path) {
       expect(Object.hasOwn(member, key), row.symbol).toBe(true)
       member = member[key]

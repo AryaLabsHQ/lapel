@@ -73,7 +73,7 @@ export async function openToolbar(page: Page, id: string) {
       }
       // Chrome toolbar bubbles are CDP targets but are not Playwright pages.
       const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: target.targetId })
-      const native = toolbarCommands(cdp, sessionId)
+      const native = toolbarCommands(cdp, sessionId, target.targetId)
       try {
         await waitForDocument(native, target.url)
       } catch (error) {
@@ -190,30 +190,60 @@ async function waitForDocument(send: CDPSession["send"], url: string, options?: 
   )
 }
 
+export class ToolbarClosed extends Error {
+  constructor(readonly dispatched: boolean) {
+    super("Toolbar closed")
+  }
+}
+
 // Forward only replies from this target. Do not surface browser error details
 // here, since evaluated data and typed text may include fixture credentials.
-function toolbarCommands(cdp: CDPSession, sessionId: string): CDPSession["send"] {
+function toolbarCommands(
+  cdp: CDPSession,
+  sessionId: string,
+  nativeTargetId?: string,
+): CDPSession["send"] {
   let sequence = 0
   return async (method, params) => {
     const id = ++sequence
-    const pending = Promise.withResolvers<string>()
+    const pending = Promise.withResolvers<string | null>()
     const receive = (event: { sessionId: string; message: string }) => {
       if (event.sessionId === sessionId && JSON.parse(event.message).id === id)
         pending.resolve(event.message)
     }
     const detached = (event: { sessionId: string }) => {
-      if (event.sessionId === sessionId) pending.resolve("")
+      if (event.sessionId === sessionId) pending.resolve(null)
     }
     const timer = setTimeout(() => pending.resolve(""), 6000)
     cdp.on("Target.receivedMessageFromTarget", receive)
     cdp.on("Target.detachedFromTarget", detached)
     try {
-      await cdp.send("Target.sendMessageToTarget", {
-        sessionId,
-        message: JSON.stringify({ id, method, params }),
-      })
+      let dispatched = false
+      try {
+        await cdp.send("Target.sendMessageToTarget", {
+          sessionId,
+          message: JSON.stringify({ id, method, params }),
+        })
+        dispatched = true
+      } catch (error) {
+        // Chrome may have detached between two input events, before the
+        // listener was installed. The missing session alone proves nothing.
+        if (!(error instanceof Error && error.message.endsWith("No session with given id")))
+          throw error
+        pending.resolve(null)
+      }
       const message = await pending.promise
-      if (!message) throw new Error(`Toolbar ${method} timed out or detached`)
+      if (message === null) {
+        if (
+          nativeTargetId &&
+          !(await cdp.send("Target.getTargets")).targetInfos.some(
+            (t) => t.targetId === nativeTargetId,
+          )
+        )
+          throw new ToolbarClosed(dispatched)
+        throw new Error(`Toolbar ${method} detached`)
+      }
+      if (!message) throw new Error(`Toolbar ${method} timed out`)
       const reply = JSON.parse(message)
       if (reply.error || !reply.result) throw new Error(`Toolbar ${method} failed`)
       return reply.result

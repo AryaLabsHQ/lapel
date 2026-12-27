@@ -202,6 +202,25 @@ test("exact rendered changes use opaque case-local identities, never values or s
   reject(panel, open, popup, press, initial, next)
 })
 
+test("observing a pending worker request preserves a journey but earns no credit by itself", () => {
+  const service = { op: "fixture.service", ...fixture } as const
+  const pending = { op: "fixture.expectPending", ...playwright } as const
+  const start = [service, open, popup, before]
+  expect(decode(panel, [...start, click, pending, after]).status).toBe("executed")
+  expect(decode(panel, [...start, pending, click, after]).status).toBe("executed")
+  expect(decode(panel, [...start, click, pending, storage]).status).toBe("executed")
+  reject(panel, ...start, click, pending)
+  reject(panel, ...start, click, pending, service, after, storage)
+})
+
+test("an explicit toolbar close separates later storage writes from the click", () => {
+  const close = { op: "popup.close", ...cdp } as const
+  const start = [open, popup, before, click]
+  expect(decode(panel, [...start, storage, close]).status).toBe("executed")
+  reject(panel, ...start, close, storage)
+  reject(panel, ...start, close, popup, after)
+})
+
 test("an intervening input, fixture or direct RPC cannot supply the change", () => {
   const direct = {
     op: "popup.expectAction",

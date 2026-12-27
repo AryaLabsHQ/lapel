@@ -1,4 +1,4 @@
-import { Cause, Context, type Duration, Effect, Layer, type Schema } from "effect"
+import { Cause, Context, Duration, Effect, Layer, type Schema } from "effect"
 import { Command, Component, type View } from "effect/ui"
 import type { BrowserHost, Html } from "effect/ui/html"
 import * as Binding from "../binding.ts"
@@ -196,10 +196,16 @@ export function panelMethods<const Id extends string, H extends Host>(
         invalidates: () => targets,
         optimistic: () => holds,
       })
-      const budget = spec.afterRefetch
-      if (budget !== undefined) {
+      if (spec.afterRefetch !== undefined) {
+        const budget = Duration.fromInput(spec.afterRefetch)
+        if (
+          budget._tag === "None" ||
+          Number.isNaN(spec.afterRefetch) ||
+          Duration.isNegative(budget.value)
+        )
+          throw new Error(`Invalid afterRefetch duration: ${key}`)
         const issue = service.make
-        service.make = (...args) => Command.afterRefetch(issue(...args), budget)
+        service.make = (...args) => Command.afterRefetch(issue(...args), budget.value)
       }
       definitions.push({ id: key, uses: spec.uses, ...(host === "content" && { run: spec.run }) })
       const build = CommandGrants.use((grants) =>
@@ -288,8 +294,12 @@ export function Popup<const Id extends string>(id: Id, props: PopupProps) {
   )
   return Object.assign(panel, panelMethods(id, panel, "popup"), {
     command,
-    mutation,
-    query: queries(id, panel),
     mount: (run: Mount) => new MountImplementation(panel, run),
   })
+}
+
+/** Add worker queries and mutations without bundling their runtime into portable popups. */
+export function ChromePopup<const Id extends string>(id: Id, props: PopupProps) {
+  const panel = Popup(id, props)
+  return Object.assign(panel, { query: queries(id, panel), mutation })
 }

@@ -15,7 +15,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { crc32, deflateSync } from "node:zlib"
 import { Schema } from "effect"
-import { CaseFailure } from "../../src/cli/failure.ts"
+import { BrowserFailure, CaseFailure } from "../../src/cli/failure.ts"
 import { digest } from "../../src/cli/revision.ts"
 import type { TestReceipt } from "../../src/cli/tests.ts"
 import {
@@ -23,6 +23,7 @@ import {
   collectVisuals,
   exportVisuals,
   stageBaselines,
+  visualBudget,
 } from "../../src/cli/visual.ts"
 import { VisualReceipt } from "../../src/cli/visual-protocol.ts"
 
@@ -35,7 +36,7 @@ function chunk(name: string, bytes: Buffer) {
   return result
 }
 
-function png(rows: number[], width = 2, height = 1, color = 2) {
+function png(rows: number[] | Buffer, width = 2, height = 1, color = 2, level = -1) {
   const header = Buffer.alloc(13)
   header.writeUInt32BE(width)
   header.writeUInt32BE(height, 4)
@@ -44,7 +45,7 @@ function png(rows: number[], width = 2, height = 1, color = 2) {
   return Buffer.concat([
     Buffer.from("89504e470d0a1a0a", "hex"),
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.from(rows))),
+    chunk("IDAT", deflateSync(Buffer.from(rows), { level })),
     chunk("IEND", Buffer.alloc(0)),
   ])
 }
@@ -107,6 +108,78 @@ test("capture only measures by default and requires explicit comparison inputs",
   expect(() => collectVisuals([browserResult("passed", extra)])).toThrow(
     "Invalid screenshot receipts",
   )
+})
+
+test("a repeated digest-only name fails just that step across registration owners", async () => {
+  using run = workspace()
+  const budget = visualBudget()
+  const first = await captureVisual(capture, image, budget)
+  const error = await captureVisual(capture, image, budget).catch((cause: unknown) => cause)
+  expect(error).toBeInstanceOf(BrowserFailure)
+  expect(error).toMatchObject({ detail: { category: "duplicate-screenshot" } })
+  expect(JSON.stringify(error)).not.toContain(capture.name)
+  const next = await captureVisual({ ...capture, name: "next" }, image, budget)
+  expect(
+    collectVisuals([
+      browserResult("passed", first),
+      { ...browserResult("failed"), id: "Other" },
+      { ...browserResult("passed", next), id: "Other" },
+    ]),
+  ).toEqual([first, next])
+  expect(await captureVisual(capture, image, visualBudget())).toEqual(first)
+  expect(existsSync(run.actual)).toBe(false)
+})
+
+test("digest-only sessions keep their first 64 receipts when the next capture fails", async () => {
+  using run = workspace()
+  const budget = visualBudget()
+  const results: TestReceipt[] = []
+  for (let i = 0; i < 64; i++) {
+    const visual = await captureVisual({ ...capture, name: `shot-${i}` }, image, budget)
+    results.push({ ...browserResult("passed", visual), id: `Panel${i}` })
+  }
+  await expect(captureVisual(capture, image, budget)).rejects.toMatchObject({
+    detail: { category: "screenshot-limit" },
+  })
+  expect(collectVisuals([...results, browserResult("failed")])).toHaveLength(64)
+  expect(existsSync(run.actual)).toBe(false)
+})
+
+test("failed captures do not spend the budget and recorded failure images count toward the limit", async () => {
+  using run = workspace()
+  run.enable()
+  const budget = visualBudget()
+  await expect(captureVisual(compare, image, budget)).rejects.toThrow(rejected)
+  await captureVisual(capture, image, budget)
+  for (let i = 1; i < 63; i++)
+    await captureVisual({ ...capture, name: `capture-${i}` }, image, budget)
+  const failure = { ...capture, name: `failure-${"b".repeat(32)}` }
+  await captureVisual(failure, image, budget)
+  await expect(
+    captureVisual({ ...capture, name: "overflow" }, image, budget),
+  ).rejects.toMatchObject({
+    detail: { category: "screenshot-limit" },
+  })
+  expect(readdirSync(run.actual)).toHaveLength(64)
+  expect(existsSync(join(run.actual, "overflow.png"))).toBe(false)
+})
+
+test("encoded bytes accumulate across digest-only captures and leave room after rejecting an overrun", async () => {
+  using run = workspace()
+  const budget = visualBudget()
+  await expect(
+    captureVisual(capture, Buffer.alloc(8 * 1024 * 1024 + 1), budget),
+  ).rejects.toMatchObject({
+    detail: { category: "screenshot-limit" },
+  })
+  // Uncompressed RGB scanlines fill the byte budget within the pixel and count limits.
+  const large = png(Buffer.alloc((2048 * 3 + 1) * 1280), 2048, 1280, 2, 0)
+  for (let i = 0; i < 8; i++) await captureVisual({ ...capture, name: `large-${i}` }, large, budget)
+  await expect(captureVisual(capture, large, budget)).rejects.toMatchObject({
+    detail: { category: "screenshot-limit" },
+  })
+  expect((await captureVisual(capture, image, budget)).persisted).toBe(false)
+  expect(existsSync(run.actual)).toBe(false)
 })
 
 test("round trips private PNGs without overwriting, and rejects mismatched guest files", async () => {

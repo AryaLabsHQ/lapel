@@ -1,4 +1,5 @@
 import { Action } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
 import * as Chrome from "@lapeljs/core/chrome"
 import { Effect, Redacted, Schema } from "effect"
 import { Page } from "./resources.ts"
@@ -13,6 +14,25 @@ Commands.Save.make({ amount: "1" })
 // @ts-expect-error Amount is required.
 Commands.Save.make()
 const onDefect = () => M.Result({ text: "failed" })
+const Portable = Browser.Popup("Portable", { title: "Portable", entry: import.meta.url })
+const portable = Portable.commands(
+  M,
+  {
+    Read: Portable.command(Page.Read, {
+      onSuccess: (text) => M.Result({ text }),
+      onFailure: onDefect,
+    }),
+    Custom: { uses: {}, run: () => Effect.succeed(M.Save()) },
+  },
+  { onDefect },
+)
+portable.Read.make()
+portable.Custom.make()
+// @ts-expect-error Worker queries require Chrome.Popup.
+Portable.query("Status", Worker.Get)
+// @ts-expect-error Worker mutations require Chrome.Popup.
+Portable.mutation(Worker.Set, { invalidates: [Status], onSuccess: onDefect, onFailure: onDefect })
+
 const hints = Panel.commands(
   M,
   {
@@ -20,11 +40,6 @@ const hints = Panel.commands(
       onSuccess: (value) => M.Result({ text: value.toFixed() }),
       onFailure: onDefect,
     }),
-    Document: Panel.command(Page.Read, {
-      onSuccess: (text) => M.Result({ text }),
-      onFailure: onDefect,
-    }),
-    Custom: { uses: {}, run: () => Effect.succeed(M.Save()) },
     Set: Panel.command(Worker.Set, { onSuccess: () => M.Save(), onFailure: onDefect }),
   },
   { onDefect },

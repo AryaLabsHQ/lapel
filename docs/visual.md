@@ -38,7 +38,10 @@ bun lapel verify --target chrome --offline --artifacts ./test-results/reference 
 
 Inspect `test-results/reference/guide-welcome.png`. Copy only approved images to a separate
 baseline directory, keeping their filenames. Use the same browser, fonts, viewport and scale
-for future comparisons. Wait for the UI to settle before capturing it.
+for future comparisons. Check that the expected data has arrived first. Before each capture,
+Lapel allows up to 750 ms for fonts and finite animations to settle. Paused and repeating
+animations can still appear mid-frame. For precise comparisons use a stable fixture or a
+preview with reduced motion.
 
 ## Compare later runs
 

@@ -2,10 +2,11 @@ import assert from "node:assert/strict"
 import { mkdtempDisposableSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { CDPSession } from "playwright"
 import { chromeControl } from "../../src/cli/chrome-controls.ts"
 import { launchBrowser } from "../../src/cli/dev/browser.ts"
 import { BrowserFailure } from "../../src/cli/failure.ts"
-import { openToolbar } from "../../src/cli/test-chrome.ts"
+import { openToolbar, ToolbarClosed } from "../../src/cli/test-chrome.ts"
 import { decodeScreenshot } from "../../src/cli/visual-png.ts"
 import type { Control } from "../../src/testing/controls.ts"
 
@@ -26,13 +27,17 @@ await Bun.write(
 body{margin:0;width:392px;height:560px}
 @media(min-width:160px) and (min-height:160px){body{max-width:100vw;max-height:100vh}}
 main{height:100%;overflow-y:auto;scrollbar-width:thin}main>footer{height:900px}
+/* Logging pointerdown must not move the target before pointerup. */
+output{display:block;height:20px;white-space:nowrap}
 button{width:96px;height:40px;forced-color-adjust:none;background:rgb(20,100,150);font-family:monospace;--accent:rgb(12, 30, 220)}
 </style><main><button>Toggle</button><input aria-label="Code"><input type="checkbox" aria-label="Confirm">
 <output role="status"></output><div><button disabled>Duplicate</button><button>Duplicate</button></div>
 <button id="moving">Moving</button><span id="wrap">First<br>Second</span>
 <details><summary>Details</summary>Private</details>
 <button role="switch" aria-checked="true">Enabled</button><button role="tab" aria-selected="true">Status</button>
-<button id="sync">Resume</button><footer>Scroll</footer></main><script src="popup.js"></script>`,
+<button id="sync">Resume</button>
+<button id="lift">Lift</button><input aria-label="Save draft"><input type="button" value="Save and close">
+<footer>Scroll</footer></main><script src="popup.js"></script>`,
 )
 await Bun.write(
   join(extension.path, "popup.js"),
@@ -44,6 +49,22 @@ const poll = setInterval(async () => {
   sync.textContent = "Pause"
   clearInterval(poll)
 }, 100)
+document.querySelector("#lift").addEventListener("pointerover", event=>{
+  event.target.style.transform = "translateY(-1px)"
+})
+document.addEventListener("keydown",event=>{
+  if (event.key==="." || event.key==="!") {
+    event.target.setAttribute("data-"+event.code, [event.keyCode,event.shiftKey].join("-"))
+  }
+})
+function save(name) {
+  chrome.storage.local.set({ [name]: true })
+  window.close()
+}
+document.querySelector('[aria-label="Save draft"]').addEventListener("keydown",event=>{
+  if(event.key==="Enter") save("entered")
+})
+document.querySelector('[type="button"]').addEventListener("click",()=>save("clicked"))
 document.querySelector("#moving").addEventListener("pointerover", event => {
   event.target.style.transform="translateX(80px)"
 })
@@ -126,6 +147,8 @@ await assert.rejects(
   run({ kind: "click", locator: { selector: "#moving" } }),
   (error) => error instanceof BrowserFailure && error.detail.category === "covered",
 )
+await run({ kind: "click", locator: { role: "button", name: "Lift" } })
+await event("click")
 await run({ kind: "expectMinTarget", locator: button, width: 24, height: 24 })
 await run({ kind: "expectSingleLine", locator: button })
 await run({ kind: "expectNoTransition", locator: button, property: "color" })
@@ -143,6 +166,12 @@ await run({ kind: "fill", locator: field, text: "replace" })
 await run({ kind: "fill", locator: field, text: "new" })
 await run({ kind: "expectValue", locator: field, value: "new" })
 await event("input")
+await run({ kind: "fill", locator: field, text: "" })
+const printable = `${Array.from({ length: 95 }, (_, i) => String.fromCharCode(i + 32)).join("")}é東京🪶`
+await run({ kind: "type", locator: field, text: printable })
+await run({ kind: "expectValue", locator: field, value: printable })
+await run({ kind: "expectAttribute", locator: field, attribute: "data-period", value: "190-false" })
+await run({ kind: "expectAttribute", locator: field, attribute: "data-digit1", value: "49-true" })
 await run({ kind: "fill", locator: field, text: "" })
 await run({ kind: "type", locator: field, text: "test-1234" })
 await run({ kind: "expectValue", locator: field, value: "test-1234" })
@@ -193,4 +222,92 @@ await assert.rejects(run({ kind: "expectSingleLine", locator: { selector: "#wrap
   })
   return true
 })
+// Only a confirmed closed popup can excuse losing keyUp. A late error must
+// propagate without delivering another activation.
+for (const error of [new Error("Timed out"), new Error("Protocol failure")]) {
+  let activations = 0
+  const send: CDPSession["send"] = async (method, params) => {
+    if (method === "Input.dispatchKeyEvent" && params && "type" in params) {
+      if (params.type === "keyUp") {
+        await popup.send(method, params)
+        throw error
+      }
+      if (params.type === "keyDown") activations++
+    }
+    return popup.send(method, params)
+  }
+  await assert.rejects(
+    chromeControl({ send }, { kind: "press", locator: button, key: "Enter" }),
+    (cause) => cause === error,
+  )
+  assert.equal(activations, 1)
+}
+// Exercise the race deterministically. Let the native bubble detach after
+// the accepted Enter and before the key release reaches Chrome.
+const monitor = await browser.newBrowserCDPSession()
+const waitClosed = async () => {
+  const deadline = performance.now() + 2000
+  while (
+    (await monitor.send("Target.getTargets")).targetInfos.some(
+      (t) => t.url === `chrome-extension://${id}/popup.html`,
+    )
+  ) {
+    if (performance.now() >= deadline) throw new Error("Toolbar did not close")
+    await Bun.sleep(10)
+  }
+}
+const send: CDPSession["send"] = async (method, params) => {
+  if (method === "Input.dispatchKeyEvent" && params && "type" in params && params.type === "keyUp")
+    await waitClosed()
+  return popup.send(method, params)
+}
+await chromeControl(
+  { send },
+  { kind: "press", locator: { role: "textbox", name: "Save draft" }, key: "Enter" },
+)
+await waitClosed()
+await using again = await openToolbar(page, id)
+// Model the other possible ordering. Deliver the real click once, then
+// surface detachment instead of the acknowledgement after closure.
+const release: CDPSession["send"] = async (method, params) => {
+  const result = await again.send(method, params)
+  if (
+    method === "Input.dispatchMouseEvent" &&
+    params &&
+    "type" in params &&
+    params.type === "mouseReleased"
+  ) {
+    await waitClosed()
+    throw new ToolbarClosed(true)
+  }
+  return result
+}
+await chromeControl(
+  { send: release },
+  { kind: "click", locator: { role: "button", name: "Save and close" } },
+)
+await waitClosed()
+await monitor.detach()
+await using storage = await context.newPage()
+await storage.goto(`chrome-extension://${id}/manifest.json`)
+assert.deepEqual(await storage.evaluate(() => chrome.storage.local.get(["entered", "clicked"])), {
+  entered: true,
+  clicked: true,
+})
+await using premature = await openToolbar(page, id)
+// Losing a target before Chrome accepts a release cannot count as a click.
+const beforeRelease: CDPSession["send"] = async (method, params) => {
+  if (
+    method === "Input.dispatchMouseEvent" &&
+    params &&
+    "type" in params &&
+    params.type === "mouseReleased"
+  )
+    throw new ToolbarClosed(false)
+  return premature.send(method, params)
+}
+await assert.rejects(
+  chromeControl({ send: beforeRelease }, { kind: "click", locator: button }),
+  ToolbarClosed,
+)
 console.log("Chrome toolbar input and previews passed")

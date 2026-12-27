@@ -4,7 +4,7 @@ Build Manifest V3 extensions for desktop Chrome, Firefox and Safari with Effect 
 
 On Chrome, [connect a popup and an automatic content script to a service worker](docs/chrome.md). The reading guide checks who can call each action and sends updates to an existing document. [Test an upgrade offline](docs/installed.md) to check whether the saved flag survives and a new page wakes the worker.
 
-For a popup that stays open, [refresh worker state after a write](docs/panel-state.md) and [restore preferences on a cold start](docs/persistent-state.md). To verify the packaged extension, [compose a fixture](docs/fixtures.md), [exercise a command](docs/journeys.md) and [compare its appearance](docs/visual.md) in [offline Chrome](docs/offline.md). A [failure report](docs/diagnostics.md) points to the step to rerun.
+For a Chrome popup that stays open, [refresh worker state after a write](docs/panel-state.md) and [restore preferences on a cold start](docs/persistent-state.md). To verify the packaged extension, [compose a fixture](docs/fixtures.md), [exercise a command](docs/journeys.md) and [compare its appearance](docs/visual.md) in [offline Chrome](docs/offline.md). A [failure report](docs/diagnostics.md) points to the step to rerun.
 
 ## Start a project
 

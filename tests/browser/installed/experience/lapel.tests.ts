@@ -1,6 +1,7 @@
 import { BrowserTest, Fixture } from "@lapeljs/core/testing"
 import { Effect } from "effect"
 import { Commands, Panel } from "./popup.ts"
+import { Reader } from "./reader.ts"
 
 const origin = "https://notebook.test"
 const account = { privateOwner: "PRIVATE_OWNER" }
@@ -8,7 +9,7 @@ const saved = { ...account, note: "PRIVATE_BODY" }
 const command = { command: Commands.Save }
 const cases = ["Compare", "Mismatch", "Preview", "Synthetic", "Unchanged", "Measure"] as const
 
-function scenario(name: "Reference" | (typeof cases)[number]) {
+function scenario(name: "Reference" | "SameOwner" | (typeof cases)[number]) {
   const fixture = Fixture.compose(
     { origins: [origin] },
     { storage: name === "Unchanged" ? saved : account },
@@ -52,7 +53,7 @@ function scenario(name: "Reference" | (typeof cases)[number]) {
           return yield* popup.close()
         }
 
-        if (name === "Reference") yield* status.screenshot("draft")
+        if (name === "Reference" || name === "SameOwner") yield* status.screenshot("draft")
         if (name === "Synthetic") yield* popup.click("#root button")
         else if (name === "Compare") yield* save.press("Enter", command)
         else yield* save.click(command)
@@ -71,4 +72,33 @@ function scenario(name: "Reference" | (typeof cases)[number]) {
   })
 }
 
-export default process.env.LAPEL_COMPARE ? cases.map(scenario) : [scenario("Reference")]
+function reader(name: "CrossOwner" | "Later") {
+  return BrowserTest.scenario(name, {
+    target: Reader,
+    installation: { network: "offline", origins: [origin] },
+    uses: { page: BrowserTest.Page },
+    run: ({ page }) =>
+      Effect.gen(function* () {
+        const doc = yield* page.open({
+          url: `${origin}/read/items`,
+          html: "<main>PRIVATE_ITEMS</main>",
+        })
+        yield* doc.expectScript(Reader)
+        yield* doc.expectAttached("html[data-notebook]")
+        yield* doc.locator("main").screenshot(name === "CrossOwner" ? "saved" : "items")
+      }),
+  })
+}
+
+function suite() {
+  switch (process.env.LAPEL_EXPERIENCE) {
+    case "compare":
+      return cases.map(scenario)
+    case "duplicates":
+      return [scenario("Reference"), scenario("SameOwner"), reader("CrossOwner"), reader("Later")]
+    default:
+      return [scenario("Reference")]
+  }
+}
+
+export default suite()

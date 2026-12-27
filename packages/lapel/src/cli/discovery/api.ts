@@ -11,7 +11,7 @@ interface Entry {
   readonly source: string
   readonly signature: string
   readonly methods?: readonly string[]
-  readonly receiver?: "Browser.Popup"
+  readonly receiver?: "Browser.Popup" | "Chrome.Popup"
   readonly related: readonly SymbolName[]
   readonly commonErrors: readonly string[]
   readonly module: string
@@ -45,7 +45,9 @@ function describe(
   catalog.push({
     symbol,
     ...signatures[symbol],
-    ...(symbol.startsWith("Panel.") && { receiver: "Browser.Popup" as const }),
+    ...(symbol.startsWith("Panel.") && {
+      receiver: module === browser ? "Browser.Popup" : "Chrome.Popup",
+    }),
     module,
     hosts,
     permissions,
@@ -108,6 +110,7 @@ describe(
     "Safari.Target",
     "Extension.make",
     "Chrome.compile",
+    "Chrome.Popup",
     "Chrome.Worker",
     "Chrome.ContentScript",
     "Chrome.Overlay",
@@ -133,6 +136,7 @@ describe(
     "Chrome.ContentScript",
     "Chrome.Overlay",
     "Browser.Popup",
+    "Chrome.Popup",
     "Browser.Storage.record",
     "Browser.Storage.persistent",
     "Panel.query",
@@ -441,13 +445,12 @@ describe(
   "Browser.Popup",
   popup,
   [],
-  "Declare one toolbar popup. Default-export Panel.implement with Panel.commands(message, table, { onDefect }) for Effect UI, or Panel.mount(root => setup) for a custom tree managed by a scoped Effect.",
+  "Declare a shared toolbar popup. Use Chrome.Popup when you need worker queries or mutations. Default-export Panel.implement with Panel.commands(message, table, { onDefect }) for Effect UI, or Panel.mount(root => setup) for a custom tree managed by a scoped Effect.",
   'Browser.Popup("Panel", { entry: "./src/Panel.ts", title: "Notes" })',
   [
     "Panel.commands",
     "Panel.command",
-    "Panel.query",
-    "Panel.mutation",
+    "Chrome.Popup",
     "Browser.closePopup",
     "Browser.openShortcuts",
     "Browser.ContentScript",
@@ -468,26 +471,39 @@ describe(
   ],
 )
 describe(
+  "@lapeljs/core/chrome",
+  "Chrome.Popup",
+  popup,
+  [],
+  "Declare a toolbar popup with the Browser.Popup methods plus Panel.query and Panel.mutation for Chrome.Worker actions. Use Browser.Popup for a popup that only needs commands to keep the worker query cache out of its bundle.",
+  'Chrome.Popup("Panel", { entry: "./src/Panel.ts", title: "Notes" })',
+  [
+    "Browser.Popup",
+    "Chrome.Worker",
+    "Panel.commands",
+    "Panel.command",
+    "Panel.query",
+    "Panel.mutation",
+  ],
+  [
+    "Choose a single popup declaration. List it in each worker action’s from array and reuse it when defining queries, commands and the implementation.",
+  ],
+  ["BrowserTest.worker", "BrowserTest.popup", "BrowserTest.Popup"],
+)
+describe(
   browser,
   "Panel.commands",
   popup,
   [],
-  "Call commands on the result of Browser.Popup. Pass the returned table to Panel.implement and dispatch Commands.Save.make({ enabled: true }) from the component. Each entry may declare its own uses, args and run, or use Panel.command or Panel.mutation.",
+  "Call commands on a Browser.Popup or Chrome.Popup. Pass the returned table to Panel.implement and dispatch Commands.Read.make() from the component. Each entry can declare its own uses, args and run or use Panel.command.",
   `Panel.commands(Message, {
   Read: Panel.command(Page.Read, {
     onSuccess: title => Message.Loaded({ title }),
     onFailure: () => Message.Failed()
-  }),
-  Save: Panel.mutation(Settings.SetEnabled, {
-    invalidates: [Enabled],
-    onSuccess: () => Message.Ready(),
-    onFailure: () => Message.Failed()
   })
-}, { queries: [Enabled], onDefect: () => Message.Failed() })`,
-  ["Browser.Popup", "Panel.command", "Panel.query", "Panel.mutation"],
-  [
-    "Use the same popup declaration, message schema and query instances throughout. Query and command names must be distinct.",
-  ],
+}, { onDefect: () => Message.Failed() })`,
+  ["Browser.Popup", "Chrome.Popup", "Panel.command", "Panel.query", "Panel.mutation"],
+  ["Use the same popup declaration and message schema for the component and its commands."],
   ["BrowserTest.popup", "BrowserTest.Popup"],
 )
 describe(
@@ -495,43 +511,46 @@ describe(
   "Panel.command",
   popup,
   [],
-  "In the command table of a Browser.Popup, map one content or worker action to UI messages. Both callbacks receive the original decoded arguments after the result or error. Use mode to choose concurrent, switch or queue.",
+  "In the command table of a Browser.Popup or Chrome.Popup, map one content or worker action to UI messages. Both callbacks receive the original decoded arguments after the result or error. Use mode to choose concurrent, switch or queue.",
   `Panel.command(Page.Read, {
   onSuccess: title => Message.Loaded({ title }),
   onFailure: () => Message.Failed()
 })`,
-  ["Browser.Popup", "Panel.commands", "Action.make", "Panel.mutation"],
+  ["Browser.Popup", "Chrome.Popup", "Panel.commands", "Action.make", "Panel.mutation"],
   [
     "Use a struct or void payload. Handle transport errors and action defects alongside declared errors. Worker actions must allow this popup in from.",
   ],
   ["BrowserTest.action", "BrowserTest.popup", "BrowserTest.Popup"],
 )
 describe(
-  browser,
+  "@lapeljs/core/chrome",
   "Panel.query",
   popup,
   [],
-  "Bind a read-only worker action on a Browser.Popup. Add the resulting Enabled service to Panel.commands using queries: [Enabled]. Watch it in the component’s queries with { query: Enabled, args: () => ({}) }. Dispatch Enabled.refresh() for an explicit refresh.",
+  "Bind a read-only worker action on a Chrome.Popup. Add the resulting Enabled service to Panel.commands using queries: [Enabled]. Watch it in the component’s queries with { query: Enabled, args: () => ({}) }. Dispatch Enabled.refresh() for an explicit refresh.",
   'Panel.query("Enabled", Settings.GetEnabled, { poll: { initial: "2 seconds", max: "30 seconds" } })',
-  ["Browser.Popup", "Panel.commands", "Panel.mutation", "Chrome.Worker"],
+  ["Chrome.Popup", "Panel.commands", "Panel.mutation", "Chrome.Worker"],
   [
-    "Allow this popup in the worker action’s from list. Polling backs off on failure or when healthy returns false. Use redact: true to wrap successful values in Redacted.",
+    "Allow this popup in the worker action’s from list. Query and command names must be distinct. Use redact: true to wrap successful values in Redacted.",
+    'Polling backs off on failure or when healthy returns false. Local polling continues offline while visible. Set poll.offline to "pause" for reads that require a connection.',
     'To prove this query, include Enabled in covers and check an exact change around yield* popup.button("Refresh").press("Enter", { command: Enabled }). A save that invalidates Enabled proves only the save.',
   ],
   ["BrowserTest.worker", "BrowserTest.popup", "BrowserTest.Popup"],
 )
 describe(
-  browser,
+  "@lapeljs/core/chrome",
   "Panel.mutation",
   popup,
   [],
-  "In a Browser.Popup command table, run a worker write once and refresh the listed queries before delivering the result message. Set afterRefetch to bound the wait.",
-  `Panel.mutation(Settings.SetEnabled, {
-  invalidates: [Enabled],
-  onSuccess: () => Message.Ready(),
-  onFailure: () => Message.Failed()
-})`,
-  ["Browser.Popup", "Panel.commands", "Panel.command", "Panel.query"],
+  "In a Chrome.Popup command table, dispatch Commands.Save.make({ enabled: true }) to write once and refresh the listed queries before delivering the result message. Set afterRefetch to bound the wait.",
+  `Panel.commands(Message, {
+  Save: Panel.mutation(Settings.SetEnabled, {
+    invalidates: [Enabled],
+    onSuccess: () => Message.Ready(),
+    onFailure: () => Message.Failed()
+  })
+}, { queries: [Enabled], onDefect: () => Message.Failed() })`,
+  ["Chrome.Popup", "Panel.commands", "Panel.command", "Panel.query"],
   [
     "List every invalidated query in this table’s queries option. A lost reply can follow a successful write. Check the resulting state before deciding whether to retry.",
   ],
@@ -956,7 +975,7 @@ const services = [
     yield* status.expectText("Ready")
   })
 })`,
-    "In offline Chrome, set or replace an exact method and URL for extension fetch or XHR from a worker or extension document. Supply json with optional status, unavailable: true for a connection failure, or stall: true to hold a worker request. Check the held request with network.expectPending({ method, url }). Replacing the route aborts it. For page requests use page.open responses.",
+    "In offline Chrome, set or replace an exact method and URL for fetches made by the installed extension worker. Direct requests from toolbar popups, preview documents and frames cannot use these routes. Supply json with optional status, unavailable: true for a connection failure, or stall: true to hold a worker request. Check the held request with network.expectPending({ method, url }). Replacing the route aborts it. For page requests use page.open responses.",
     "Use a declared origin and supply the extension’s normal host permissions. A route alone does not prove a request. Check a resulting change. For a covered overlay command, call expectScript first and scope the input to the closed shadow host.",
     ["Test.Fixture.compose", "Test.Fixture.Network", "BrowserTest.Page", "Chrome.Overlay"],
   ],
@@ -1025,9 +1044,9 @@ const services = [
     yield* popup.close()
   })
 })`,
-    "Use fixture from Test.Fixture.compose and Commands from Panel.commands. Open the fixture page before the installed toolbar. Locate a single control by role and name or CSS. Preview opens a separate document for layout checks. End it to return to the toolbar. Use screenshot for a measurement and expectScreenshot for a comparison against a reviewed PNG.",
+    "Use fixture from Test.Fixture.compose and Commands from the Panel.mutation example. Open the fixture page before the installed toolbar. Locate a single control by role and name or CSS. Preview opens a separate document for layout checks. End it to return to the toolbar. Use screenshot for a measurement and expectScreenshot for a comparison against a reviewed PNG.",
     "Preview and screenshots cannot prove a toolbar command. Use the real toolbar and check a change. popup.expectAction sends a separate request for an exact success or declared error. Close the popup before upgrading or terminating the worker.",
-    ["BrowserTest.Extension", "BrowserTest.Page", "Test.Fixture.compose", "Panel.commands"],
+    ["BrowserTest.Extension", "BrowserTest.Page", "Test.Fixture.compose", "Panel.mutation"],
   ],
   [
     "BrowserTest.Clipboard",

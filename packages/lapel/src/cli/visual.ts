@@ -15,6 +15,7 @@ import {
 import { join, resolve, sep } from "node:path"
 import { Schema } from "effect"
 import { type Control, ScreenshotName } from "../testing/controls.ts"
+import { BrowserFailure } from "./failure.ts"
 import { digest } from "./revision.ts"
 import type { TestReceipt } from "./tests.ts"
 import { countDifferences, decodeScreenshot } from "./visual-png.ts"
@@ -140,10 +141,26 @@ function measure(
   }
 }
 
-export async function captureVisual(control: Capture, png: Uint8Array): Promise<VisualReceipt> {
+export function visualBudget() {
+  return { names: new Set<string>(), bytes: 0 }
+}
+export type VisualBudget = ReturnType<typeof visualBudget>
+
+export async function captureVisual(
+  control: Capture,
+  png: Uint8Array,
+  budget: VisualBudget = visualBudget(),
+): Promise<VisualReceipt> {
+  const { name: id } = control
+  if (budget.names.has(id)) throw new BrowserFailure({ category: "duplicate-screenshot" })
+  if (
+    png.byteLength > maxPngBytes ||
+    budget.names.size >= maxScreenshots ||
+    budget.bytes + png.byteLength > maxBytes
+  )
+    throw new BrowserFailure({ category: "screenshot-limit" })
   try {
-    const { name: id } = control
-    assert(validName(id) && png.length <= maxPngBytes)
+    assert(validName(id))
     const { LAPEL_ARTIFACTS: destination, LAPEL_BASELINES: baselines } = process.env
     const name = `${id}.png`
     const bytes = Buffer.from(png)
@@ -163,6 +180,10 @@ export async function captureVisual(control: Capture, png: Uint8Array): Promise<
       assert(existing.names.size < maxScreenshots && existing.bytes + bytes.length <= maxBytes)
       write(out.base, new Map([[name, bytes]]))
     }
+    // Measure and write synchronously before charging the session. A rejected
+    // capture produces no receipt and must leave room for the next case.
+    budget.names.add(id)
+    budget.bytes += bytes.length
     return receipt
   } catch {
     throw new Error("Could not verify the screenshot")

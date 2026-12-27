@@ -3,7 +3,12 @@ import type { PageControl } from "../testing/controls.ts"
 import { chromeControl, waitForControl } from "./chrome-controls.ts"
 import { observeControl } from "./chrome-controls-observe.ts"
 import { BrowserFailure } from "./failure.ts"
-import { descendants, findControl, findOverlayHost } from "./overlay-controls-scope.ts"
+import {
+  controlTree,
+  findControl,
+  findOverlayHost,
+  waitForPaint,
+} from "./overlay-controls-scope.ts"
 
 type Size = { width: number; height: number }
 type Bounds = Size & { x: number; y: number }
@@ -107,7 +112,7 @@ async function drag(
       x: start.x + cssLayoutViewport.pageX,
       y: start.y + cssLayoutViewport.pageY,
     })
-    if (!(await descendants(session, target)).has(backendNodeId))
+    if (!(await controlTree(session, target)).ids.has(backendNodeId))
       throw new BrowserFailure({ category: "covered" })
   }
   await hit()
@@ -146,10 +151,11 @@ async function drag(
 // A secondary CDP session can reset an emulated viewport to Chrome's minimum
 // window width when capturing a clip. Keep capture on Playwright's own session.
 async function capture(page: Page, session: CDPSession, control: Capture, host?: string) {
+  await waitForControl(() => waitForPaint(session, host))
   if (!control.locator && !host) return page.screenshot()
   const clip = await waitForControl(async () => {
     const target = control.locator
-      ? await findControl(session, control.locator, host)
+      ? await findControl(session, control.locator, { host })
       : host && (await findOverlayHost(session, host))
     if (!target) throw new BrowserFailure({ category: "missing" })
     const { status, box } = await observeControl(session, control, target)
@@ -175,11 +181,11 @@ export async function overlayControl(
     if (control.kind === "screenshot" || control.kind === "expectScreenshot")
       return await capture(page, session, control, host)
     if (control.kind !== "drag" && control.kind !== "expectBox" && control.kind !== "expectUrl") {
-      return await chromeControl(session, control, host)
+      return await chromeControl(session, control, { host })
     }
 
     const resolve = async () => {
-      const target = await findControl(session, control.locator, host)
+      const target = await findControl(session, control.locator, { host })
       if (!target) throw new BrowserFailure({ category: "missing" })
       const visible = await observeControl(
         session,

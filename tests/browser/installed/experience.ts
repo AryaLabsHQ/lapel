@@ -3,6 +3,8 @@ import { cpSync, mkdtempDisposableSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { requireOffline } from "../../../packages/lapel/src/cli/installed-scenario.ts"
 import type { verify } from "../../../packages/lapel/src/cli/verify.ts"
+import { collectVisuals } from "../../../packages/lapel/src/cli/visual.ts"
+import { decodeScreenshot } from "../../../packages/lapel/src/cli/visual-png.ts"
 import type { VisualReceipt } from "../../../packages/lapel/src/cli/visual-protocol.ts"
 
 requireOffline("chrome")
@@ -15,17 +17,15 @@ const current = join(scratch.path, "current")
 cpSync(join(import.meta.dir, "experience"), cwd, { recursive: true })
 cpSync(join(import.meta.dir, "fixture/tsconfig.json"), join(cwd, "tsconfig.json"))
 
-function run(compare: boolean): Awaited<ReturnType<typeof verify>> {
+function run(suite: "reference" | "compare" | "duplicates"): Awaited<ReturnType<typeof verify>> {
   const result = Bun.spawnSync([process.execPath, cli, "verify", "--clean", "--json"], {
     cwd,
     env: {
       ...process.env,
-      LAPEL_ARTIFACTS: compare ? current : reference,
-      ...(compare && {
-        LAPEL_COMPARE: "1",
-        LAPEL_BASELINES: reference,
-        LAPEL_CAPTURE_FAILURES: "1",
-      }),
+      LAPEL_EXPERIENCE: suite,
+      LAPEL_ARTIFACTS: { reference, compare: current, duplicates: undefined }[suite],
+      LAPEL_BASELINES: suite === "compare" ? reference : undefined,
+      LAPEL_CAPTURE_FAILURES: suite === "compare" ? "1" : undefined,
     },
     timeout: 60_000,
   })
@@ -41,7 +41,7 @@ function run(compare: boolean): Awaited<ReturnType<typeof verify>> {
     scratch.path,
   ])
     assert(!log.includes(value), "The CLI disclosed private fixture data")
-  assert.equal(result.exitCode, compare ? 1 : 0, log)
+  assert.equal(result.exitCode, suite === "reference" ? 0 : 1, log)
   return JSON.parse(output)
 }
 
@@ -51,7 +51,7 @@ function digest(directory: string, id: string) {
   return new Bun.CryptoHasher("sha256").update(png).digest("hex")
 }
 
-const captured = run(false)
+const captured = run("reference")
 assert.equal(captured.status, "passed")
 const command = captured.evidence.find(({ id }) => id === "Panel/Save")
 assert.deepEqual(command, {
@@ -75,12 +75,15 @@ for (const id of ["draft", "saved"]) {
   assert(referenceImage?.persisted)
   assert.deepEqual([referenceImage.width, referenceImage.height], [200, 32])
   assert.equal(referenceImage.sha256, digest(reference, id))
+  // Sample the top-left background pixel after the row's filter byte. The
+  // transition must have reached its final color without a sleep in the test.
+  const { buffer } = decodeScreenshot(readFileSync(join(reference, `${id}.png`)))
+  assert.equal(buffer.toString("hex", 1, 4), id === "draft" ? "ff0000" : "0000ff")
 }
-assert.notEqual(digest(reference, "draft"), digest(reference, "saved"))
 
 // Reopen the same extension in fresh profiles. A failed comparison must preserve
 // the actual PNG and the successful sibling's independently graded command.
-const checked = run(true)
+const checked = run("compare")
 assert.equal(checked.status, "failed")
 const [receipt] = checked.receipts
 const scenarios = receipt?.scenarios
@@ -95,6 +98,12 @@ assert.deepEqual(
     ["Unchanged", "failed", "assertion"],
     ["Measure", "failed", "popup.control"],
   ],
+)
+assert.deepEqual(
+  receipt.failures
+    ?.filter((failure) => failure.category === "assertion")
+    .map((failure) => failure.missingOutcome),
+  ["Panel/Save", "Panel/Save", "Panel/Save"],
 )
 const commands = checked.evidence.filter(({ id }) => id === "Panel/Save")
 assert.deepEqual(
@@ -150,6 +159,40 @@ assert.deepEqual(
   unchanged.steps.filter(({ op }) => op.startsWith("storage.expect")).map(({ changed }) => changed),
   [false, false],
 )
+
+// Even when no PNGs are written, names are shared by all cases in a run.
+// The second use fails at the capture step, preserving earlier and later proof.
+const duplicates = run("duplicates")
+assert.equal(duplicates.status, "failed")
+assert.deepEqual(
+  duplicates.receipts.map(({ id, failedCases }) => [id, failedCases]),
+  [
+    ["Panel", [2]],
+    ["Reader", [1]],
+  ],
+)
+for (const group of duplicates.receipts) {
+  const [failure] = group.failures ?? []
+  assert(failure)
+  const scenario = group.scenarios?.[failure.case - 1]
+  assert(scenario)
+  assert.equal(failure.category, "duplicate-screenshot")
+  assert.equal(failure.control, "screenshot")
+  assert.equal(failure.step, group.id === "Panel" ? "popup.control" : "page.control")
+  assert.equal(failure.stepIndex, scenario.steps.length + 1)
+}
+assert.deepEqual(
+  collectVisuals(duplicates.receipts).map(({ id, persisted }) => [id, persisted]),
+  [
+    ["draft", false],
+    ["saved", false],
+    ["items", false],
+  ],
+)
+assert.deepEqual(
+  duplicates.evidence.filter(({ status }) => status === "passed").map(({ id }) => id),
+  ["Panel", "Panel/Save", "Reader"],
+)
 console.log(
-  `Chrome ${captured.browser?.version} verified command changes and screenshot comparisons`,
+  `Chrome ${captured.browser?.version} verified command changes, screenshot comparisons and duplicate names`,
 )

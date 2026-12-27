@@ -1,5 +1,5 @@
 import type { BrowserContext, Route } from "playwright"
-import type { fixtureResponse } from "../testing/fixture-protocol.ts"
+import { type fixtureResponse, fixtureUrl } from "../testing/fixture-protocol.ts"
 import type { BrowserStep, Installation } from "../testing/protocol.ts"
 import * as Observation from "./observations.ts"
 
@@ -52,8 +52,9 @@ async function expectPending(service: Service, context: BrowserContext) {
   return Observation.playwright
 }
 
-// Install above the profile's deny-all handler. Match only this extension's
-// own worker or documents. Page fixtures have a separate, same-origin table.
+// The toolbar is a CDP-only target. Serving its Playwright preview would let
+// a preview pass with a response unavailable to the real popup. Only the
+// installed worker can consume these routes. Page responses stay local.
 export async function fixtureNetwork(
   context: BrowserContext,
   installation: Installation,
@@ -63,20 +64,18 @@ export async function fixtureNetwork(
   await context.route(/^https?:/, (route) => {
     const request = route.request()
     const id = extensionId()
+    const worker = request.serviceWorker()
     const service = routes.get(`${request.method()} ${request.url()}`)
     if (
       !id ||
+      !worker?.url().startsWith(`chrome-extension://${id}/`) ||
       !service ||
       request.isNavigationRequest() ||
       request.redirectedFrom() ||
       !["fetch", "xhr"].includes(request.resourceType())
     )
       return route.abort()
-    const worker = request.serviceWorker()
-    const origin = worker?.url() ?? request.frame().url()
-    if (!origin.startsWith(`chrome-extension://${id}/`)) return route.abort()
     if (!service.response.stall) return respond(route, service.response)
-    if (!worker) return route.abort()
     // Playwright waits for abort or fulfill even after this callback returns.
     service.pending.add(route)
     service.wake?.()
@@ -87,8 +86,9 @@ export async function fixtureNetwork(
   }
   return {
     async step({ op, route }: ServiceStep | PendingStep) {
-      const url = new URL(route.url)
-      if (!installation.origins.includes(url.origin)) throw new Error("Undeclared fixture service")
+      const url = fixtureUrl(route.url)
+      if (!url || !installation.origins.includes(url.origin))
+        throw new Error("Undeclared fixture service")
       const key = `${route.method} ${url.href}`
       const prior = routes.get(key)
       if (op === "fixture.expectPending") {

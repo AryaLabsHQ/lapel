@@ -320,8 +320,15 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
     )
   }
   if (failedStep !== undefined || preview || cold || (previous && !sameId)) return false
-  return [test.id, ...(test.covers ?? [])].every((id) => {
+  return missingOutcome(scenario, test, resources) === undefined
+}
+
+// Inspect completed observations only. A missing result explains a failed claim,
+// but a failed case never contributes evidence to verification.
+export function missingOutcome(scenario: Scenario, test: TestRef, resources: Resources) {
+  const completed = { ...scenario, status: "passed" } as const
+  return [test.id, ...(test.covers ?? [])].find((id) => {
     const required = installedRequirement(resources.get(id))
-    return required && installedObservation(id, required, scenario)
+    return !required || !installedObservation(id, required, completed)
   })
 }

@@ -21,6 +21,10 @@ Open line 42 in the registered source file. If the operation came from a separat
 
 Run `rerun` from the extension directory to repeat the matching resource and layer. If you used a custom entry, add that entry after `test`. Preserve any [installed test prerequisites](installed.md), including `LAPEL_PREVIOUS_ZIP` for an upgrade. A blocked scenario needs its runner or session setup resolved before a retry. Check a stale receipt against the current revision before acting on it.
 
+A case that completes all its steps can still fail an assertion. Check `missingOutcome` for the first resource that lacks proof. For a [command](journeys.md), look for a named input followed by a changed result.
+
+For `duplicate-screenshot`, choose a new name across the entire run. For `screenshot-limit`, check the [image limits](visual.md#compare-later-runs). A comparison mismatch keeps the actual dimensions and pixel counts on the failed scenario’s last step under `visual`.
+
 ## Local Effect cases
 
 For local assertions, follow `file` and `line` when present. Lapel reports a line only when the exception stack identifies the registered file. A known Effect UI assertion can also include its method, such as `toHaveText`. For `effect`, inspect the typed failure path. For `defect`, look for a throw or unexpected failure. A missing or ambiguous locator calls for checking how many elements match the rendered view.

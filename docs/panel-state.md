@@ -1,6 +1,16 @@
 # Read and update worker state from a popup
 
-Use `Panel.command` for one page or worker action. Use `Panel.query` for a worker read that the UI watches and `Panel.mutation` for a worker write that changes what the read returns. These helpers use Effect UI's command services and query cache. A worker action must allow the popup in its `from` list.
+Both `Browser.Popup` and `Chrome.Popup` expose `Panel.command` for a single page or worker action and `Panel.commands` for the command table. Use `Browser.Popup` from `@lapeljs/core/browser` when you only need commands. This keeps the worker query runtime out of the popup bundle.
+
+For a popup that watches worker state, declare the panel with `Chrome.Popup` in the [resource module](../packages/lapel/test/panel/state-resources.ts).
+
+```ts
+import * as Chrome from "@lapeljs/core/chrome"
+
+export const Panel = Chrome.Popup("Panel", { title: "Counter", entry: "./state-popup.ts" })
+```
+
+`Chrome.Popup` adds `Panel.query` for watched reads and `Panel.mutation` for writes that change what those reads return. Both use Effect UI's command services and query cache. A worker action must allow the popup in its `from` list.
 
 ## Map an action to a message
 
@@ -44,7 +54,7 @@ Declare `queries: { status: { query: Status, args: () => ({}) } }` on `Html.comp
 
 Both `$.queries.status` in `update` and `h.queries.status` in the view expose an `AsyncResult`. Use `AsyncResult.value(status)` to display the last good value through a failure. Check for `Success` before enabling edits. With `redact: true`, the success value is wrapped in `Redacted` and the Effect UI message log hides its contents. Use `Redacted.value` where the UI needs to read it.
 
-Only poll actions that are safe to repeat. Polling is opt-in. The interval starts after a read settles, doubles on a failure or an unhealthy result up to `max`, and resets to `initial` on recovery. Durations accept milliseconds or Effect duration strings. The optional `healthy` function receives the decoded worker result before redaction. Use a fresh argument object when opening a watch so separate mounts have independent polling histories.
+Only poll actions that are safe to repeat. Polling is opt-in. The interval starts after a read settles, doubles on a failure or an unhealthy result up to `max`, and resets to `initial` on recovery. Durations accept milliseconds or Effect duration strings. The optional `healthy` function receives the decoded worker result before redaction. If it throws, Lapel keeps the result and backs off as for an unhealthy read. Use a fresh argument object when opening a watch so separate mounts have independent polling histories.
 
 The default `poll.offline` policy is `"continue"`. A visible popup can still reach its extension worker while the browser reports that the network is offline. Lapel schedules an explicit invalidation for the watched entry on the Effect clock. Hidden popups wait until visible. If the last watcher leaves, a pending deadline can mark the cache entry stale without calling the worker again. Closing the popup cancels its timers.
 
@@ -64,7 +74,7 @@ Result: (_, { text }) => text,
 
 Each issued mutation calls the worker once. Effect UI holds successful values with an identity patch while the write runs, dropping outstanding reads of those entries. A lost acknowledgement can mean the worker already applied the change. Lapel maps the failure to a message and refreshes the affected queries, just as it does on success. It never retries the write.
 
-By default the message waits for the watched queries to settle, including a failed refresh. Setting `afterRefetch` to a finite duration limits that wait and lets the reads continue. Use a separate guard if an early message would allow an unsafe second write. Closing the popup interrupts local work. The worker may still complete an action it already received.
+By default the message waits for the watched queries to settle, including a failed refresh. Setting `afterRefetch` to a finite duration limits that wait and lets the reads continue. Lapel rejects invalid or negative durations when declaring the command table. Use a separate guard if an early message would allow an unsafe second write. Closing the popup interrupts local work. The worker may still complete an action it already received.
 
 ## Inspect and test
 

@@ -86,6 +86,15 @@ test("source inventory, original manifests and local fixtures stay out of the de
   expect(existsSync(join(input, "apps/extension/.env"))).toBeFalse()
   expect(existsSync(join(input, "tsconfig.base.json"))).toBeTrue()
   checkInputs()
+  writeFileSync(join(root, "tsconfig.extra.json"), "{}")
+  expect(checkInputs).toThrow("dependency inputs changed")
+})
+
+test("patch changes invalidate a staged install even with the same lockfile", () => {
+  using temp = scratch()
+  const { entry, root } = project(temp.path)
+  writeFileSync(join(root, "patches/dep.patch"), "patch")
+  const { checkInputs } = stageProject(entry, temp.path)
   writeFileSync(join(root, "patches/dep.patch"), "changed")
   expect(checkInputs).toThrow("dependency inputs changed")
 })
@@ -358,6 +367,7 @@ esac`,
         mode === "protocol" ? "VerifyRunnerProtocol" : "VerifyOffline",
       )
       expect(commands).toContain("--network none")
+      expect(commands).toContain("--cap-drop ALL --security-opt no-new-privileges")
       expect(commands).not.toContain("--mount")
       expect(commands.includes("LAPEL_CAPTURE_FAILURES=1")).toBe(mode === "protocol")
       if (mode === "lost" || mode === "unowned") {

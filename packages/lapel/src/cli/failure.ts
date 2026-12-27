@@ -50,9 +50,14 @@ export const FailureDetail = Schema.Struct({
     "disabled",
     "covered",
     "mismatch",
+    "duplicate-screenshot",
+    "screenshot-limit",
   ]),
   line: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000_000 }))),
   assertion: Schema.optionalKey(Assertion),
+  missingOutcome: Schema.optionalKey(
+    Schema.String.check(Schema.makeFilter((id) => id.split("/").every(validId))),
+  ),
   step: Schema.optionalKey(BrowserOperation),
   stepIndex: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 256 }))),
   locator: Schema.optionalKey(Schema.Literals(["selector", "role"])),
@@ -75,6 +80,7 @@ function localFailure(detail: FailureDetail) {
   return (
     isLocalCategory(detail.category) &&
     (!detail.assertion || detail.category === "assertion") &&
+    !detail.missingOutcome &&
     !detail.step &&
     !detail.control &&
     !detail.measurement &&
@@ -152,13 +158,25 @@ export const CaseFailure = Schema.Struct({
   ),
 }).check(
   Schema.makeFilter(
-    ({ step, stepIndex, locator, control, measurement, category, assertion, viewport, visual }) => {
+    ({
+      step,
+      stepIndex,
+      locator,
+      control,
+      measurement,
+      category,
+      assertion,
+      viewport,
+      visual,
+      missingOutcome,
+    }) => {
       if ((visual || viewport) && (!control || !stepIndex)) return false
       if (
         visual &&
         (!visual.persisted || visual.baselineSha256 || !/^failure-[a-f0-9]{32}$/.test(visual.id))
       )
         return false
+      if (missingOutcome && (category !== "assertion" || assertion || step)) return false
       if (assertion && (category !== "assertion" || step)) return false
       if ((stepIndex && !step) || (locator && !control)) return false
       if (
@@ -168,6 +186,13 @@ export const CaseFailure = Schema.Struct({
           : step === "page.control" && Schema.is(PageControlKind)(control))
       )
         return false
+      if (category === "duplicate-screenshot" || category === "screenshot-limit")
+        return (
+          !visual &&
+          !measurement &&
+          !!stepIndex &&
+          (control === "screenshot" || control === "expectScreenshot")
+        )
       if (!measurement) return true
       if (category !== "mismatch") return false
       if (measurement.kind === "lines")
@@ -223,6 +248,13 @@ export function validFailures(receipt: TestReceipt, refs: readonly TestRef[], ta
       if (
         (failure.visual || failure.viewport) &&
         (!ref?.installation || scenario?.status !== "failed")
+      )
+        return false
+      if (
+        failure.missingOutcome &&
+        (!ref?.installation ||
+          scenario?.failedStep !== "assertion" ||
+          ![ref.id, ...(ref.covers ?? [])].includes(failure.missingOutcome))
       )
         return false
       if (failure.stepIndex) {

@@ -5,14 +5,31 @@ import { Extension } from "@lapeljs/core"
 import * as Browser from "@lapeljs/core/browser"
 import * as Test from "@lapeljs/core/browser/testing"
 import { build } from "@lapeljs/core/build"
-import { Cause, Effect, Exit, Redacted } from "effect"
+import * as Chrome from "@lapeljs/core/chrome"
+import { Cause, Effect, Exit, Redacted, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { MessageLog } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
 import { Locator, Story } from "effect/ui/testing"
 import { Bindings } from "../../src/binding.ts"
+import { Page } from "./resources.ts"
 import panel, { Commands, component, M, Status } from "./state-popup.ts"
 import { Panel, Worker } from "./state-resources.ts"
+
+test("portable popups expose the command helpers without worker state", () => {
+  const portable = Browser.Popup("Portable", { title: "Portable", entry: import.meta.url })
+  const read = portable.command(Page.Read, {
+    onSuccess: (text) => M.Result({ text }),
+    onFailure: () => M.Result({ text: "failed" }),
+  })
+  expect(read.uses.action).toBe(Page.Read)
+  expect(Effect.runSync(read.run({ action: () => Effect.succeed("title") }, {}))).toEqual(
+    M.Result({ text: "title" }),
+  )
+  expect(portable).not.toHaveProperty("query")
+  expect(portable).not.toHaveProperty("mutation")
+})
 
 test("query and mutation participate in the worker graph", async () => {
   const extension = Extension.at(
@@ -63,7 +80,7 @@ test("a command waits for its invalidated query in Story and HtmlScene", () =>
     ),
   ))
 
-const counter = Effect.fnUntraced(function* () {
+const counter = Effect.fnUntraced(function* (app: typeof panel = panel) {
   let saved = 1
   const set = (value: number) => {
     saved = value
@@ -76,7 +93,7 @@ const counter = Effect.fnUntraced(function* () {
         return true
       }),
   })
-  const { play } = yield* Test.popup(panel, { bindings: [worker] })
+  const { play } = yield* Test.popup(app, { bindings: [worker] })
   yield* play.expect(Locator.text("Success 1")).toExist()
   return { worker, play, set }
 })
@@ -159,7 +176,19 @@ test("declaration checks preserve query identity, panel ownership and polling bo
     onSuccess: onDefect,
     onFailure: onDefect,
   })
-  const alias = Browser.Popup("Panel", { title: "Another", entry: import.meta.url })
+  for (const afterRefetch of [-1, Number.NaN, "-Infinity", "1e3 seconds"] as const) {
+    expect(() =>
+      Panel.commands(M, { Save: { ...save, afterRefetch } }, { queries: [Status], onDefect }),
+    ).toThrow("afterRefetch")
+  }
+  expect(
+    Panel.commands(
+      M,
+      { Save: { ...save, afterRefetch: 0 } },
+      { queries: [Status], onDefect },
+    ).Save.make({ amount: 2 }).afterRefetch,
+  ).toBeDefined()
+  const alias = Chrome.Popup("Panel", { title: "Another", entry: import.meta.url })
   expect(() => alias.commands(M, {}, { queries: [Status], onDefect })).toThrow("own queries")
   expect(() => Panel.commands(M, { Save: save }, { onDefect })).toThrow("Undeclared query")
   expect(() => Panel.commands(M, { Status: save }, { queries: [Status], onDefect })).toThrow(
@@ -196,3 +225,90 @@ test("an interrupted mutation sends no message and never enters a failure mapper
   expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
   expect(calls).toBe(1)
 })
+
+test("a poll due during a write waits for confirmation, then starts an independent trace", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { worker, play } = yield* counter()
+        yield* worker.delayNextReply(Worker.Set, "4 seconds")
+        yield* play.click("Save")
+        yield* TestClock.adjust("3 seconds")
+        yield* worker.expectCalls(Worker.Get, 1)
+        expect(play.root.model()).toBe("saving")
+        yield* TestClock.adjust("1 second")
+        yield* play.expect(Locator.text("Success 2")).toExist()
+        yield* worker.expectCalls(Worker.Get, 2)
+        yield* TestClock.adjust("2 seconds")
+        yield* worker.expectCalls(Worker.Get, 3)
+        const fetches = play.root.fetches()
+        expect(fetches).toHaveLength(3)
+        expect(fetches[1]?.parentSpanId).toBeDefined()
+        expect(fetches[2]?.parentSpanId).toBeUndefined()
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+  ))
+
+test("overlapping mutations reconcile once after both replies", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const overlap = Html.component({
+          name: "Counter",
+          message: M,
+          model: Schema.String,
+          queries: { status: { query: Status, args: () => ({}) } },
+        }).make({
+          init: () => "ready",
+          update: {
+            Save: ($) =>
+              $.set("").run(Commands.Save.make({ amount: 2 }), Commands.Save.make({ amount: 3 })),
+            Result: ($, { text }) => $.model + text,
+            Refresh: ($) => $.model,
+          },
+          view: (h) =>
+            h.div(
+              h.p(
+                h.queries.status._tag === "Success"
+                  ? `Success ${Redacted.value(h.queries.status.value)}`
+                  : "pending",
+              ),
+              h.button.on("click", M.Save()).children("Save"),
+            ),
+        })
+        const { worker, play } = yield* counter(
+          Panel.implement({ component: overlap, commands: Commands }),
+        )
+        yield* worker.delayNextReply(Worker.Set, "4 seconds")
+        yield* worker.delayNextReply(Worker.Set, "1 second")
+        yield* play.click("Save")
+        yield* worker.expectCalls(Worker.Set, 2)
+        yield* TestClock.adjust("3 seconds")
+        expect(play.root.model()).toBe("")
+        yield* worker.expectCalls(Worker.Get, 1)
+        yield* TestClock.adjust("1 second")
+        yield* play.expect(Locator.text("Success 3")).toExist()
+        expect(play.root.model()).toMatch(/^(23|32)$/)
+        yield* worker.expectCalls(Worker.Get, 2)
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+  ))
+
+test("a failed post-write read keeps the prior value and recovers without replaying the write", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { worker, play } = yield* counter()
+        yield* worker.dropNextReply(Worker.Get)
+        yield* play.click("Save")
+        yield* play.expect(Locator.text("Failure 1")).toExist()
+        yield* play.click("Save")
+        yield* TestClock.adjust(3999)
+        yield* worker.expectCalls(Worker.Get, 2)
+        yield* TestClock.adjust(1)
+        yield* play.expect(Locator.text("Success 2")).toExist()
+        yield* worker.expectCalls(Worker.Set, 1)
+        yield* worker.expectCalls(Worker.Get, 3)
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+  ))

@@ -189,6 +189,9 @@ test("browser diagnostics identify a control without carrying its selector, name
     { rerun: rerun.replace("--json", "--offline --json") },
     { step: "page.navigate" },
     { category: "private" },
+    { missingOutcome: "Panel/Copy" },
+    { category: "duplicate-screenshot", measurement: undefined },
+    { category: "screenshot-limit", measurement: undefined },
     { assertion: "private" },
   ])
     expect(check({ ...failures[0], ...change })).toBeFalse()
@@ -198,6 +201,35 @@ test("browser diagnostics identify a control without carrying its selector, name
     control: "expectSingleLine",
     locator: "role",
   })
+})
+
+test("a missing outcome must name a declared resource in a completed installed case", () => {
+  const ref = {
+    id: "Panel",
+    layer: "browser",
+    file,
+    covers: [id],
+    installation: { network: "offline", origins: ["https://test.invalid"] },
+  } as const
+  const detail = { category: "assertion", missingOutcome: id } as const
+  expect(() => caseResults([detail])).toThrow()
+  const failures = caseFailures([detail], [ref], "chrome")
+  const receipt: TestReceipt = {
+    id: ref.id,
+    layer: ref.layer,
+    revision: "a".repeat(64),
+    attempted: 1,
+    passed: 0,
+    failed: 1,
+    failedCases: [1],
+    stale: false,
+    scenarios: [{ name: "Scenario", steps: [], status: "failed", failedStep: "assertion" }],
+    failures,
+  }
+  expect(validFailures(receipt, [ref], "chrome")).toBeTrue()
+  expect(validFailures(receipt, [{ ...ref, covers: [] }], "chrome")).toBeFalse()
+  expect(validFailures({ ...receipt, scenarios: [] }, [ref], "chrome")).toBeFalse()
+  expect(Schema.is(CaseFailure)({ ...failures[0], missingOutcome: "not an ID" })).toBeFalse()
 })
 
 test.each([true, false])(

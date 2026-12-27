@@ -1,5 +1,13 @@
 import assert from "node:assert/strict"
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import framework from "../../../package.json" with { type: "json" }
 import { resolveThroughParent } from "../../build/paths.ts"
@@ -73,7 +81,7 @@ const dependencyKeys = [
 // metadata, then transfer the actual implementation with networking disabled.
 // The coordinator and worker still compare every file in Lapel and the original lock.
 function installInputs(
-  build: string,
+  build: Map<string, string | Buffer>,
   project: string,
   stage: Set<string>,
   dependency: (name: string) => Buffer,
@@ -137,22 +145,22 @@ function installInputs(
       record(manifest.patchedDependencies)
       for (const file of Object.values(manifest.patchedDependencies)) {
         assert(typeof file === "string" && safe(file) && file.endsWith(".patch"))
-        write(build, file, dependency(file))
+        build.set(file, dependency(file))
       }
     }
     const encoded = JSON.stringify(manifest)
     assert(!encoded.includes("://"))
-    write(build, name, encoded)
+    build.set(name, encoded)
   }
   if (preview) {
     const { name, version, dependencies, devDependencies, peerDependencies, bin } = framework
     workspaces[previewDir] = { name, version, dependencies, devDependencies, peerDependencies, bin }
-    write(build, join(previewDir, "package.json"), JSON.stringify(workspaces[previewDir]))
+    build.set(join(previewDir, "package.json"), JSON.stringify(workspaces[previewDir]))
     stageCore(previewDir)
   }
   const install = JSON.stringify(lock)
   assert(!install.includes("://"))
-  write(build, "bun.lock", install)
+  build.set("bun.lock", install)
   return members.includes(project) ? project : ""
 
   function stageCore(dest: string) {
@@ -163,30 +171,59 @@ function installInputs(
   }
 }
 
-export function stageProject(entry: string, scratch: string) {
+// Use the exact bytes read for staging to key visual selection. Re-enumerate the
+// inputs when checking freshness so added and removed configs also invalidate it.
+function inventory(entry: string) {
   const dir = realpathSync(dirname(entry))
   const root = rootFor(dir)
   const project = relative(root, dir)
-  const build = join(scratch, "build")
-  const input = join(scratch, "input")
+  const image = new Map<string, string | Buffer>()
   const stage = new Set(["bun.lock"])
-  // The worker compares source and lock digests. Also pin ancillary inputs such
-  // as workspace manifests and patches that may be outside that inventory.
   const dependencies = new Map<string, Buffer>()
   function dependency(name: string) {
-    const bytes = read(join(root, name))
+    const bytes = dependencies.get(name) ?? read(join(root, name))
     dependencies.set(name, bytes)
     return bytes
   }
-  const filter = installInputs(build, project, stage, dependency)
+  const filter = installInputs(image, project, stage, dependency)
+  for (const name of readdirSync(root)) {
+    if (!name.startsWith("tsconfig") || !name.endsWith(".json")) continue
+    dependency(name)
+    stage.add(name)
+  }
+  const files = [...dependencies.keys()].sort().map((name) => [name, digest(dependency(name))])
+  const key = digest(JSON.stringify([project, files]))
+  return { key, dir, root, project, filter, stage, image, dependencies }
+}
+
+export function offlineDependencyDigest(entry: string) {
+  try {
+    return inventory(entry).key
+  } catch {
+    // A cache miss is safe. Actual execution diagnoses unsupported inputs.
+    return undefined
+  }
+}
+
+function changed() {
+  return new Diagnostic({
+    code: "VerifyStale",
+    phase: "inputs",
+    message: "The offline project's dependency inputs changed.",
+    next: "Check the lockfile, workspace manifests, root TypeScript configs and declared patches, then repeat on a stable checkout.",
+  })
+}
+
+export function stageProject(entry: string, scratch: string, expectedDigest?: string) {
+  const { key, dir, root, project, filter, stage, image, dependencies } = inventory(entry)
+  if (expectedDigest !== undefined && key !== expectedDigest) throw changed()
+  const build = join(scratch, "build")
+  const input = join(scratch, "input")
+  for (const [name, bytes] of image) write(build, name, bytes)
   for (const name of Object.keys(snapshot(entry).files)) {
     const path = relative(root, resolve(dir, name))
     assert(safe(path))
     stage.add(path)
-  }
-  for (const name of new Bun.Glob("tsconfig*.json").scanSync({ cwd: root, onlyFiles: true })) {
-    dependency(name)
-    stage.add(name)
   }
   for (const name of stage) {
     const file = name.startsWith(`${previewDir}/`)
@@ -195,16 +232,7 @@ export function stageProject(entry: string, scratch: string) {
     write(input, name, dependencies.get(name) ?? read(file))
   }
   function checkInputs() {
-    try {
-      for (const [name, bytes] of dependencies) assert(bytes.equals(read(join(root, name))))
-    } catch {
-      throw new Diagnostic({
-        code: "VerifyStale",
-        phase: "inputs",
-        message: "The offline project's dependency inputs changed.",
-        next: "Check the lockfile, workspace manifests and declared patches, then repeat on a stable checkout.",
-      })
-    }
+    if (offlineDependencyDigest(entry) !== key) throw changed()
   }
   return { build, input, project, filter, checkInputs }
 }

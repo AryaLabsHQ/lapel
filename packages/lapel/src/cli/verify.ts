@@ -380,7 +380,16 @@ export async function verify(
           throw new Error("Runner inputs changed")
         }
         execution = offline
-          ? await runOffline(entry, runner, inputs, catalog, plan, artifact.sha256, signal)
+          ? await runOffline(
+              entry,
+              runner,
+              inputs,
+              catalog,
+              plan,
+              artifact.sha256,
+              signal,
+              selection?.dependencyDigest,
+            )
           : await runAdapter(runner, inputs, catalog, plan, artifact.sha256, signal)
         browser = execution.browser
       }
@@ -524,7 +533,8 @@ export async function verify(
         !shared &&
         !execution &&
         !isDeepStrictEqual(inputs, await runnerInputs(entry))) ||
-      (!!plan?.base && resolveBase(entry, plan.base.ref) !== plan.base.commit)
+      (!!plan?.base && resolveBase(entry, plan.base.ref) !== plan.base.commit) ||
+      selection?.stale() === true
   } catch {
     stale = true
   }

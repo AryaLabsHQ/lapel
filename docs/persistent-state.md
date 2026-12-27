@@ -50,6 +50,16 @@ const pause = Effect.gen(function* () {
 })
 ```
 
+A versioned `Browser.Storage` binding fails with `Missing` on the first installation. If absence means a fresh profile, supply a baseline in the bound read before passing it to the cell. Keep other errors visible so a damaged record cannot silently enable a feature.
+
+```ts
+const read = readPreferences().pipe(
+  Effect.catchTag("StorageError", (error) =>
+    error.reason === "Missing" ? Effect.succeed({ paused: false }) : Effect.fail(error),
+  ),
+)
+```
+
 ## What happens during a read or write
 
 - Before restore succeeds, `restored()` is false, `committed()` is undefined, `change` ignores edits and `save()` returns false immediately. Concurrent callers share the same read and its outcome. After a failure a later `restore` can try again. After success `restore` leaves the current state alone.

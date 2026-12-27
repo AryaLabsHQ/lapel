@@ -3,7 +3,7 @@ import { Result, Schema, SemVer } from "effect"
 import { BrowserOperation } from "../testing/protocol.ts"
 import { needsNative, toolbarUnavailable } from "./browser-driver.ts"
 import { validFailures } from "./failure.ts"
-import { installationResources, validInstallation } from "./installed-proof.ts"
+import { installationResources, missingOutcome, validInstallation } from "./installed-proof.ts"
 import { expected, validObservation } from "./observations.ts"
 import { appliesTo, TargetName, type TestRef } from "./protocol.ts"
 import { TestReceipt } from "./tests.ts"
@@ -216,10 +216,12 @@ function validGroup(
   const failures = new Set(failedCases)
   return scenarios.every((scenario, index) => {
     const test = tests[index]
+    const missing = receipt.failures?.find((f) => f.case === index + 1)?.missingOutcome
     return (
       test &&
       failures.has(index + 1) === (scenario.status !== "passed") &&
-      validScenario(scenario, test, browser, resources)
+      validScenario(scenario, test, browser, resources) &&
+      (!missing || missing === missingOutcome(scenario, test, resources))
     )
   })
 }
