@@ -12,6 +12,7 @@ const bounds = Schema.Struct({
 const result = Schema.Struct({
   status: Schema.Literals(["ok", "hidden", "disabled", "covered", "mismatch"]),
   box: Schema.optionalKey(bounds),
+  slottedText: Schema.optionalKey(Schema.Boolean),
   measurement: Schema.optionalKey(Measurement),
 })
 type Result = typeof result.Type
@@ -191,16 +192,20 @@ function inspect(this: Element, control: Control, point: Point | null, other?: E
       // through a slot. Ask the slot itself, even in a closed root where
       // assignedSlot is hidden. A bare text node retargets to the entire host,
       // so only allow hits within that text's painted bounds.
-      const throughSlot = (target: Element, owner: ShadowRoot, hit: Element) => {
+      let slottedText = false
+      const throughSlot = (target: Element, hit: Element) => {
         for (const slot of target.querySelectorAll("slot")) {
           if (!(slot instanceof HTMLSlotElement)) continue
           for (const node of slot.assignedNodes({ flatten: true })) {
             if (node.contains(hit)) return true
-            if (node instanceof Text && hit === owner.host) {
+            if (node instanceof Text && hit === node.parentElement) {
               const range = document.createRange()
               range.selectNodeContents(node)
               for (const { left, right, top, bottom } of range.getClientRects())
-                if (left <= x && x < right && top <= y && y < bottom) return true
+                if (left <= x && x < right && top <= y && y < bottom) {
+                  slottedText = true
+                  return true
+                }
             }
           }
         }
@@ -214,16 +219,17 @@ function inspect(this: Element, control: Control, point: Point | null, other?: E
         const hit = owner.elementFromPoint(x, y)
         if (
           !hit ||
-          !(
-            target.contains(hit) ||
-            (owner instanceof ShadowRoot && throughSlot(target, owner, hit))
-          )
+          !(target.contains(hit) || (owner instanceof ShadowRoot && throughSlot(target, hit)))
         )
           return { status: "covered" }
         if (owner instanceof Document) break
         target = owner.host
       }
-      return { status: "ok", box: { x, y, width: box.width, height: box.height } }
+      return {
+        status: "ok",
+        box: { x, y, width: box.width, height: box.height },
+        slottedText,
+      }
     }
     case "fill":
     case "type":
@@ -247,7 +253,7 @@ export async function observeControl(
   control: Control,
   node: number,
   { other, point }: { other?: number | undefined; point?: Point } = {},
-) {
+): Promise<Result> {
   const objectGroup = "lapel-inspect"
   // Page scripts must not intercept DOM calls on nodes from a closed root.
   const { frameTree } = await session.send("Page.getFrameTree")
@@ -278,7 +284,19 @@ export async function observeControl(
     })
     if (reply.exceptionDetails || !Schema.is(result)(reply.result.value))
       throw new Error("Control inspection failed")
-    return reply.result.value
+    const observation = reply.result.value
+    // A host's ::before or ::after can obscure its projected text. Both
+    // retarget to the host in elementFromPoint, but CDP exposes the pseudo.
+    if (observation.slottedText && observation.box) {
+      const { cssLayoutViewport } = await session.send("Page.getLayoutMetrics")
+      const { backendNodeId } = await session.send("DOM.getNodeForLocation", {
+        x: Math.floor(observation.box.x + cssLayoutViewport.pageX),
+        y: Math.floor(observation.box.y + cssLayoutViewport.pageY),
+      })
+      const { node } = await session.send("DOM.describeNode", { backendNodeId, depth: 0 })
+      if (node.pseudoType) return { status: "covered" }
+    }
+    return observation
   } finally {
     await session.send("Runtime.releaseObjectGroup", { objectGroup })
   }

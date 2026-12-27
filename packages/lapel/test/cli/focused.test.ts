@@ -121,6 +121,18 @@ test("changed automatic scripts can affect pages captured by another owner", asy
   const selected = await select()
   expect(selected.plan.changed).toEqual([implementation])
   expect(selected.plan.affected.tests).toEqual([panel])
+  selected.accept()
+  const withoutReader = { ...graph, nodes: nodes.filter((node) => node.id !== "Reader") }
+  const inputs = await runnerInputs(entry)
+  const removal = focusPlan(
+    entry,
+    inputs,
+    { ...withoutReader, revision: inputs.revision },
+    plan,
+    { kind: "visual", changed: true },
+    {},
+  )
+  expect(removal.plan.affected.tests).toEqual([panel])
 }, 20_000)
 
 test("nested visual selection rechecks the staged workspace inputs before skipping and accepting", async () => {

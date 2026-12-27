@@ -25,7 +25,7 @@ async function select(session: Session, nodeId: number, selector: string) {
 
 // Follow DOM ownership, never slot assignments, iframe documents or browser
 // internals. An author root can itself contain nested web components.
-export async function controlTree(session: Session, backendNodeId: number, pierce = false) {
+async function controlTree(session: Session, backendNodeId: number, pierce: boolean) {
   const { node } = await session.send("DOM.describeNode", { backendNodeId, depth: -1, pierce })
   const ids = new Set<number>()
   const shadows: number[] = []
