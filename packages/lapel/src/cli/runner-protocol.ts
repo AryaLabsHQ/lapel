@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { Result, Schema, SemVer } from "effect"
 import { BrowserOperation } from "../testing/protocol.ts"
-import { needsNative } from "./browser-driver.ts"
+import { needsNative, toolbarUnavailable } from "./browser-driver.ts"
 import { validObservation } from "./observations.ts"
 import { appliesTo, TargetName, type TestRef } from "./protocol.ts"
 import { TestReceipt } from "./tests.ts"
@@ -76,9 +76,15 @@ export function decodeRunnerJob(value: unknown): RunnerJob {
   return job._tag === "Some" ? job.value : invalid()
 }
 
-function supported({ target, version }: Browser) {
+export function runnerPlatform(target: RunnerJob["target"]) {
+  return target === "safari" ? "darwin" : "linux"
+}
+
+function supported({ target, version, native }: Browser) {
   const major = Number.parseInt(version, 10)
   switch (target) {
+    case "safari":
+      return !native && major >= 27 && /^[1-9]\d{1,3}(?:\.\d{1,6}){0,3}$/.test(version)
     case "chrome":
       return major >= 106 && /^[1-9]\d{1,3}(?:\.\d{1,6}){1,3}$/.test(version)
     case "firefox":
@@ -101,6 +107,10 @@ const triggers = {
 function validScenario(scenario: Scenario, test: TestRef, browser: Browser, resources: Resources) {
   const { name, steps, status, failedStep } = scenario
   if (name !== test.name || !test.uses || steps.length > 256) return false
+  // SafariDriver can install the extension but cannot perform a scenario,
+  // including a popup-only scenario that needs no keyboard or clipboard.
+  if (browser.target === "safari")
+    return status === "blocked" && failedStep === "native" && !steps.length
   if (!browser.native && (browser.target === "firefox" || needsNative(test)))
     return status === "blocked" && failedStep === "display" && !steps.length
 
@@ -145,7 +155,7 @@ function validGroup(
     clipboardAttempts,
   } = receipt
   const fixture = layer === "chrome" || layer === "toolbar"
-  const blocked = layer === "toolbar" && browser.target === "firefox" && !browser.native
+  const blocked = toolbarUnavailable(browser, layer)
   if (
     tests.some((test) => test.id !== id || test.layer !== layer || !appliesTo(test, browser.target))
   )
@@ -193,7 +203,12 @@ export function decodeRunnerReply(
   if (reply.value.status !== "executed") return reply.value
 
   const { platform, browser, receipts } = reply.value
-  if (platform !== "linux" || browser.target !== job.target || !supported(browser)) return invalid()
+  if (
+    platform !== runnerPlatform(job.target) ||
+    browser.target !== job.target ||
+    !supported(browser)
+  )
+    return invalid()
   const groups = groupTests(tests)
   if (job.selection.length !== tests.length || receipts.length !== groups.size) return invalid()
   const resources = new Map(nodes.map(({ id, type }) => [id, type]))

@@ -13,6 +13,7 @@ import {
   groupTests,
   type RunnerJob,
   type RunnerReply,
+  runnerPlatform,
 } from "./runner-protocol.ts"
 import type { TestReceipt } from "./tests.ts"
 import { buildZip, extract, runGroup } from "./verify.ts"
@@ -44,7 +45,7 @@ function select(tests: readonly TestRef[], selection: readonly number[]) {
 async function execute(entry: string, job: RunnerJob): Promise<RunnerReply> {
   const { target, revision } = job
   const platform = process.platform
-  if (platform !== "linux") return { job, status: "blocked" }
+  if (platform !== runnerPlatform(target)) return { job, status: "blocked" }
   const stale = (field: Extract<RunnerReply, { status: "stale" }>["field"]): RunnerReply => ({
     job,
     status: "stale",

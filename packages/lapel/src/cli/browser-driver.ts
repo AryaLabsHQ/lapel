@@ -10,7 +10,7 @@ import type { Catalog } from "./report.ts"
 import { runFixture } from "./test-chrome.ts"
 
 export type StepObservation =
-  | { readonly mode: "native"; readonly mechanism: "x11" | "macos" }
+  | { readonly mode: "native"; readonly mechanism: "x11" }
   | {
       readonly mode: "browser"
       readonly mechanism: "playwright" | "cdp" | "webdriver" | "bidi"
@@ -36,6 +36,16 @@ export interface BrowserSession extends AsyncDisposable {
 }
 
 export type Menus = typeof Catalog.Type.menus
+
+export function toolbarUnavailable(
+  browser: Pick<BrowserSession, "target" | "native">,
+  layer: string,
+) {
+  return (
+    layer === "toolbar" &&
+    (browser.target === "safari" || (browser.target === "firefox" && !browser.native))
+  )
+}
 
 export function needsNative(test: TestRef) {
   return (

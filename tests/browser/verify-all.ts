@@ -36,8 +36,10 @@ function verifyMatrix(cwd: string, cli: string) {
   assert.equal(safari.checks.scenarios, "not-run")
   assert.equal(safari.browser, null)
   assert.deepEqual(safari.receipts, [])
-  assert.equal(safari.diagnostics.length, 1)
-  assert.equal(safari.diagnostics[0].code, "LAPEL_DRIVER_UNAVAILABLE")
+  assert.deepEqual(
+    safari.diagnostics.map(({ code }: { code: string }) => code),
+    ["LAPEL_DRIVER_UNAVAILABLE", "VerifySafariFrameMenu"],
+  )
   console.log("Linux verified Chrome and Firefox and reported Safari unavailable")
 }
 

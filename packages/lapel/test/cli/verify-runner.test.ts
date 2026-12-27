@@ -17,7 +17,7 @@ const cli = join(import.meta.dir, "../../src/cli/lapel.ts")
 const starter = join(import.meta.dir, "../../src/cli/starter")
 
 // Keep the adapter, its log and any replayed reply outside the source inventory.
-function fixture() {
+function fixture(safari = false) {
   const temp = mkdtempDisposableSync(join(import.meta.dir, "runner-"))
   const cwd = join(temp.path, "project")
   mkdirSync(cwd)
@@ -31,6 +31,7 @@ function fixture() {
     import * as Browser from "lapel/browser"
     import * as Chrome from "lapel/chrome"
     import * as Firefox from "lapel/firefox"
+    ${safari ? 'import * as Safari from "lapel/safari"' : ""}
     import { Page } from "./resources.ts"
     export const shortcut = Browser.Command("mark-page", {
       description: "Outline the page",
@@ -40,7 +41,7 @@ function fixture() {
       name: "Outline", version: "1.0",
       targets: [Chrome.Target(), Firefox.Target({
         id: "outline@lapel.example", dataCollection: { required: ["none"] }
-      })]
+      })${safari ? ", Safari.Target()" : ""}]
     }, shortcut)
   `,
   )
@@ -170,6 +171,44 @@ test("--all dispatches each target once and binds its proof to the local package
       evidence: [{ id: "mark-page", status: "passed", outcome: "page.expectAttached" }],
     })
   }
+})
+
+test("a passing supplemental WebKit report leaves Safari triggers and the full matrix blocked", () => {
+  using p = fixture(true)
+  const adapter = p.adapter(`
+    const result = JSON.parse(reply)
+    if (job.target === "safari") {
+      console.error(JSON.stringify({engine:"WKWebExtensionController",status:"passed",safariCredit:false}))
+      result.platform = "darwin"
+      result.browser = {target:"safari",version:"27.3",native:false}
+      Object.assign(result.receipts[0], {
+        passed:0, failed:1, failedCases:[1],
+        scenarios:[{name:"OutlinePage", status:"blocked", steps:[], failedStep:"native"}],
+      })
+    }
+    console.log(JSON.stringify(result))
+  `)
+  const report = p.verify(adapter, 1, "--all")
+  expect(report).toMatchObject({
+    ok: false,
+    status: "blocked",
+    targets: ["chrome", "firefox", "safari"],
+    results: [
+      { status: "passed" },
+      { status: "passed" },
+      {
+        target: "safari",
+        status: "blocked",
+        checks: { safari: "passed", scenarios: "blocked" },
+        runner: { platform: "darwin" },
+        browser: { version: "27.3", native: false },
+        receipts: [{ status: "blocked", grade: "not-run" }],
+        evidence: [{ status: "blocked", grade: "not-run" }],
+        diagnostics: [{ code: "VerifyBlocked", field: "keyboard.press" }],
+      },
+    ],
+  })
+  expect(JSON.stringify(report)).not.toContain("WKWebExtensionController")
 })
 
 test("only the coordinator needs a Git base for a changed job", () => {

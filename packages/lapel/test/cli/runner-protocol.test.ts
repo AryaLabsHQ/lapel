@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { validObservation } from "../../src/cli/observations.ts"
 import type { TestRef } from "../../src/cli/protocol.ts"
 import {
   decodeRunnerJob,
@@ -32,6 +33,17 @@ const shortcut = {
   file,
   name: "Shortcut",
   uses: ["page", "keyboard", "clipboard", "storage"],
+}
+const toolbar = { id: "Panel", layer: "toolbar", file } as const
+const zero = {
+  id: toolbar.id,
+  layer: toolbar.layer,
+  revision,
+  attempted: 0,
+  passed: 0,
+  failed: 0,
+  failedCases: [],
+  stale: false,
 }
 const page = { op: "page.open", mode: "fixture", mechanism: "fixture" } as const
 const key = { op: "keyboard.press", mode: "native", mechanism: "x11", resource: "Copy" } as const
@@ -119,6 +131,56 @@ test("the host binds every reply to the request and rejects extra data at each n
     ].map((fields) => ({ receipts: [{ ...success, ...fields }] })),
   ])
     expect(() => decode({ ...reply, ...change })).toThrow(invalid)
+})
+
+test("Safari installation on macOS cannot carry toolbar, popup, native or WebKit evidence", () => {
+  const request = { ...job, target: "safari", selection: [0, 1] } as const
+  const safari = { target: "safari", version: "27.3", native: false } as const
+  const panel = { ...shortcut, id: "Panel", uses: ["page", "popup"] }
+  const blocked = { name: panel.name, status: "blocked", steps: [], failedStep: "native" } as const
+  const scenarioGroup = {
+    ...receipt({ ...panel, entry: file, revision }, [false]),
+    scenarios: [blocked],
+  }
+  const result = {
+    ...reply,
+    job: request,
+    platform: "darwin",
+    browser: safari,
+    receipts: [zero, scenarioGroup],
+  } as const
+  const check = (change: object) => decode({ ...result, ...change }, request, [toolbar, panel])
+  expect(check({})).toEqual(result)
+  const open = { op: "popup.open", resource: panel.id, mode: "browser", mechanism: "cdp" } as const
+  expect(validObservation(safari, open)).toBe(false)
+  const passed = {
+    ...success,
+    id: panel.id,
+    scenarios: [
+      {
+        ...scenario,
+        steps: [page, open, { op: "popup.expectText", mode: "browser", mechanism: "cdp" }],
+      },
+    ],
+  }
+  const fixture = {
+    ...receipt({ ...toolbar, entry: file, revision }, [true]),
+    clipboard: "fixture",
+    clipboardAttempts: 1,
+  }
+  for (const change of [
+    { platform: "linux" },
+    { browser: { ...safari, version: "26.0" } },
+    { browser: { ...safari, native: true } },
+    { engine: "WKWebExtensionController", safariCredit: false },
+    { receipts: [fixture, scenarioGroup] },
+    { receipts: [zero, passed] },
+    { receipts: [zero, { ...scenarioGroup, scenarios: [{ ...blocked, steps: [page] }] }] },
+    {
+      receipts: [zero, { ...scenarioGroup, scenarios: [{ ...blocked, failedStep: "display" }] }],
+    },
+  ])
+    expect(() => check(change)).toThrow(invalid)
 })
 
 test("only a matching trigger and later assertion can pass a registered browser scenario", () => {
@@ -233,21 +295,10 @@ test("native popup observations differ from fixture input, and missing Firefox d
   expect(check(blocked, { native: false }).status).toBe("executed")
   expect(() => check(blocked)).toThrow(invalid)
 
-  const toolbar = { id: "Panel", layer: "toolbar", file }
   const passed = {
     ...receipt({ ...toolbar, entry: file, revision }, [true]),
     clipboard: "fixture",
     clipboardAttempts: 0,
-  }
-  const zero = {
-    id: toolbar.id,
-    layer: toolbar.layer,
-    revision,
-    attempted: 0,
-    passed: 0,
-    failed: 0,
-    failedCases: [],
-    stale: false,
   }
   const fixture = (result: unknown, native: boolean) =>
     decode(

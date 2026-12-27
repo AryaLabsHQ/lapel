@@ -7,7 +7,7 @@ export const Observation = Schema.Struct({
   probe: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   resource: Schema.optionalKey(Schema.String),
   mode: Schema.Literals(["browser", "native", "fixture"]),
-  mechanism: Schema.Literals(["x11", "macos", "playwright", "cdp", "webdriver", "bidi", "fixture"]),
+  mechanism: Schema.Literals(["x11", "playwright", "cdp", "webdriver", "bidi", "fixture"]),
 })
 type Observation = typeof Observation.Type
 
@@ -21,7 +21,7 @@ export const webdriver = { mode: "browser", mechanism: "webdriver" } as const
 // The driver must report the mechanism it actually used. Validate the same
 // combinations at the local driver boundary and on a runner's reply.
 function expected(
-  target: BrowserSession["target"],
+  target: Exclude<BrowserSession["target"], "safari">,
   op: BrowserOperation,
 ): Exclude<StepObservation, { mode: "blocked" }> {
   const firefox = target === "firefox"
@@ -57,6 +57,7 @@ export function validObservation(
   { target, native }: Pick<BrowserSession, "target" | "native">,
   { op, mode, mechanism, probe }: Observation,
 ) {
+  if (target === "safari") return false
   const expectedStep = expected(target, op)
   if (mode !== expectedStep.mode || mechanism !== expectedStep.mechanism) return false
   if (mode === "native" && !native) return false

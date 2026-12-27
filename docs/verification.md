@@ -12,7 +12,7 @@ Use a local Git ref or commit that exists in this checkout. For work on top of a
 
 ## Verify every declared target
 
-Verification defaults to Chrome. Use `--target` for one browser or `--all` for every declared target. In [Markdown It](../examples/markdown-it/extension.ts), `--all --plan` covers Chrome, Firefox and Safari without starting a browser. Execution runs each check on the current host.
+Verification defaults to Chrome. Use `--target` for one browser or `--all` for every declared target. In [Markdown It](../examples/markdown-it/extension.ts), `--all --plan` covers Chrome, Firefox and Safari without starting a browser. Execution runs each check on the current host unless you [provide a runner](#verify-on-prepared-runners).
 
 On Linux, Chrome and Firefox can pass while Safari reports `blocked` with `LAPEL_DRIVER_UNAVAILABLE`. On a [prepared Mac](dev.md#safari), `checks.safari: "passed"` means SafariDriver accepted the extracted production package. Story, Scene and Play receipts count as simulated. Toolbar and browser scenarios remain blocked with no native input evidence. Read each target’s result even when the aggregate exits nonzero.
 
@@ -39,9 +39,9 @@ bun lapel verify --target firefox --changed --base HEAD --runner /absolute/path/
 
 Lapel calls the executable once per target with the target name as its only argument. It starts in `/` with `PATH=/usr/bin:/bin`. Use absolute executable paths in the adapter. Forward stdin to `bun lapel verify-runner [entry]` in the prepared project. Forward only its stdout and exit status back to Lapel. Keep logs on stderr. The adapter owns isolation, project preparation and teardown. `--plan` never calls the adapter. See the [Safari verification guide](safari-verification.md) for an adapter spanning Linux and macOS.
 
-The coordinator typechecks, builds and selects tests, including any Git comparison. Each job carries a fresh ID, digests of inputs and an ordered list of catalog indexes. It sends no project source or credentials. The runner checks the declared targets, source revision, inspected graph, permissions, tests, Bun version, Lapel source and nearest lockfile against the request. It independently builds and checks the same production ZIP before installing it. Chrome and Firefox jobs require Linux. The runner needs no Git history. Keep dependencies identical even if the project has no lockfile.
+The coordinator typechecks, builds and selects tests, including any Git comparison. Each job carries a fresh ID, digests of inputs and an ordered list of catalog indexes. It sends no project source or credentials. The runner checks the declared targets, source revision, inspected graph, permissions, tests, Bun version, Lapel source and nearest lockfile against the request. It independently builds and checks the same production ZIP before installing it. Chrome and Firefox jobs require Linux. Safari jobs require macOS and Safari 27 or later. The runner needs no Git history. Keep dependencies identical even if the project has no lockfile.
 
-The runner returns raw receipts. The coordinator checks their identity, order and operations and computes the grades and verdict locally. A job ID protects against accidental replay. The adapter and runner remain trusted and could fabricate observations. Use only a runner you control.
+The runner returns raw receipts. For Safari it can report installation and simulated tests. It must report toolbar and browser interactions as blocked with no observed steps. A separate WebKit report cannot satisfy those checks. The coordinator checks their identity, order and operations and computes the grades and verdict locally. A job ID protects against accidental replay. The adapter and runner remain trusted and could fabricate observations. Use only a runner you control.
 
 A `VerifyRunnerMismatch` diagnostic blocks only the named target when the coordinator's inputs are stable. Check `field` for the mismatched revision, target, declarations, Bun version, Lapel source, lockfile, inspection or archive. An inspection covers the graph, permissions and test catalog. Refresh the affected runner and repeat the command with `--runner`. A change on the coordinator invalidates the whole set.
 
@@ -62,7 +62,9 @@ Read `status` before treating any result as proof. A successful plan exits zero 
 | `failed`     | Start with the failed phase and resource. Use a focused test to reproduce the problem.                                 |
 | `stale`      | The inputs changed. Discard the receipts and rerun against stable sources and the intended base.                       |
 
-The last four states exit nonzero. Diagnostic entries explain the failure, its phase and the next action. Project logs and exception causes stay out of machine output. Never replay an ambiguous user-facing action automatically.
+The last four states exit nonzero. Diagnostic entries identify a failure or limitation, its phase and the next action. Project logs and exception causes stay out of machine output. Never replay an ambiguous user-facing action automatically.
+
+For Safari, `VerifySafariFrameMenu` in a plan or result lists affected context menus in `related`. With `activeTab` alone a menu may appear on the main page and be absent from an embedded document. This advisory leaves the verdict unchanged. Check each frame separately without expanding the extension’s permissions.
 
 For example, adding a keyboard command that calls an existing action creates a new obligation. A successful popup check still leaves the keyboard command unverified. Look for its ID in `plan.coverage.unverifiedTriggers` and `required`. Register a [shortcut scenario](browser-tests.md) that uses the new command and checks the resulting change. A registration can close a planning gap. Only an observed result can close the execution gap.
 

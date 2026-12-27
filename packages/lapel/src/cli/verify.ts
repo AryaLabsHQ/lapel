@@ -13,7 +13,12 @@ import { basename, dirname, join, resolve } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { readOutput } from "../build/output.ts"
 import type { TargetName } from "../target.ts"
-import { type BrowserSession, needsNative, openBrowser } from "./browser-driver.ts"
+import {
+  type BrowserSession,
+  needsNative,
+  openBrowser,
+  toolbarUnavailable,
+} from "./browser-driver.ts"
 import {
   changePlan,
   cleanPlan,
@@ -154,12 +159,6 @@ interface VerifyOptions {
   readonly inputs?: RunnerInputs
 }
 
-// A missing display blocks this fixture alone. Preserve earlier failures
-// and let later groups contribute their own receipts and evidence.
-function unavailable(browser: Pick<BrowserSession, "target" | "native">, layer: string) {
-  return browser.target !== "chrome" && layer === "toolbar" && !browser.native
-}
-
 export async function runGroup(
   entry: string,
   session: BrowserSession,
@@ -167,7 +166,7 @@ export async function runGroup(
   { id, layer }: TestRef,
 ): Promise<TestReceipt> {
   const { revision, tests, target } = catalog
-  if (unavailable(session, layer))
+  if (toolbarUnavailable(session, layer))
     return {
       id,
       layer: "toolbar",
@@ -217,6 +216,7 @@ export async function verify(
     scenarios: "not-run",
   }
   const diagnostics: Diagnostic["fields"][] = []
+  let frameMenus: string[] = []
   const receipts: VerifiedReceipt[] = []
   let artifact: Awaited<ReturnType<typeof extract>> | null = null
   let browser: Pick<BrowserSession, "target" | "version" | "native"> | null = null
@@ -295,6 +295,19 @@ export async function verify(
         ? cleanPlan(entry, target, catalog)
         : changePlan(entry, base, target, catalog)
     required = requirements(catalog, plan)
+    if (
+      target === "safari" &&
+      catalog.permissions.activeTab &&
+      !catalog.manifest.host_permissions
+    ) {
+      const affected = new Set(plan.affected.ids)
+      frameMenus = catalog.menus
+        .filter(
+          ({ name, contexts }) =>
+            affected.has(name) && (contexts.includes("frame") || contexts.includes("selection")),
+        )
+        .map(({ name }) => name)
+    }
     checks.catalog = "passed"
     if (requireEntries) {
       phase = "typecheck"
@@ -349,7 +362,7 @@ export async function verify(
           break
         }
         const { id, layer } = first
-        const blocked = unavailable(browser, layer)
+        const blocked = toolbarUnavailable(browser, layer)
         const receipt = session
           ? await runGroup(entry, session, catalog, first)
           : execution?.receipts[receipts.length]
@@ -366,18 +379,24 @@ export async function verify(
           break
         }
         if (status === "blocked") {
-          const operation = receipt.scenarios?.find(
+          let operation = receipt.scenarios?.find(
             (scenario) => scenario.status === "blocked",
           )?.failedStep
+          let message =
+            operation && operation !== "display"
+              ? `The isolated browser cannot perform ${operation}.`
+              : "Native input is unavailable in this browser session."
+          if (target === "safari") {
+            operation =
+              layer === "toolbar" ? "popup.open" : required.find((item) => item.id === id)?.required
+            message = `SafariDriver installed the extension but cannot perform ${operation ?? "extension actions"}.`
+          }
           diagnostics.push({
             code: "VerifyBlocked",
             phase,
             resource: id,
             ...(operation && { field: operation }),
-            message:
-              operation && operation !== "display"
-                ? `The isolated browser cannot perform ${operation}.`
-                : "Native input is unavailable in this browser session.",
+            message,
             next: nativeSetup,
           })
         } else if (status !== "passed") {
@@ -464,6 +483,17 @@ export async function verify(
         : `Run lapel verify --target ${target} --clean --json on a stable revision.`,
     })
   }
+  if (!stale && frameMenus.length)
+    diagnostics.push({
+      code: "VerifySafariFrameMenu",
+      target,
+      phase: "plan",
+      field: "activeTab",
+      related: frameMenus,
+      message:
+        "With activeTab alone, a context menu visible on the main page may be missing inside a subframe, including a srcdoc frame.",
+      next: "Check the menu in the intended frame and verify its effect there. A main-page result cannot establish frame access.",
+    })
   return {
     ok: status === "passed" || status === "planned",
     status,
