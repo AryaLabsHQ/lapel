@@ -204,7 +204,13 @@ test("a passing supplemental WebKit report leaves Safari triggers and the full m
         browser: { version: "27.3", native: false },
         receipts: [{ status: "blocked", grade: "not-run" }],
         evidence: [{ status: "blocked", grade: "not-run" }],
-        diagnostics: [{ code: "VerifyBlocked", field: "keyboard.press" }],
+        diagnostics: [
+          {
+            code: "VerifyBlocked",
+            field: "keyboard.press",
+            next: expect.stringContaining("--runner"),
+          },
+        ],
       },
     ],
   })
@@ -223,6 +229,35 @@ test("only the coordinator needs a Git base for a changed job", () => {
   expect(JSON.stringify(call.job)).not.toContain(commit)
 })
 
+test("a non-file lockfile fails during runner inputs for single and multiple targets", () => {
+  using p = fixture()
+  mkdirSync(join(p.cwd, "..", "bun.lock"))
+  const adapter = p.adapter()
+  const diagnostic = {
+    phase: "inputs",
+    code: "VerifyRunnerInputs",
+    field: "lockfile",
+    next: expect.stringContaining("--runner"),
+  }
+  expect(p.verify(adapter, 1)).toMatchObject({
+    status: "failed",
+    checks: { inputs: "failed", typecheck: "not-run", build: "not-run" },
+    diagnostics: [diagnostic],
+  })
+  expect(p.verify(adapter, 1, "--all")).toMatchObject({ ok: false, ...diagnostic })
+  expect(p.jobs()).toEqual([])
+})
+
+test("a broken target definition fails before typechecking or dispatch", () => {
+  using p = fixture()
+  writeFileSync(join(p.cwd, "extension.ts"), 'throw new Error("PRIVATE_SOURCE")')
+  expect(p.verify(p.adapter(), 1)).toMatchObject({
+    status: "failed",
+    checks: { inputs: "failed", typecheck: "not-run", build: "not-run" },
+  })
+  expect(p.jobs()).toEqual([])
+})
+
 test("changing the workspace lockfile invalidates proof even without source drift", () => {
   using p = fixture()
   const lock = join(p.cwd, "..", "bun.lock")
@@ -238,26 +273,35 @@ test("changing the workspace lockfile invalidates proof even without source drif
   expect(p.jobs()[0].job.toolchain.lockfileSha256).toBe(Bun.SHA256.hash("{}", "hex"))
 })
 
-test("a blocked driver operation retains its exact step and no evidence credit", () => {
-  using p = fixture()
-  const adapter = p.adapter(`
+test.each(["blocked", "failed"] as const)(
+  "a %s driver operation keeps the runner in the advice",
+  (status) => {
+    using p = fixture()
+    const adapter = p.adapter(`
     const message = JSON.parse(reply)
     const receipt = message.receipts[0]
     Object.assign(receipt, { passed:0, failed:1, failedCases:[1] })
     const scenario = receipt.scenarios[0]
-    Object.assign(scenario, { status:"blocked", failedStep:"keyboard.press", steps:scenario.steps.slice(0,2) })
+    Object.assign(scenario, { status:"${status}", failedStep:"keyboard.press", steps:scenario.steps.slice(0,2) })
     console.log(JSON.stringify(message))
   `)
-  expect(p.verify(adapter, 1)).toMatchObject({
-    status: "blocked",
-    diagnostics: [{ code: "VerifyBlocked", phase: "scenarios", field: "keyboard.press" }],
-    receipts: [
-      { status: "blocked", scenarios: [{ status: "blocked", failedStep: "keyboard.press" }] },
-    ],
-    evidence: [{ status: "blocked", grade: "not-run" }],
-  })
-  expect(p.jobs()).toHaveLength(1)
-})
+    expect(p.verify(adapter, 1)).toMatchObject({
+      status,
+      diagnostics: [
+        {
+          ...(status === "blocked"
+            ? { code: "VerifyBlocked", field: "keyboard.press" }
+            : { code: "VerifyScenarioFailed" }),
+          phase: "scenarios",
+          next: expect.stringContaining("--runner"),
+        },
+      ],
+      receipts: [{ status, scenarios: [{ status, failedStep: "keyboard.press" }] }],
+      evidence: [{ status, grade: "not-run" }],
+    })
+    expect(p.jobs()).toHaveLength(1)
+  },
+)
 
 test("a previous successful reply cannot be reused even for identical source and selection", () => {
   using p = fixture()
@@ -340,6 +384,24 @@ test.each([
     receipts: [],
     evidence: [],
   })
+  expect(p.jobs()).toHaveLength(1)
+})
+
+test.each([
+  ["LAPEL_SAFARI_INSTALL", "manifest"],
+  ["LAPEL_SAFARI_TEARDOWN", "session ended"],
+] as const)("a Safari worker reports %s with safe coordinator advice", (code, hint) => {
+  using p = fixture(true)
+  const adapter = p.adapter(`console.log(JSON.stringify({job,status:"failed",code:"${code}"}))`)
+  const result = p.verify(adapter, 1, "--target", "safari")
+  expect(result).toMatchObject({
+    status: "failed",
+    diagnostics: [{ code, target: "safari", phase: "safari", next: expect.stringContaining(hint) }],
+    browser: null,
+    receipts: [],
+    evidence: [],
+  })
+  expect(result.diagnostics[0].next).toContain("--runner")
   expect(p.jobs()).toHaveLength(1)
 })
 
@@ -443,9 +505,9 @@ test.each([
 test("verify-runner bounds stdin before project access and never echoes invalid input", () => {
   // An empty directory makes a browser launch impossible, even on a matching host.
   using temp = mkdtempDisposableSync(join(import.meta.dir, "bad-job-"))
-  function submit(input: string, exitCode: number) {
+  function submit(input: string, exitCode: number, cwd = temp.path) {
     const child = Bun.spawnSync([process.execPath, cli, "verify-runner"], {
-      cwd: temp.path,
+      cwd,
       stdin: Buffer.from(input),
     })
     expect(child.exitCode).toBe(exitCode)
@@ -475,4 +537,14 @@ test("verify-runner bounds stdin before project access and never echoes invalid 
   expect(submit(`${padded} `, 1)).toEqual({ status: "failed" })
   expect(submit("PRIVATE_BROKEN", 1)).toEqual({ status: "failed" })
   expect(readdirSync(temp.path)).toEqual([])
+  if (process.platform === "linux" || process.platform === "darwin") {
+    using p = fixture(true)
+    mkdirSync(join(p.cwd, "..", "bun.lock"))
+    const request = { ...job, target: process.platform === "darwin" ? "safari" : "chrome" }
+    expect(submit(JSON.stringify(request), 0, p.cwd)).toEqual({
+      job: request,
+      status: "failed",
+      code: "VerifyRunnerInputs",
+    })
+  }
 })

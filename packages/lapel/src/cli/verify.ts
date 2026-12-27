@@ -38,6 +38,8 @@ import { runTests, type TestReceipt } from "./tests.ts"
 import { type RunnerInputs, runnerInputs } from "./verify-inputs.ts"
 
 const nextStep = {
+  inputs:
+    "Check target declarations, the Lapel installation and lockfile before repeating the command with --runner.",
   typecheck:
     "Install the project's TypeScript and run tsc --noEmit --noCheck false -p tsconfig.json.",
   build: "Run lapel zip with a fresh --outdir to inspect the production build.",
@@ -200,11 +202,15 @@ export async function verify(
   entry: string,
   { base, target, plan: planOnly, runner, signal, inputs: shared }: VerifyOptions,
 ) {
-  const nativeSetup = {
-    chrome: chromeSetup,
-    firefox: firefoxNativeSetup,
-    safari: safariNativeSetup,
-  }[target]
+  const nativeSetup = runner
+    ? target === "safari"
+      ? "Check the interaction by hand on the isolated Mac. Repeating with --runner cannot automate Safari extension actions."
+      : "Check the prepared Linux runner's isolated display and input tools before repeating the command with --runner."
+    : {
+        chrome: chromeSetup,
+        firefox: firefoxNativeSetup,
+        safari: safariNativeSetup,
+      }[target]
   const root = dirname(entry)
   const revision = sourceRevision(entry)
   const checks: Partial<Record<Check, Outcome>> = {
@@ -235,7 +241,12 @@ export async function verify(
   try {
     let requireEntries: ReturnType<typeof compilerProgram> | undefined
     if (!planOnly) {
-      if (runner) inputs ??= await runnerInputs(entry)
+      if (runner) {
+        phase = "inputs"
+        inputs ??= await runnerInputs(entry)
+        checks.inputs = "passed"
+        phase = "typecheck"
+      }
       const config = join(root, "tsconfig.json")
       if (lstatSync(config, { throwIfNoEntry: false })) {
         const pkg = createRequire(entry).resolve("typescript/package.json")
@@ -405,7 +416,9 @@ export async function verify(
             phase,
             resource: id,
             message: `The ${layer} scenario group did not pass.`,
-            next: nextStep.scenarios,
+            next: runner
+              ? "Inspect the failed case on the prepared runner before repeating the command with --runner."
+              : nextStep.scenarios,
           })
         }
       }

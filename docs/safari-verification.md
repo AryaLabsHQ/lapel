@@ -12,7 +12,7 @@ SafariDriver controls web content in an [isolated automation window](https://dev
 
 ## Run one check across Linux and macOS
 
-Use the [prepared runner protocol](verification.md#verify-on-prepared-runners) with a trusted adapter. Start from a clean Lapel checkout. Use the same commit, pinned Bun, lockfile and dependency versions everywhere. Stage the same uncommitted inputs too when checking an edit. A clean Git archive omits them.
+Use the [prepared runner protocol](verification.md#verify-on-prepared-runners) with a trusted adapter. Start from a clean Lapel checkout. Use the same commit, pinned Bun, lockfile and dependency versions everywhere. Copy the same uncommitted files into each worker when checking an edit. The `git archive HEAD` command below excludes staged changes, unstaged edits and untracked files.
 
 ```sh
 entry=examples/markdown-it/extension.ts
@@ -71,7 +71,9 @@ case "${1:-}" in
 esac
 ```
 
-Keep stdin and stdout reserved for the protocol. Each worker has its own time limit below the coordinator's three minutes. If an adapter is interrupted, inspect its container or guest before running another job. A `VerifyRunnerMismatch` names the target and differing input. Refresh that worker from the coordinator's exact sources and toolchain. Keep `--runner` on the next verification.
+Keep stdin and stdout reserved for the protocol. Each worker has its own time limit below the coordinator's three minutes. If an adapter is interrupted, inspect its container or guest before running another job. A `VerifyRunnerMismatch` names the target and differing input. Refresh that worker from the coordinator's exact sources and toolchain.
+
+If `LAPEL_SAFARI_INSTALL` appears, inspect the isolated session and manifest before trying a fresh session. For `LAPEL_SAFARI_TEARDOWN`, confirm that automation ended before starting another session. Keep `--runner` when repeating verification.
 
 ## Check WebKit behavior separately
 

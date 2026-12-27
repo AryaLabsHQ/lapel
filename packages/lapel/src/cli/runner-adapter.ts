@@ -66,7 +66,7 @@ async function exchange(
     phase: "verify",
     target: job.target,
     message: "The adapter did not complete one bounded verification exchange.",
-    next: "Check the adapter exit status, timeout and protocol. Inspect the runner before retrying.",
+    next: "Check the adapter exit status, timeout and protocol. Inspect the isolated session before repeating the command with --runner.",
   })
   if (Buffer.byteLength(request) > jobLimit) throw invalid
   signal?.throwIfAborted()
@@ -104,6 +104,36 @@ async function exchange(
   }
 }
 
+// Runner errors may include information from web pages or the guest's filesystem.
+// Only a validated code crosses the boundary. The coordinator supplies the message.
+const failureAdvice = {
+  LAPEL_SAFARI_INSTALL: [
+    "safari",
+    "SafariDriver could not confirm installation on the runner.",
+    "Inspect the isolated session and Safari manifest. Start a fresh session",
+  ],
+  LAPEL_SAFARI_TEARDOWN: [
+    "safari",
+    "SafariDriver did not confirm extension or session removal on the runner.",
+    "Confirm the isolated Safari automation session ended",
+  ],
+  VerifyRunnerBuild: [
+    "build",
+    "The runner could not build or extract the production ZIP.",
+    "Check the worker's dependencies, build inputs and scratch space",
+  ],
+  VerifyRunnerInputs: [
+    "inputs",
+    "The runner could not read its verification inputs.",
+    "Check the worker's Lapel installation and lockfile",
+  ],
+  VerifyRunnerReceipt: [
+    "scenarios",
+    "The runner rejected its own browser results.",
+    "Inspect the isolated session, browser version and driver",
+  ],
+} as const
+
 export async function runAdapter(
   adapter: string,
   inputs: RunnerInputs,
@@ -138,6 +168,17 @@ export async function runAdapter(
       message: `The ${job.target} runner's ${reply.field} did not match the coordinator.`,
       next: "Refresh the runner's project, dependencies and toolchain, then repeat the same command with --runner.",
     })
+  if (reply.status === "failed" && reply.code) {
+    const { code } = reply
+    const [phase, message, next] = failureAdvice[code]
+    throw new Diagnostic({
+      code,
+      target: job.target,
+      phase,
+      message,
+      next: `${next} before repeating the command with --runner.`,
+    })
+  }
   const blocked = reply.status === "blocked"
   throw new Diagnostic({
     code: blocked ? "VerifyRunnerBlocked" : "VerifyRunnerFailed",
@@ -146,6 +187,6 @@ export async function runAdapter(
     message: blocked
       ? "The requested operating system or isolated browser was unavailable."
       : "The runner could not verify the requested build.",
-    next: "Check the prepared checkout, toolchain, target and isolated browser on the runner.",
+    next: "Check the prepared checkout, toolchain, target and isolated session before repeating the command with --runner.",
   })
 }

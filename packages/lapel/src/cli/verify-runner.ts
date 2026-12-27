@@ -62,11 +62,16 @@ async function execute(entry: string, job: RunnerJob): Promise<RunnerReply> {
   using scratch = mkdtempDisposableSync(join(tmpdir(), "lapel-job-"))
   const outdir = join(scratch.path, "bundle")
   const unpacked = join(scratch.path, "unpacked")
-  await buildZip(entry, target, outdir)
-  const artifact = await extract(scratch.path, outdir, unpacked)
+  let archiveSha256: string
+  try {
+    await buildZip(entry, target, outdir)
+    archiveSha256 = (await extract(scratch.path, outdir, unpacked)).sha256
+  } catch {
+    return { job, status: "failed", code: "VerifyRunnerBuild" }
+  }
   const beforeInstall = mismatch(job, await runnerInputs(entry))
   if (beforeInstall) return stale(beforeInstall)
-  if (artifact.sha256 !== job.artifactSha256) return stale("archive")
+  if (archiveSha256 !== job.artifactSha256) return stale("archive")
 
   await using session = await openBrowser(
     target,
@@ -87,12 +92,16 @@ async function execute(entry: string, job: RunnerJob): Promise<RunnerReply> {
   const final = mismatch(job, await runnerInputs(entry))
   if (final) return stale(final)
   if (!isDeepStrictEqual(catalog, await loadInspection(entry, target))) return stale("inspection")
-  return decodeRunnerReply(
-    { job, status: "executed", platform, browser, receipts },
-    job,
-    selected,
-    catalog.nodes,
-  )
+  try {
+    return decodeRunnerReply(
+      { job, status: "executed", platform, browser, receipts },
+      job,
+      selected,
+      catalog.nodes,
+    )
+  } catch {
+    return { job, status: "failed", code: "VerifyRunnerReceipt" }
+  }
 }
 
 export async function serve(entry: string) {
@@ -107,9 +116,15 @@ export async function serve(entry: string) {
     const code = error instanceof Diagnostic ? error.fields.code : undefined
     if (code === "LAPEL_SOURCE_CHANGED" || code === "VerifyStale")
       return { job, status: "stale", field: "revision" }
-    const status =
-      code === "LAPEL_DRIVER_UNAVAILABLE" || code === "LAPEL_FIREFOX_DISPLAY" ? "blocked" : "failed"
-    return { job, status }
+    if (code === "LAPEL_DRIVER_UNAVAILABLE" || code === "LAPEL_FIREFOX_DISPLAY")
+      return { job, status: "blocked" }
+    if (
+      code === "VerifyRunnerInputs" ||
+      (job.target === "safari" &&
+        (code === "LAPEL_SAFARI_INSTALL" || code === "LAPEL_SAFARI_TEARDOWN"))
+    )
+      return { job, status: "failed", code }
+    return { job, status: "failed" }
   })
   const encoded = JSON.stringify(response)
   if (Buffer.byteLength(encoded) < replyLimit) return encoded

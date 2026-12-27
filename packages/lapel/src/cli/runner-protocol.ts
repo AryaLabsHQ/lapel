@@ -39,7 +39,20 @@ const Browser = Schema.Struct({
 })
 type Browser = typeof Browser.Type
 const RunnerReply = Schema.Union([
-  Schema.Struct({ job: RunnerJob, status: Schema.Literals(["blocked", "failed"]) }),
+  Schema.Struct({ job: RunnerJob, status: Schema.Literal("blocked") }),
+  Schema.Struct({
+    job: RunnerJob,
+    status: Schema.Literal("failed"),
+    code: Schema.optionalKey(
+      Schema.Literals([
+        "VerifyRunnerInputs",
+        "VerifyRunnerBuild",
+        "VerifyRunnerReceipt",
+        "LAPEL_SAFARI_INSTALL",
+        "LAPEL_SAFARI_TEARDOWN",
+      ]),
+    ),
+  }),
   Schema.Struct({
     job: RunnerJob,
     status: Schema.Literal("stale"),
@@ -200,6 +213,12 @@ export function decodeRunnerReply(
 ): RunnerReply {
   const reply = parseReply(value)
   if (reply._tag === "None" || !isDeepStrictEqual(reply.value.job, job)) return invalid()
+  if (
+    reply.value.status === "failed" &&
+    reply.value.code?.startsWith("LAPEL_SAFARI_") &&
+    job.target !== "safari"
+  )
+    return invalid()
   if (reply.value.status !== "executed") return reply.value
 
   const { platform, browser, receipts } = reply.value

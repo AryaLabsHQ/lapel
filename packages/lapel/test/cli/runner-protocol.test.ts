@@ -133,6 +133,18 @@ test("the host binds every reply to the request and rejects extra data at each n
     expect(() => decode({ ...reply, ...change })).toThrow(invalid)
 })
 
+test("a failed worker can send only a fixed code for its own target", () => {
+  const failure = { job, status: "failed" } as const
+  for (const code of ["VerifyRunnerBuild", "VerifyRunnerReceipt", "VerifyRunnerInputs"] as const)
+    expect(decode({ ...failure, code })).toEqual({ ...failure, code })
+  for (const code of ["LAPEL_SAFARI_INSTALL", "LAPEL_SAFARI_TEARDOWN", "PRIVATE_ERROR"])
+    expect(() => decode({ ...failure, code })).toThrow(invalid)
+  expect(() => decode({ ...failure, code: "VerifyRunnerBuild", message: "PRIVATE" })).toThrow(
+    invalid,
+  )
+  expect(() => decode({ job, status: "blocked", code: "VerifyRunnerReceipt" })).toThrow(invalid)
+})
+
 test("Safari installation on macOS cannot carry toolbar, popup, native or WebKit evidence", () => {
   const request = { ...job, target: "safari", selection: [0, 1] } as const
   const safari = { target: "safari", version: "27.3", native: false } as const

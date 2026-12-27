@@ -46,7 +46,7 @@ function lockfile(entry: string) {
 
 // Source revisions deliberately exclude dependencies. Match the executing
 // package itself, including the drivers, even for unpublished workspace builds.
-export function toolchain(entry: string) {
+function lapelDigest() {
   const root = resolve(import.meta.dir, "../..")
   const paths = ["package.json"]
   function visit(dir: string) {
@@ -60,10 +60,26 @@ export function toolchain(entry: string) {
   }
   visit("src")
   const files = paths.sort().map((path) => [path, digest(readFileSync(join(root, path)))])
-  return {
-    bun: Bun.version,
-    lapelSha256: digest(JSON.stringify(files)),
-    lockfileSha256: lockfile(entry),
+  return digest(JSON.stringify(files))
+}
+
+export function toolchain(entry: string) {
+  let field = "lapel"
+  try {
+    const lapelSha256 = lapelDigest()
+    field = "lockfile"
+    return { bun: Bun.version, lapelSha256, lockfileSha256: lockfile(entry) }
+  } catch {
+    throw new Diagnostic({
+      code: "VerifyRunnerInputs",
+      phase: "inputs",
+      field,
+      message:
+        field === "lockfile"
+          ? "The project lockfile could not be read as a regular file."
+          : "The Lapel package inventory could not be read.",
+      next: "Check the Lapel installation and project lockfile before repeating the command with --runner.",
+    })
   }
 }
 
