@@ -10,8 +10,8 @@ In `resources.ts`, put the schemas alongside the script’s entry. The CLI resol
 
 ```ts resources.ts
 import { Schema } from "effect"
-import { Action } from "lapel"
-import * as Browser from "lapel/browser"
+import { Action } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
 
 export const Page = Browser.ContentScript("Page", {
   entry: "./page.ts",
@@ -37,7 +37,7 @@ In `page.ts`, default-export one implementation table. Each property of `uses` n
 
 ```ts page.ts
 import { Effect } from "effect"
-import * as Browser from "lapel/browser"
+import * as Browser from "@lapeljs/core/browser"
 import { Page } from "./resources.ts"
 
 export default Page.implement({
@@ -114,13 +114,13 @@ Convert typed failures to messages in `run`. Use `onDefect` for unexpected failu
 
 ### Test the component and its commands
 
-[Markdown It's test cases](../examples/markdown-it/test/Panel.cases.ts) exercise three different boundaries. Effect UI Story checks model changes and the commands issued. HTML Scene checks the rendered controls. HTML Play runs the real Layer with isolated bindings supplied by `lapel/browser/testing`.
+[Markdown It's test cases](../examples/markdown-it/test/Panel.cases.ts) exercise three different boundaries. Effect UI Story checks model changes and the commands issued. HTML Scene checks the rendered controls. HTML Play runs the real Layer with isolated bindings supplied by `@lapeljs/core/browser/testing`.
 
 Pass the **default export** of `popup.ts` to `BrowserTest.popup` inside an Effect scope. For this panel, a single fixture suffices.
 
 ```ts
 import { Effect } from "effect"
-import * as BrowserTest from "lapel/browser/testing"
+import * as BrowserTest from "@lapeljs/core/browser/testing"
 import implementation from "./popup.ts"
 import { Page } from "./resources.ts"
 
@@ -131,7 +131,7 @@ const fixture = BrowserTest.popup(implementation, {
 
 The fixture uses the declared request and reply codecs. To simulate a blocked tab, use `BrowserTest.action(Page.Read, { transportFailure: "inject" })`. This fails after request encoding and skips the page handler. A missing, duplicate or unrelated fixture fails setup. For other panels, add `BrowserTest.storage`, `BrowserTest.shortcut` and `BrowserTest.clipboard` as needed. Check toolbar access, permissions, focus and downloads in a real browser.
 
-Fixtures default to Chrome. For a popup with [optional bindings](tooling.md#share-resources-and-handle-differences), pass the target alongside `bindings`. Use `target: Firefox.Target({ id: "title@lapel.example" })` from `lapel/firefox` or `target: Safari.Target()` from `lapel/safari`. Supply only the fixtures that branch needs. The test host resolves the command services locally without launching a browser.
+Fixtures default to Chrome. For a popup with [optional bindings](tooling.md#share-resources-and-handle-differences), pass the target alongside `bindings`. Use `target: Firefox.Target({ id: "title@lapel.example" })` from `@lapeljs/core/firefox` or `target: Safari.Target()` from `@lapeljs/core/safari`. Supply only the fixtures that branch needs. The test host resolves the command services locally without launching a browser.
 
 ## Connect the triggers
 
@@ -139,8 +139,8 @@ In `extension.ts`, register the popup and a menu targeting `Page.Copy`. For a se
 
 ```ts extension.ts
 import { Effect } from "effect"
-import { Extension } from "lapel"
-import * as Browser from "lapel/browser"
+import { Extension } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
 import { Page, Panel } from "./resources.ts"
 
 export default Extension.make(

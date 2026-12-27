@@ -1,7 +1,7 @@
+import * as Chrome from "@lapeljs/core/chrome"
 import { Effect, Schema, Stream } from "effect"
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import * as Chrome from "lapel/chrome"
 
 export const Panel = Chrome.Popup("Lifecycle", {
   title: "Lifecycle",

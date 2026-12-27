@@ -14,7 +14,9 @@ bun lapel build
 
 The starter toggles an outline around the active page with Ctrl+Shift+Y or Command+Shift+Y on macOS. In `resources.ts`, `Page.Mark` declares the action. The shortcut in `extension.ts` targets it and `page.ts` implements it.
 
-The generated `package.json` points to the local framework with a relative `file:` dependency. Lapel resolves symbolic links before computing that path. Keep the checkout available. If you move either folder, update the dependency and run `bun install` again.
+When run from this checkout, the generator uses a relative `file:` dependency on the local framework. Lapel resolves symbolic links before computing that path. Keep the checkout available. If you move either folder, update the dependency and run `bun install` again.
+
+For a standalone project, run `bunx --package @lapeljs/core create-lapel page-outline`. This pins the installed npm version instead of pointing into the tool cache.
 
 When adding Lapel to an existing TypeScript project, enable both `strict` and `exactOptionalPropertyTypes` in `tsconfig.json`, as in the starter. This keeps an omitted field distinct from an explicit `undefined` in typed commands and Effect UI messages.
 
@@ -27,8 +29,8 @@ When running the repository tests with a populated Bun cache, set `LAPEL_TEST_OF
 Leaving out `targets` declares only Chrome. To add desktop Firefox to the starter, keep its `shortcut` declaration, add these imports and replace the default export in `extension.ts`.
 
 ```ts
-import * as Chrome from "lapel/chrome"
-import * as Firefox from "lapel/firefox"
+import * as Chrome from "@lapeljs/core/chrome"
+import * as Firefox from "@lapeljs/core/firefox"
 
 export default Extension.make(
   "Outline",
@@ -66,7 +68,7 @@ Use the same on-demand content scripts, popup commands, context menus, shortcuts
 
 ### Build for Safari on macOS
 
-Add `import * as Safari from "lapel/safari"` to the starter and include `Safari.Target()` in `targets` alongside the other browsers. For Safari alone, use `targets: [Safari.Target()]`. The [Safari shortcut](../examples/shortcut/safari.ts) shares the original command and page handler. Try it from the repository root.
+Add `import * as Safari from "@lapeljs/core/safari"` to the starter and include `Safari.Target()` in `targets` alongside the other browsers. For Safari alone, use `targets: [Safari.Target()]`. The [Safari shortcut](../examples/shortcut/safari.ts) shares the original command and page handler. Try it from the repository root.
 
 ```sh
 bun lapel inspect examples/shortcut/safari.ts --target safari --json
@@ -89,7 +91,7 @@ Use these rules when sharing declarations with Safari.
 
 ### Share resources and handle differences
 
-Use `lapel/browser` for shared declarations and `lapel/browser/testing` for popup fixtures. Existing `lapel/chrome` and `lapel/chrome/testing` imports still work. Reuse each declaration by reference across callers.
+Use `@lapeljs/core/browser` for shared declarations and `@lapeljs/core/browser/testing` for popup fixtures. Existing `@lapeljs/core/chrome` and `@lapeljs/core/chrome/testing` imports still work. Reuse each declaration by reference across callers.
 
 Firefox on Linux reserves Ctrl+Shift+Y for [Downloads](https://support.mozilla.org/en-US/kb/keyboard-shortcuts-perform-firefox-tasks-quickly). Add `shortcutOverrides: { firefox: { linux: "Alt+Shift+Y" } }` beside the starter’s `shortcut` property, as in [Markdown It](../examples/markdown-it/src/Resources.ts). This changes only the Firefox Linux suggestion and preserves the command’s identity for callers that look up its assigned key.
 
@@ -164,14 +166,14 @@ Build creates an unpacked Manifest V3 extension in the [target’s output direct
 
 Programmatic builds opt in to copying assets with `publicDir`. By default the CLI resolves relative resource entries such as `"./page.ts"` from the entry module. If that module re-exports a definition from `src/extension.ts`, export `Extension.at(definition, import.meta.url)` from the nested file to resolve those entries from `src/`. Both the CLI and programmatic builds honor that explicit URL.
 
-For a programmatic comparison, `yield* Extension.plan(project)` resolves the resources, bindings and permission requirements of each declared target. Pass that graph to `yield* Chrome.compile(graph)`, `yield* Firefox.compile(graph)` or `yield* Safari.compile(graph)` for a plan with a manifest. These Effects write no files. For one target, `plan(project, "safari")` from `lapel/build` resolves just that target. Pass `target: "safari"` to `build` and choose a separate `outdir` for each browser.
+For a programmatic comparison, `yield* Extension.plan(project)` resolves the resources, bindings and permission requirements of each declared target. Pass that graph to `yield* Chrome.compile(graph)`, `yield* Firefox.compile(graph)` or `yield* Safari.compile(graph)` for a plan with a manifest. These Effects write no files. For one target, `plan(project, "safari")` from `@lapeljs/core/build` resolves just that target. Pass `target: "safari"` to `build` and choose a separate `outdir` for each browser.
 
 When calling `plan` or `build` directly with relative entries, supply the definition’s file URL if it has none. For example, put this in `build.ts` next to `extension.ts` and run `bun build.ts`.
 
 ```ts
 import { Effect } from "effect"
-import { Extension } from "lapel"
-import { build } from "lapel/build"
+import { Extension } from "@lapeljs/core"
+import { build } from "@lapeljs/core/build"
 import extension from "./extension.ts"
 
 const project = Extension.at(extension, new URL("./extension.ts", import.meta.url).href)

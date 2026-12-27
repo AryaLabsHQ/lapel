@@ -1,5 +1,5 @@
-import * as Browser from "lapel/browser"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "@lapeljs/core/browser"
+import * as Chrome from "@lapeljs/core/chrome"
 
 export const worker = {
   entry: "./worker.ts",

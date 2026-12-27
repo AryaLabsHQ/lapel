@@ -1,4 +1,4 @@
-import { forTargets, play, scene, story, toolbar } from "lapel/testing"
+import { forTargets, play, scene, story, toolbar } from "@lapeljs/core/testing"
 import { targets } from "./extension.ts"
 import browser from "./test/Browser.cases.ts"
 import * as cases from "./test/Panel.cases.ts"

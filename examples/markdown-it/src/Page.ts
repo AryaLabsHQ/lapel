@@ -1,6 +1,6 @@
+import { Binding } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
 import { Clock, Effect } from "effect"
-import { Binding } from "lapel"
-import * as Browser from "lapel/browser"
 import { type Clip, ConversionError } from "./Clip.ts"
 import { CopyAndSave, explain } from "./Copy.ts"
 import { convert } from "./Markdown.ts"

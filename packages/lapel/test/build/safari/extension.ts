@@ -1,7 +1,7 @@
+import { Extension } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
+import * as Safari from "@lapeljs/core/safari"
 import { Effect } from "effect"
-import { Extension } from "lapel"
-import * as Browser from "lapel/browser"
-import * as Safari from "lapel/safari"
 import { Page } from "./page.ts"
 
 export default Extension.make(

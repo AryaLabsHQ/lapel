@@ -76,7 +76,7 @@ test("a Git inventory only accepts an immutable matching target graph, including
     tests,
     `
     import { Effect } from "effect"
-    import { play } from "lapel/testing"
+    import { play } from "@lapeljs/core/testing"
     export default [play("Page/Mark", import.meta.url, Effect.void)]
   `,
   )
@@ -101,7 +101,7 @@ test("a Git inventory only accepts an immutable matching target graph, including
     entry,
     `
     import { Effect } from "effect"
-    import { Extension } from "lapel"
+    import { Extension } from "@lapeljs/core"
     export default Extension.make("Empty", {name:"Empty",version:"1"}, Effect.void)
   `,
   )

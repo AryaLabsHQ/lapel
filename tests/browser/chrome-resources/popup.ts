@@ -1,5 +1,5 @@
+import * as Browser from "@lapeljs/core/browser"
 import { Effect } from "effect"
-import * as Browser from "lapel/browser"
 
 export const Panel = Browser.Popup("Panel", {
   entry: import.meta.url,

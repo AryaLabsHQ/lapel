@@ -50,7 +50,7 @@ test("reports edits, affected callers and registered tests from the last good ch
     join(temp.path, "lapel.tests.ts"),
     `
     import { Effect } from "effect"
-    import { story } from "lapel/testing"
+    import { story } from "@lapeljs/core/testing"
     export default [story("mark-page",import.meta.url, Effect.die("PRIVATE"))]
   `,
   )
@@ -100,7 +100,7 @@ test("an imported private command stays affected when its caller owns another co
   cpSync(starter, temp.path, { recursive: true })
   const shared = join(temp.path, "shared.ts")
   const imports = `
-    import * as Chrome from "lapel/chrome"
+    import * as Chrome from "@lapeljs/core/chrome"
     import { Page } from "./resources.ts"
   `
   const command = (label: string) => `${imports}
@@ -119,7 +119,7 @@ test("an imported private command stays affected when its caller owns another co
     join(temp.path, "extension.ts"),
     `${imports}
     import { Effect } from "effect"
-    import { Extension } from "lapel"
+    import { Extension } from "@lapeljs/core"
     import { named } from "./shared.ts"
     import other from "./private.ts"
     export const root = Chrome.Command("root", { description: "Root" }, Page.Mark)
@@ -161,7 +161,7 @@ test("an edit to another export of a binding module reaches its importers and te
   const catalog = join(temp.path, "lapel.tests.ts")
   const registrations = (extra: string) => `
     import { Effect } from "effect"
-    import { story, play } from "lapel/testing"
+    import { story, play } from "@lapeljs/core/testing"
     const source = import.meta.resolve("./test/Panel.cases.ts")
     export default [
       story("Panel/CopyPage", import.meta.url, Effect.void),
@@ -228,7 +228,7 @@ test("a new shortcut reports the reused action and its own missing browser proof
     join(temp.path, "lapel.tests.ts"),
     `
     import { Effect } from "effect"
-    import { play } from "lapel/testing"
+    import { play } from "@lapeljs/core/testing"
     export default [play("Page/Mark",import.meta.url,Effect.void)]
   `,
   )
@@ -266,7 +266,7 @@ test("a Chrome popup fixture cannot certify a native shortcut with the same ID",
   writeFileSync(
     catalog,
     `
-    import { chrome } from "lapel/testing"
+    import { chrome } from "@lapeljs/core/testing"
     export default [chrome("mark-page", import.meta.url, {
       html: "<p>Page</p>", click: "button", expect: {selector: "pre", text: "Page"}
     })]
@@ -284,7 +284,7 @@ test("a rejected plan cannot hide later resource or permission removals", () => 
   const check = (status = 0) => run(temp.path, ["check", "--changed"], status)
   const edited = check()
   const empty = `
-    import {Extension} from "lapel"
+    import {Extension} from "@lapeljs/core"
     import {Effect} from "effect"
     export default Extension.make("App",{name:"App",version:"1"},Effect.void)
   `
@@ -439,7 +439,7 @@ test("an unreachable test registration cannot satisfy check or run a side effect
     join(temp.path, "lapel.tests.ts"),
     `
     import {Effect} from "effect"
-    import {story} from "lapel/testing"
+    import {story} from "@lapeljs/core/testing"
     import {writeFileSync} from "node:fs"
     export default [story("Bogus",import.meta.url,Effect.sync(()=>writeFileSync(import.meta.dir+"/ran","")))]
   `,
@@ -461,10 +461,10 @@ test("target checks use separate baselines, permissions, catalogs and dev sessio
   writeFileSync(
     entry,
     `
-    import { Extension } from "lapel"
-    import * as Browser from "lapel/browser"
-    import * as Chrome from "lapel/chrome"
-    import * as Firefox from "lapel/firefox"
+    import { Extension } from "@lapeljs/core"
+    import * as Browser from "@lapeljs/core/browser"
+    import * as Chrome from "@lapeljs/core/chrome"
+    import * as Firefox from "@lapeljs/core/firefox"
     import { Page } from "./resources.ts"
     const menu = Browser.ContextMenu("mark-page", {title: "Mark", contexts: ["page"]}, Page.Mark)
     export default Extension.make("Sample", {name:"Sample",version:"1",targets:[
@@ -475,7 +475,7 @@ test("target checks use separate baselines, permissions, catalogs and dev sessio
   writeFileSync(
     join(project.path, "lapel.tests.ts"),
     `
-    import { chrome } from "lapel/testing"
+    import { chrome } from "@lapeljs/core/testing"
     export default [chrome("mark-page", import.meta.url, {
       html: "<p>Page</p>", click: "button", expect: {selector: "pre", text: "Page"}
     })]
@@ -525,10 +525,10 @@ test("target selectors follow omitted resources and count only applicable cases 
     join(project.path, "extension.ts"),
     `
     import { Effect } from "effect"
-    import { Extension } from "lapel"
-    import * as Browser from "lapel/browser"
-    import * as Chrome from "lapel/chrome"
-    import * as Firefox from "lapel/firefox"
+    import { Extension } from "@lapeljs/core"
+    import * as Browser from "@lapeljs/core/browser"
+    import * as Chrome from "@lapeljs/core/chrome"
+    import * as Firefox from "@lapeljs/core/firefox"
     import { Page } from "./resources.ts"
     const command = (id) => Browser.Command(id, { description: id }, Page.Mark)
     export default Extension.make("Sample", { name: "Sample", version: "1",
@@ -542,7 +542,7 @@ test("target selectors follow omitted resources and count only applicable cases 
   const file = join(project.path, "lapel.tests.ts")
   const source = `
     import { Effect } from "effect"
-    import * as Test from "lapel/testing"
+    import * as Test from "@lapeljs/core/testing"
     const story = (id, run = Effect.void) => Test.story(id, import.meta.url, run)
     export default [
       Test.forTargets(["chrome"], story("chrome-only")),

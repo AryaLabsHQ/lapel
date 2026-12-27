@@ -1,5 +1,5 @@
+import * as Browser from "@lapeljs/core/browser"
 import { Context, Effect } from "effect"
-import * as Browser from "lapel/browser"
 import { automatic, Capture, Panel, Reader } from "./resources.ts"
 
 class Session extends Context.Service<Session, void>()("Session") {}

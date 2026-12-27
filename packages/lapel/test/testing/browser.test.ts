@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
+import { Action } from "@lapeljs/core"
+import { ScenarioError, scenario } from "@lapeljs/core/browser/testing"
+import * as Chrome from "@lapeljs/core/chrome"
+import { BrowserTest } from "@lapeljs/core/testing"
 import { Effect, Schema } from "effect"
-import { Action } from "lapel"
-import { ScenarioError, scenario } from "lapel/browser/testing"
-import * as Chrome from "lapel/chrome"
-import { BrowserTest } from "lapel/testing"
 import { BrowserStep, matchesStorage } from "../../src/testing/protocol.ts"
 import { runScenario } from "../../src/testing/session.ts"
 

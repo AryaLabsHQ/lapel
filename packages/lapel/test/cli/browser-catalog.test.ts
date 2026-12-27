@@ -17,7 +17,7 @@ function project(body: string) {
     join(dir.path, "lapel.tests.ts"),
     `
     import { Effect } from "effect"
-    import { BrowserTest as T } from "lapel/testing"
+    import { BrowserTest as T } from "@lapeljs/core/testing"
     const target = {id:"copy"}
     export default [T.scenario("Copy", {
       target,
@@ -195,7 +195,7 @@ test("Test.forTargets selects exactly one same-named scenario in the isolated ru
     join(p.entry, "../lapel.tests.ts"),
     `
     import { Effect } from "effect"
-    import { BrowserTest as T, forTargets } from "lapel/testing"
+    import { BrowserTest as T, forTargets } from "@lapeljs/core/testing"
     const target = { id: "copy" }
     export default ["chrome","firefox"].map(browser => forTargets([browser], T.scenario("Copy", {
       target,

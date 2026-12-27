@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test"
+import { Action, Binding } from "@lapeljs/core"
+import * as Chrome from "@lapeljs/core/chrome"
+import * as ChromeTest from "@lapeljs/core/chrome/testing"
 import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Action, Binding } from "lapel"
-import * as Chrome from "lapel/chrome"
-import * as ChromeTest from "lapel/chrome/testing"
 
 const positive = Schema.NumberFromString.check(Schema.isGreaterThan(0))
 class Refused extends Schema.TaggedError<Refused>()("Refused", { amount: positive }) {}

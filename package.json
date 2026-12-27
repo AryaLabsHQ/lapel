@@ -14,22 +14,24 @@
     "check": "bun run typecheck && bun run lint && bun run test",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "bun test packages examples/markdown-it/test",
+    "test": "bun test packages examples/markdown-it/test tests/release-guard.test.ts",
     "build:example": "bun run examples/shortcut/build.ts",
     "test:native": "bun tests/browser/native.ts",
     "test:runtime": "bun packages/lapel/test/ui/browser.ts && bun packages/lapel/test/panel/browser.ts && bun tests/browser/runtime-build.ts && bun tests/browser/run.ts runtime",
     "test:browser": "bun run build:example && bun tests/browser/run.ts shortcut && bun tests/browser/chrome-resources/browser.ts",
     "test:firefox": "bun tests/browser/firefox-run.ts",
     "test:webkit": "bun tests/browser/webkit.ts",
-    "test:markdown": "bun tests/browser/run.ts markdown"
+    "test:markdown": "bun tests/browser/run.ts markdown",
+    "tegami": "bun scripts/tegami.mts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
+    "@lapeljs/core": "workspace:*",
     "@types/bun": "1.5.0",
     "@types/chrome": "0.3.10",
     "effect": "4.2.2",
-    "lapel": "workspace:*",
     "playwright": "1.66.1",
+    "tegami": "1.6.1",
     "typescript": "7.1.2"
   }
 }

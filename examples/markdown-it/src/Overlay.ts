@@ -1,5 +1,5 @@
+import * as Browser from "@lapeljs/core/browser"
 import { Effect, Schema } from "effect"
-import * as Browser from "lapel/browser"
 
 function label(root: ShadowRoot, kind: "picker" | "notice", urgent = false) {
   root.host.setAttribute("data-markdown-it", kind)

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "effect": "4.2.2",
-    "lapel": "workspace:*"
+    "@lapeljs/core": "workspace:*",
+    "effect": "4.2.2"
   }
 }

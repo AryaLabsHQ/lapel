@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempDisposableSync,
@@ -12,6 +13,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import framework from "../../package.json" with { type: "json" }
 
 const root = resolve(import.meta.dir, "../../../..")
 const cli = join(root, "node_modules/.bin/lapel")
@@ -30,7 +32,7 @@ test("create in an empty working directory preserves the directory itself", () =
   expect(existsSync(join(temp.path, "extension.ts"))).toBe(true)
 })
 
-test("create resolves the private dependency from the physical directory of an external project", () => {
+test("create resolves the source checkout from the physical directory of an external project", () => {
   using temp = mkdtempDisposableSync(join(tmpdir(), "lapel-starter-"))
   const parent = join(temp.path, "nested", "physical", "parent")
   mkdirSync(parent, { recursive: true })
@@ -41,8 +43,29 @@ test("create resolves the private dependency from the physical directory of an e
   const { compilerOptions } = JSON.parse(readFileSync(join(project, "tsconfig.json"), "utf8"))
   expect(compilerOptions).toMatchObject({ strict: true, exactOptionalPropertyTypes: true })
   const { dependencies } = JSON.parse(readFileSync(join(project, "package.json"), "utf8"))
-  const dependency = resolve(realpathSync(project), dependencies.lapel.replace(/^file:/, ""))
+  const dependency = resolve(
+    realpathSync(project),
+    dependencies["@lapeljs/core"].replace(/^file:/, ""),
+  )
   expect(dependency).toBe(realpathSync(join(root, "packages/lapel")))
+})
+
+test("installed binaries pin the exact package version without depending on the CLI cache", () => {
+  using temp = mkdtempDisposableSync(join(tmpdir(), "lapel-installed-"))
+  const source = join(root, "packages/lapel")
+  const installed = join(temp.path, "node_modules/@lapeljs/core")
+  cpSync(join(source, "src"), join(installed, "src"), { recursive: true })
+  cpSync(join(source, "package.json"), join(installed, "package.json"))
+  symlinkSync(join(source, "node_modules"), join(installed, "node_modules"), "dir")
+  for (const [name, bin] of Object.entries(framework.bin)) {
+    const project = join(temp.path, name)
+    run(root, [join(installed, bin), ...(name === "lapel" ? ["create"] : []), project])
+    const { dependencies } = JSON.parse(readFileSync(join(project, "package.json"), "utf8"))
+    expect(dependencies).toEqual({
+      "@lapeljs/core": framework.version,
+      effect: framework.devDependencies.effect,
+    })
+  }
 })
 
 test("the local binaries create a project and package the inspected plan", async () => {
@@ -109,7 +132,7 @@ test("diagnoses missing definitions and invalid plans without emitting output", 
   writeFileSync(
     path,
     `
-    import { Extension } from "lapel"
+    import { Extension } from "@lapeljs/core"
     import { Effect } from "effect"
     export default Extension.make("Invalid", { name: "Bad", version: "0" }, Effect.void)
   `,
@@ -118,7 +141,7 @@ test("diagnoses missing definitions and invalid plans without emitting output", 
   writeFileSync(
     path,
     `
-    import { Extension } from "lapel"
+    import { Extension } from "@lapeljs/core"
     import { Effect } from "effect"
     export default Extension.at(Extension.make("Invalid", { name: "Bad", version: "1" }, Effect.void), 42)
   `,
@@ -141,8 +164,8 @@ test("a Firefox ZIP follows the selected manifest and leaves Chrome output alone
     expected: ["chrome"],
   })
   const dual = `
-    import * as Chrome from "lapel/chrome"
-    import * as Firefox from "lapel/firefox"
+    import * as Chrome from "@lapeljs/core/chrome"
+    import * as Firefox from "@lapeljs/core/firefox"
     ${starter.replace('name: "Page Outline"', 'name: "Page Outline", targets: [Chrome.Target(), Firefox.Target({ id: "outline@example.org" })]')}
   `
   writeFileSync(entry, dual)
@@ -215,7 +238,7 @@ test("inspection distinguishes unsupported requirements from optional omissions"
   run(root, [cli, "create", temp.path])
   const entry = join(temp.path, "extension.ts")
   const source = `
-    import * as Firefox from "lapel/firefox"
+    import * as Firefox from "@lapeljs/core/firefox"
     ${readFileSync(entry, "utf8")
       .replace(
         'name: "Page Outline"',
@@ -305,9 +328,9 @@ function declareSafari(project: string, others = "") {
   writeFileSync(
     entry,
     `
-    import * as Chrome from "lapel/chrome"
-    import * as Firefox from "lapel/firefox"
-    import * as Safari from "lapel/safari"
+    import * as Chrome from "@lapeljs/core/chrome"
+    import * as Firefox from "@lapeljs/core/firefox"
+    import * as Safari from "@lapeljs/core/safari"
     ${starter.replace('name: "Page Outline"', `name: "Page Outline", targets: [${others}Safari.Target()]`)}
   `,
   )
@@ -324,7 +347,7 @@ test("Safari has independent output, cache, registrations and a matching product
     join(project, "lapel.tests.ts"),
     `
     import { Effect } from "effect"
-    import { story, scene, play, forTargets } from "lapel/testing"
+    import { story, scene, play, forTargets } from "@lapeljs/core/testing"
     export default [
       forTargets(["firefox"], story("mark-page", import.meta.url, Effect.die("wrong target"))),
       forTargets(["safari"], story("mark-page", import.meta.url, Effect.void)),

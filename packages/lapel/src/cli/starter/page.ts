@@ -1,5 +1,5 @@
+import * as Browser from "@lapeljs/core/browser"
 import { Effect } from "effect"
-import * as Browser from "lapel/browser"
 import { Page } from "./resources.ts"
 
 export default Page.implement({

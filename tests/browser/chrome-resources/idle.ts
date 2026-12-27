@@ -1,5 +1,5 @@
+import * as Chrome from "@lapeljs/core/chrome"
 import { Effect } from "effect"
-import * as Chrome from "lapel/chrome"
 
 export const Idle = Chrome.ContentScript("Idle", {
   entry: import.meta.url,

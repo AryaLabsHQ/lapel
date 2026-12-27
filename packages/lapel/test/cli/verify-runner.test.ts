@@ -27,11 +27,11 @@ function fixture(safari = false) {
   writeFileSync(
     entry,
     `
-    import { Extension } from "lapel"
-    import * as Browser from "lapel/browser"
-    import * as Chrome from "lapel/chrome"
-    import * as Firefox from "lapel/firefox"
-    ${safari ? 'import * as Safari from "lapel/safari"' : ""}
+    import { Extension } from "@lapeljs/core"
+    import * as Browser from "@lapeljs/core/browser"
+    import * as Chrome from "@lapeljs/core/chrome"
+    import * as Firefox from "@lapeljs/core/firefox"
+    ${safari ? 'import * as Safari from "@lapeljs/core/safari"' : ""}
     import { Page } from "./resources.ts"
     export const shortcut = Browser.Command("mark-page", {
       description: "Outline the page",

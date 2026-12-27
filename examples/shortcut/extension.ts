@@ -1,5 +1,5 @@
-import { Extension } from "lapel"
-import * as Browser from "lapel/browser"
+import { Extension } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
 import { Page } from "./resources.ts"
 
 export const Shortcut = Browser.Command(

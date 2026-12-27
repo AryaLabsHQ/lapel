@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { mkdtempDisposableSync } from "node:fs"
 import { join } from "node:path"
+import { Extension } from "@lapeljs/core"
+import { build } from "@lapeljs/core/build"
 import { Effect } from "effect"
-import { Extension } from "lapel"
-import { build } from "lapel/build"
 import { chromium } from "playwright"
 import { Panel } from "./fixture.ts"
 

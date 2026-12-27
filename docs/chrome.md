@@ -9,8 +9,8 @@ Start with a [generated project](tooling.md). Move `page.ts` and `lapel.tests.ts
 ## Declare access and timing
 
 ```ts resources.ts
-import * as Browser from "lapel/browser"
-import * as Chrome from "lapel/chrome"
+import * as Browser from "@lapeljs/core/browser"
+import * as Chrome from "@lapeljs/core/chrome"
 
 export const guide = "https://docs.example.test/guide/"
 
@@ -40,7 +40,7 @@ Keep the two URL lists separate. Worker `hosts` become `host_permissions` and co
 
 ```ts extension.ts
 import { Effect } from "effect"
-import { Extension } from "lapel"
+import { Extension } from "@lapeljs/core"
 import { Panel, Reader, Visits } from "./resources.ts"
 
 export default Extension.make(

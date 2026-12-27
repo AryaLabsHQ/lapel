@@ -1,6 +1,6 @@
+import { Action } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
 import { Effect } from "effect"
-import { Action } from "lapel"
-import * as Browser from "lapel/browser"
 
 export const Page = Browser.ContentScript("Page", {
   entry: import.meta.url,

@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test"
+import { Binding, Extension } from "@lapeljs/core"
+import * as Browser from "@lapeljs/core/browser"
+import { plan } from "@lapeljs/core/build"
+import * as Chrome from "@lapeljs/core/chrome"
+import * as Firefox from "@lapeljs/core/firefox"
+import * as Safari from "@lapeljs/core/safari"
 import { Effect } from "effect"
-import { Binding, Extension } from "lapel"
-import * as Browser from "lapel/browser"
-import { plan } from "lapel/build"
-import * as Chrome from "lapel/chrome"
-import * as Firefox from "lapel/firefox"
-import * as Safari from "lapel/safari"
 import { Bindings, discover, resolve } from "../../src/binding.ts"
 
 const metadata = {

@@ -1,6 +1,6 @@
+import { Action } from "@lapeljs/core"
+import * as Chrome from "@lapeljs/core/chrome"
 import { Schema } from "effect"
-import { Action } from "lapel"
-import * as Chrome from "lapel/chrome"
 
 export const Page = Chrome.ContentScript("Page", {
   entry: "./page.ts",

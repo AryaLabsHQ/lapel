@@ -23,7 +23,7 @@ test("discovery doesn't run cases and dispatch reports only attempts in the sele
   expect(await testRefs(p.entry)).toEqual([])
   p.register(`
     import {Effect} from "effect"
-    import {play,story,scene} from "lapel/testing"
+    import {play,story,scene} from "@lapeljs/core/testing"
     const id="Page/Mark"
     import {writeFileSync} from "node:fs"
     const ok=Effect.sync(()=>writeFileSync(import.meta.dir+"/ran",""))
@@ -66,7 +66,7 @@ test("discovery doesn't run cases and dispatch reports only attempts in the sele
 test("portable toolbar fixtures respect target selectors and legacy Chrome fixtures stay separate", async () => {
   using p = project()
   p.register(`
-    import {chrome,toolbar,forTargets} from "lapel/testing"
+    import {chrome,toolbar,forTargets} from "@lapeljs/core/testing"
     const id="Panel/Copy"
     const fixture = html => ({html,click:"button",expect:{selector:"pre",text:"ok"}})
     export default [
@@ -126,7 +126,7 @@ test.each([
   cpSync(join(import.meta.dir, "../../src/cli/starter"), p.path, { recursive: true })
   p.register(`
     import {Effect} from "effect"
-    import {story,play} from "lapel/testing"
+    import {story,play} from "@lapeljs/core/testing"
     import {writeFileSync} from "node:fs"
     console.log("private-title")
     console.error("private-value")
