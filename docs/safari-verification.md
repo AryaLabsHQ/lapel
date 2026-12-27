@@ -75,19 +75,15 @@ Keep stdin and stdout reserved for the protocol. Each worker has its own time li
 
 ## Check WebKit behavior separately
 
-The [test host](../tests/browser/webkit/Host.m) uses `WKWebExtensionController` with a temporary data store. It grants the declared permissions, permits `activeTab` on a trigger and loads the files expanded from a digest-checked ZIP. It observes the guest clipboard and the page. The host receives its own synthetic shortcut. For clicks it collects a tagged Core Graphics down/up pair and dispatches one AppKit pair to the fixture window. It presents the action view in a panel, selects matching menu items programmatically and uses fixture-selected text.
+The [test host](../tests/browser/webkit/Host.m) uses `WKWebExtensionController` with a temporary data store. It grants the declared permissions, permits `activeTab` on a trigger and loads the files expanded from a digest-checked ZIP. It observes the guest clipboard and the page. The host validates its own tagged shortcut and passes the event to WebKit’s `performCommandForEvent:`. For clicks it collects a tagged Core Graphics down/up pair and dispatches one AppKit pair to the fixture window. It presents the action view in a panel, selects matching menu items programmatically and uses fixture-selected text.
 
-Build the helper from the same checkout on an Apple Silicon Mac with the macOS 27 SDK. Record the digest on that trusted build machine. Run the binary only in the isolated guest.
+Build the helper from the same checkout on an Apple Silicon Mac with the macOS 27 SDK. Use a new output path. The builder enables ARC, embeds a digest of the three native sources and prints the binary SHA-256. Record that value on the trusted build machine. Run the binary only in the isolated guest.
 
 ```sh
-xcrun --sdk macosx clang -arch arm64 -mmacosx-version-min=27.0 \
-  -fobjc-arc -Wall -Wextra -Werror -framework WebKit -framework AppKit \
-  -framework SystemConfiguration -framework Carbon \
-  tests/browser/webkit/Host.m tests/browser/webkit/Input.m -o /absolute/path/to/lapel-host
-shasum -a 256 /absolute/path/to/lapel-host
+bun tests/browser/webkit-build.ts /absolute/path/to/lapel-host
 ```
 
-Use an offline Apple Silicon VirtualMac with a single display, no shared clipboard, a non-root console user and preauthorized event posting. Stop other UI tests. Copy the helper to a private path in the guest. It must be owned by the user or root and writable only by its owner. The network checks require no active IPv4 or IPv6 state and allow loopback and dormant tunnel link-local addresses. As the console user, create the opt-in file once in the fresh guest and run the suite.
+Use an offline Apple Silicon VirtualMac with a single display, no shared clipboard, a non-root console user and preauthorized event posting. Disable shared folders and clipboard sharing in the VM configuration. The harness cannot detect either setting. Stop other UI tests. Copy the helper to a private path in the guest alongside a matching project checkout. It must be owned by the user or root and writable only by its owner. The network checks require no active IPv4 or IPv6 state and allow loopback and dormant tunnel link-local addresses. As the console user, create the opt-in file once in the fresh guest and run the suite.
 
 ```sh
 (umask 077 && set -C && : > /tmp/lapel-safari-test-guest)
@@ -95,8 +91,8 @@ LAPEL_WEBKIT_HOST_SHA256=REPLACE_TRUSTED_DIGEST \
   bun run test:webkit --isolated-guest /absolute/path/to/lapel-host
 ```
 
-The suite runs `control`, `shortcut`, `popup`, `picker`, `page`, `selection`, `frame` and `frame-selection`. Append names to select a subset. Exit 0 means the selected observations passed, 1 indicates a failure and 2 indicates a blocked run. Inspect each `reason` before repeating an action.
+The suite runs `control`, `shortcut`, `popup`, `picker`, `page`, `selection`, `frame` and `frame-selection`. Append names to select a subset. Exit 0 means the selected observations passed, 1 indicates a failure and 2 indicates a blocked run. A missing top-level menu item fails the check. A missing subframe item reports `subframe-menu-absent` and keeps the full suite at exit 2. Inspect the outcome before repeating an action.
 
-With WebKit on macOS 27.3 the no-trigger control left access and the clipboard unchanged. The shortcut, popup copy and saved preview after reopening, element picker, page menu after navigation and top-level selection passed. Both `srcdoc` frame menus were absent with only `activeTab` and no standing website access. Keep those results blocked. The test never grants broader access to make them pass.
+With WebKit on macOS 27.3 the no-trigger control left access and the clipboard unchanged. The shortcut, popup copy and saved preview after reopening, element picker, page menu after navigation and top-level selection passed. Both `srcdoc` frame menus were absent with only `activeTab` and no standing website access. Keep those results blocked. These two cases give no evidence about other iframe URLs or the cause of the missing items.
 
-Compare `revision` and `artifact.sha256` with the Safari report. Even a match leaves `safariCredit: false`. The host cannot establish Safari's shortcut assignment, toolbar behavior, permission prompts, browser-managed background restarts or raw storage fields. Its report stays outside `lapel verify`.
+Compare `revision` and `artifact.sha256` with the Safari report. Even a match leaves `safariCredit: false`. The host cannot establish Safari's shortcut assignment, toolbar behavior, permission prompts, permission revocation on navigation, browser-managed background restarts or raw storage fields. Its report stays outside `lapel verify`.

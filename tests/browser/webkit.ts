@@ -7,6 +7,7 @@ import { readOutput } from "../../packages/lapel/src/build/output.ts"
 import { digest, sourceRevision } from "../../packages/lapel/src/cli/revision.ts"
 import { buildZip, extract } from "../../packages/lapel/src/cli/verify.ts"
 import { toolchain } from "../../packages/lapel/src/cli/verify-inputs.ts"
+import { hostSourceSha256 } from "./webkit-build.ts"
 
 const engine = { engine: "WKWebExtensionController", safariCredit: false } as const
 const flows = [
@@ -25,7 +26,8 @@ const policy = {
   isolation:
     "Opted-in VirtualMac console user with a private marker, no network state and loopback fixtures.",
   permissions: "Host grants declared permissions and approves activeTab on a trigger.",
-  shortcut: "Core Graphics posts the shortcut to the host process. WebKit handles the key event.",
+  shortcut:
+    "The host intercepts a tagged key posted to its own process, checks the command and calls WebKit’s performCommandForEvent: method.",
   pointer:
     "Synthetic input. The host collects a tagged Core Graphics down/up pair, validates the target and dispatches one AppKit pair to that fixture window.",
   popup: "The host opens and dismisses WebKit’s action view in its own panel.",
@@ -76,6 +78,7 @@ const decode = Schema.decodeUnknownSync(
     flow: Schema.Literals(flows),
     engine: Schema.Literal(engine.engine),
     safariCredit: Schema.Literal(false),
+    hostSourceSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
     webkit: Schema.String.check(Schema.isPattern(/^\d+(\.\d+){1,8}$/)),
     status: Schema.Literals(["observed", "blocked", "failed"]),
     reason: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,63}$/)),
@@ -188,7 +191,7 @@ function auditHelper(helper: string, expected: string) {
   )
 }
 
-async function run(helper: string, unpacked: string, flow: Flow) {
+async function run(helper: string, unpacked: string, flow: Flow, source: string) {
   const [expected, first, next] = fixtures[flow]
   const pages = new Map<string, string>()
   for (const body of next ? [first, next] : [first]) pages.set(`/${crypto.randomUUID()}`, body)
@@ -225,9 +228,26 @@ async function run(helper: string, unpacked: string, flow: Flow) {
       const [code, output] = await Promise.all([child.exited, new Response(child.stdout).text()])
       requireCheck(!child.signalCode && output.length < 4096)
       const result = decode(JSON.parse(output))
+      phase = "helper-source-mismatch"
+      requireCheck(result.hostSourceSha256 === source && hostSourceSha256() === source)
+      phase = `host-${flow}`
       requireCheck(
         result.flow === flow && code === { observed: 0, failed: 1, blocked: 2 }[result.status],
       )
+      // Once the menu is tracked, absent or unusable items are product results.
+      // Only the two srcdoc probes have a known unavailable menu.
+      if (result.status === "blocked") {
+        if (["menu-absent", "menu-item-disabled", "ambiguous-menu-item"].includes(result.reason))
+          return { ...result, status: "failed" }
+        if (result.reason === "subframe-menu-absent")
+          requireCheck(
+            (flow === "frame" || flow === "frame-selection") &&
+              result.trigger === "menu" &&
+              result.pointerPairs === 1 &&
+              result.menuFound === false &&
+              visited.size === pages.size,
+          )
+      }
       if (result.status !== "observed") return result
       const passed = visited.size === pages.size && matches(result)
       return {
@@ -256,10 +276,6 @@ async function main() {
   phase = "helper-provenance"
   requireCheck(hostSha256 && /^[a-f0-9]{64}$/.test(hostSha256))
   auditHelper(helper, hostSha256)
-  const hostSources = ["Host.m", "Input.h", "Input.m"].map((file) => [
-    file,
-    digest(readFileSync(join(import.meta.dir, "webkit", file))),
-  ])
   const entry = resolve(import.meta.dir, "../../examples/markdown-it/extension.ts")
   const provenance = {
     model,
@@ -268,7 +284,7 @@ async function main() {
     macOS: system(["/usr/bin/sw_vers", "-productVersion"], /^\d+(\.\d+){1,2}$/),
     build: system(["/usr/bin/sw_vers", "-buildVersion"], /^\d+[A-Z]\d+[a-z]?$/),
     hostSha256,
-    hostSourceSha256: digest(JSON.stringify(hostSources)),
+    hostSourceSha256: hostSourceSha256(),
     runnerSha256: digest(readFileSync(import.meta.path)),
   }
   phase = "production-archive"
@@ -299,7 +315,7 @@ async function main() {
     guest()
     auditHelper(helper, hostSha256)
     phase = `host-${flow}`
-    observations.push(await run(helper, unpacked, flow))
+    observations.push(await run(helper, unpacked, flow, provenance.hostSourceSha256))
     verifyFiles()
   }
   phase = "inconsistent-webkit"

@@ -7,6 +7,22 @@
 #import <sys/stat.h>
 #import <sys/sysctl.h>
 
+#if !__has_feature(objc_arc)
+#error "The WebKit host requires -fobjc-arc."
+#endif
+#ifndef LAPEL_HOST_SOURCE_SHA256
+#error "Build with LAPEL_HOST_SOURCE_SHA256 set to the quoted host source digest."
+#else
+#define HEX_AT(i) (__builtin_strchr("0123456789abcdef", LAPEL_HOST_SOURCE_SHA256[i]) != NULL)
+#define HEX8(i) (HEX_AT(i) && HEX_AT(i+1) && HEX_AT(i+2) && HEX_AT(i+3) && \
+                 HEX_AT(i+4) && HEX_AT(i+5) && HEX_AT(i+6) && HEX_AT(i+7))
+_Static_assert(sizeof(LAPEL_HOST_SOURCE_SHA256) == 65 && __builtin_strlen(LAPEL_HOST_SOURCE_SHA256) == 64 &&
+    HEX8(0) && HEX8(8) && HEX8(16) && HEX8(24) && HEX8(32) && HEX8(40) && HEX8(48) && HEX8(56),
+    "LAPEL_HOST_SOURCE_SHA256 must contain 64 lowercase hexadecimal characters.");
+#undef HEX8
+#undef HEX_AT
+#endif
+
 static BOOL optedIn;
 
 // Offline guests can retain utun link-local addresses. Require the system's
@@ -17,9 +33,12 @@ static BOOL networkOffline(void) {
     task.arguments = @[@"--nwi"];
     NSPipe *pipe = [NSPipe pipe];
     task.standardOutput = pipe;
+    // waitUntilExit pumps the main run loop and can re-enter a partially completed input.
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    task.terminationHandler = ^(__unused NSTask *finished) { dispatch_semaphore_signal(done); };
     if (![task launchAndReturnError:NULL]) return NO;
     NSData *data = [pipe.fileHandleForReading readDataToEndOfFileAndReturnError:NULL];
-    [task waitUntilExit];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC))) return NO;
     if (task.terminationStatus || !data) return NO;
     NSString *states = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     return [states containsString:@"No IPv4 states found"] && [states containsString:@"No IPv6 states found"];
@@ -219,6 +238,7 @@ static void observe(WKWebViewConfiguration *config, Host *host, NSString *script
           forExtensionContext:(WKWebExtensionContext *)context completionHandler:(void (^)(NSError *))done {
     if (context != self.context || (self.phase != AwaitPopup && self.phase != AwaitRestore))
         finish(@"failed", @"unexpected-popup");
+    report[@"trigger"] = @"action";
     // AppKit can keep the page key while a popover is visible. Host the real
     // action view in a dedicated, focusable panel with explicit dismissal.
     if (self.panel || !action.presentsPopup || !NSApp.active || !self.window.keyWindow)
@@ -250,12 +270,14 @@ static void observe(WKWebViewConfiguration *config, Host *host, NSString *script
 }
 
 - (BOOL)handleKey:(NSEvent *)event {
-    if (self.phase != AwaitKey || event.isARepeat || event.window != self.window ||
-        !self.window.isKeyWindow || !NSApp.isActive) return NO;
+    if (self.phase != AwaitKey) return NO;
+    if (event.isARepeat || event.window != self.window || !self.window.keyWindow || !NSApp.active ||
+        !LapelConsumeKey(event, self.window)) finish(@"blocked", @"unexpected-key-event");
     WKWebExtensionCommand *match = [self.context commandForEvent:event];
-    if (![match.identifier isEqual:self.command.identifier]) return NO;
+    if (![match.identifier isEqual:self.command.identifier]) finish(@"failed", @"key-command-mismatch");
     self.phase = AwaitCopy;
     if (![self.context performCommandForEvent:event]) finish(@"failed", @"key-not-consumed");
+    report[@"trigger"] = @"key";
     report[@"keyHandled"] = @YES;
     return YES;
 }
@@ -286,7 +308,7 @@ static CGPoint point(NSDictionary *position) {
         if (!self.command.activationKey) finish(@"blocked", @"missing-shortcut");
         self.phase = AwaitKey;
         error = LapelKey(self.window, self.command.activationKey, self.command.modifierFlags);
-    } else if ([report[@"trigger"] isEqual:@"action"]) {
+    } else if ([self.flow isEqual:@"popup"] || [self.flow isEqual:@"picker"]) {
         self.phase = restore ? AwaitRestore : AwaitPopup;
         [self.context performActionForTab:self];
     } else if (self.next) {
@@ -300,9 +322,13 @@ static CGPoint point(NSDictionary *position) {
         NSString *title = selection ? @"Copy Selection as Markdown" : @"Copy Page as Markdown";
         self.phase = AwaitMenu;
         error = LapelMenu(self.page, point(target), title, ^(BOOL found, NSString *issue) {
-            if (issue) finish(@"blocked", issue);
+            BOOL invalidItem = [issue isEqual:@"menu-item-disabled"] || [issue isEqual:@"ambiguous-menu-item"];
+            if (issue && !invalidItem) finish(@"blocked", issue);
+            report[@"trigger"] = @"menu";
+            if (invalidItem) finish(@"failed", issue);
             report[@"menuFound"] = @(found);
-            if (!found) finish(@"blocked", @"menu-absent");
+            if (!found && [self.flow hasPrefix:@"frame"]) finish(@"blocked", @"subframe-menu-absent");
+            if (!found) finish(@"failed", @"menu-absent");
             self.phase = AwaitCopy;
         });
     }
@@ -412,7 +438,8 @@ int main(int argc, const char *argv[]) {
             @"picker": @"action", @"page": @"menu", @"selection": @"menu", @"frame": @"menu", @"frame-selection": @"menu"};
         report = [@{@"flow": flow, @"engine": @"WKWebExtensionController", @"safariCredit": @NO,
             @"webkit": [[NSBundle bundleForClass:WKWebView.class] objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"unknown",
-            @"trigger": triggers[flow] ?: @"none", @"accessBefore": @NO, @"accessAfter": @NO,
+            @"hostSourceSha256": @(LAPEL_HOST_SOURCE_SHA256), @"trigger": @"none",
+            @"accessBefore": @NO, @"accessAfter": @NO,
             @"clipboardChanged": @NO, @"clipboardMatched": @NO} mutableCopy];
         BOOL twoPages = [flow isEqual:@"popup"] || [flow isEqual:@"page"];
         optedIn = argc == (twoPages ? 7 : 6) && !strcmp(argv[1], "--isolated-guest") && triggers[flow];

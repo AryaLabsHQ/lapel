@@ -19,7 +19,7 @@ Set `LAPEL_TEST_SAFARI_TRACE=1` alongside `LAPEL_TEST_SAFARI=1` to require an au
 
 Markdown It’s [`CopyFrame` and `CopySelection` scenarios](../examples/markdown-it/test/Browser.cases.ts) both target the second embedded document. Safari needs website access for that frame to offer the menu and inject there. With `activeTab` alone, the menu can be missing inside a `srcdoc` frame even when it works on the main page. A successful top-level copy does not cover either scenario.
 
-To exercise the packaged code in a separate macOS app, follow the [isolated WebKit test instructions](safari-verification.md#check-webkit-behavior-separately). Those observations receive no Safari verification credit.
+To exercise the packaged code in a separate macOS app, follow the [isolated WebKit test instructions](safari-verification.md#check-webkit-behavior-separately). The operator must isolate the guest and disable shared folders and clipboard sharing before the run. The harness cannot check every host setting. WebKit observations receive no Safari verification credit.
 
 ## Add a shortcut test
 

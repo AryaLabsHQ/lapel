@@ -27,30 +27,56 @@ static NSString *post(NSWindow *window, CGEventRef *events, size_t count) {
     return error;
 }
 
+// One shortcut per host process. Only the original focused view may consume it.
+static int64_t keyTag;
+static __weak WKWebView *pendingKeyView;
+
+static WKWebView *focusedView(NSWindow *window) {
+    NSResponder *responder = window.firstResponder;
+    while (responder && responder != window && ![responder isKindOfClass:WKWebView.class])
+        responder = responder.nextResponder;
+    if (![responder isKindOfClass:WKWebView.class] || [(WKWebView *)responder window] != window) return nil;
+    return (WKWebView *)responder;
+}
+
 static CGEventRef keyboard(CGKeyCode code, bool down, CGEventFlags flags) CF_RETURNS_RETAINED {
     CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, down);
-    if (event) CGEventSetFlags(event, flags);
+    if (event) {
+        CGEventSetFlags(event, flags);
+        CGEventSetIntegerValueField(event, kCGEventSourceUserData, keyTag);
+    }
     return event;
 }
 
 NSString *LapelKey(NSWindow *window, NSString *key, NSEventModifierFlags flags) {
+    if (keyTag) return @"shortcut-already-posted";
     if (![key.lowercaseString isEqual:@"m"] || flags != (NSEventModifierFlagCommand | NSEventModifierFlagShift))
         return @"unexpected-shortcut";
     NSString *error = ready(window);
     if (error) return error;
-    NSResponder *responder = window.firstResponder;
-    while (responder && responder != window && ![responder isKindOfClass:WKWebView.class])
-        responder = responder.nextResponder;
-    if (![responder isKindOfClass:WKWebView.class] || [(WKWebView *)responder window] != window)
-        return @"web-view-not-focused";
-
+    pendingKeyView = focusedView(window);
+    if (!pendingKeyView) return @"web-view-not-focused";
+    keyTag = (int64_t)arc4random() + 1;
     CGEventFlags command = kCGEventFlagMaskCommand, both = command | kCGEventFlagMaskShift;
     CGEventRef events[] = {
         keyboard(kVK_Command, true, command), keyboard(kVK_Shift, true, both),
         keyboard(kVK_ANSI_M, true, both), keyboard(kVK_ANSI_M, false, both),
         keyboard(kVK_Shift, false, command), keyboard(kVK_Command, false, 0),
     };
-    return post(window, events, sizeof(events) / sizeof(*events));
+    error = post(window, events, sizeof(events) / sizeof(*events));
+    if (error) pendingKeyView = nil;
+    return error;
+}
+
+BOOL LapelConsumeKey(NSEvent *event, NSWindow *window) {
+    WKWebView *expected = pendingKeyView;
+    pendingKeyView = nil;
+    return expected && keyTag && event.type == NSEventTypeKeyDown && !event.isARepeat &&
+        event.window == window && event.keyCode == kVK_ANSI_M && event.CGEvent &&
+        CGEventGetIntegerValueField(event.CGEvent, kCGEventSourceUserData) == keyTag &&
+        (event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) ==
+            (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
+        !ready(window) && focusedView(window) == expected;
 }
 
 typedef struct {

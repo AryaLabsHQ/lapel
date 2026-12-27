@@ -11,6 +11,7 @@ NSUInteger LapelPointerPairs(void);
 
 // A nil return means posted, not delivered. The host observes delivery in sendEvent:.
 NSString *LapelKey(NSWindow *window, NSString *key, NSEventModifierFlags flags);
+BOOL LapelConsumeKey(NSEvent *event, NSWindow *window);
 NSString *LapelClick(WKWebView *view, CGPoint clientPoint);
 
 // After a successful post, done runs once. A tracked menu without the requested
