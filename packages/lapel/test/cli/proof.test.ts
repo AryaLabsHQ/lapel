@@ -10,8 +10,8 @@ import type { TestReceipt } from "../../src/cli/tests.ts"
 
 type Scenario = NonNullable<TestReceipt["scenarios"]>[number]
 const command: Requirement = { id: "Copy", required: "keyboard.press", registrations: ["Copy"] }
-const key = { op: "keyboard.press", resource: "Copy", mode: "native" } as const
-const clipboard = { op: "clipboard.expectText", mode: "native" } as const
+const key = { op: "keyboard.press", resource: "Copy", mode: "native", mechanism: "x11" } as const
+const clipboard = { op: "clipboard.expectText", mode: "native", mechanism: "x11" } as const
 const selected = [{ id: "Copy", name: "Shortcut", layer: "browser", file: "lapel.tests.ts" }]
 const receipt = (...steps: Scenario["steps"]): TestReceipt => ({
   id: "Copy",
@@ -31,11 +31,13 @@ test("native shortcut proof requires the named input and observed effect in orde
     [key],
     [clipboard, key],
     [{ ...key, resource: "Another" }, clipboard],
-    [{ ...key, mode: "browser" }, clipboard],
-    [key, { ...clipboard, mode: "fixture" }],
-    [key, { op: "page.navigate", mode: "browser" }, clipboard],
-    [key, { op: "menu.choose", resource: "Copy", mode: "native" }, clipboard],
-    [key, { op: "popup.click", mode: "browser" }, clipboard],
+    [{ ...key, mode: "browser", mechanism: "playwright" }, clipboard],
+    [{ ...key, mechanism: "webdriver" }, clipboard],
+    [key, { ...clipboard, mechanism: "fixture" }],
+    [key, { ...clipboard, mode: "fixture", mechanism: "fixture" }],
+    [key, { op: "page.navigate", mode: "browser", mechanism: "playwright" }, clipboard],
+    [key, { op: "menu.choose", resource: "Copy", mode: "native", mechanism: "x11" }, clipboard],
+    [key, { op: "popup.click", mode: "browser", mechanism: "playwright" }, clipboard],
   ] as const) {
     expect(evaluate(command, [passed(receipt(...steps))])).toMatchObject({
       status: "incomplete",
@@ -55,31 +57,44 @@ test("native shortcut proof requires the named input and observed effect in orde
   expect(
     evaluate({ ...command, required: "menu.choose" }, [
       passed(
-        receipt({ ...key, op: "menu.choose" }, { op: "storage.expectFields", mode: "browser" }),
+        receipt(
+          { ...key, op: "menu.choose" },
+          { op: "storage.expectFields", mode: "browser", mechanism: "playwright" },
+        ),
       ),
     ]),
   ).toMatchObject({ status: "passed", grade: "native-input", outcome: "storage.expectFields" })
 })
 
 test("native DOM proof needs a transition on the same document and selector across the input", () => {
-  const absent = { op: "page.expectAbsent", mode: "browser", probe: 1 } as const
-  const present = { op: "page.expectAttached", mode: "browser", probe: 1 } as const
+  const absent = {
+    op: "page.expectAbsent",
+    mode: "browser",
+    mechanism: "playwright",
+    probe: 1,
+  } as const
+  const present = {
+    op: "page.expectAttached",
+    mode: "browser",
+    mechanism: "playwright",
+    probe: 1,
+  } as const
   for (const steps of [
     [key, present],
     [key, absent, present],
     [absent, key, absent],
     [present, key, present],
     [absent, key, { ...present, probe: 2 }],
-    [absent, { op: "page.navigate", mode: "fixture" }, key, present],
-    [absent, key, { op: "page.open", mode: "fixture" }, present],
-    [absent, key, { op: "page.click", mode: "browser" }, present],
+    [absent, { op: "page.navigate", mode: "fixture", mechanism: "fixture" }, key, present],
+    [absent, key, { op: "page.open", mode: "fixture", mechanism: "fixture" }, present],
+    [absent, key, { op: "page.click", mode: "browser", mechanism: "playwright" }, present],
     [absent, key, key, present],
     [absent, { ...key, resource: "Other" }, key, present],
-    [absent, key, { ...present, mode: "fixture" }],
+    [absent, key, { ...present, mode: "fixture", mechanism: "fixture" }],
     [
-      { op: "page.expectAbsent", mode: "browser" },
+      { op: "page.expectAbsent", mode: "browser", mechanism: "playwright" },
       key,
-      { op: "page.expectAttached", mode: "browser" },
+      { op: "page.expectAttached", mode: "browser", mechanism: "playwright" },
     ],
   ] as const) {
     expect(evaluate(command, [passed(receipt(...steps))])).toMatchObject({ status: "incomplete" })
@@ -118,8 +133,8 @@ test("one popup fixture cannot claim native input or a different popup", () => {
     reason: "missing-test",
   })
   const browser = receipt(
-    { op: "popup.open", resource: "Other", mode: "browser" },
-    { op: "popup.expectText", mode: "browser" },
+    { op: "popup.open", resource: "Other", mode: "browser", mechanism: "playwright" },
+    { op: "popup.expectText", mode: "browser", mechanism: "playwright" },
   )
   expect(evaluate(popup, [passed({ ...browser, id: "Panel" })])).toMatchObject({
     status: "incomplete",

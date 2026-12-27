@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { BrowserSession } from "../../src/cli/browser-driver.ts"
+import type { BrowserSession, StepObservation } from "../../src/cli/browser-driver.ts"
 import { appliesTo } from "../../src/cli/protocol.ts"
 import { sourceRevision } from "../../src/cli/revision.ts"
 import { runTests, testRefs } from "../../src/cli/tests.ts"
@@ -46,7 +46,7 @@ function project(body: string) {
 
 // Exercise real catalog discovery, process isolation and Effect dispatch. No
 // browser is launched here; test:native exercises the same boundary in Chromium.
-function recordingSession(fail?: BrowserOperation) {
+function recordingSession(fail?: BrowserOperation, key?: StepObservation) {
   const operations: string[] = []
   const session: BrowserSession = {
     target: "chrome",
@@ -57,7 +57,10 @@ function recordingSession(fail?: BrowserOperation) {
         async step({ op }) {
           operations.push(op)
           if (fail === op) throw new Error("PRIVATE_BROWSER_FAILURE")
-          return undefined
+          if (key && op === "keyboard.press") return key
+          if (op === "page.open" || op === "page.selectText")
+            return { mode: "fixture", mechanism: "fixture" }
+          return { mode: "native", mechanism: "x11" }
         },
         async [Symbol.asyncDispose]() {
           operations.push("dispose")
@@ -98,9 +101,9 @@ test("driver observations are ordered, redacted and scoped to the exact registra
       name: "Copy",
       status: "passed",
       steps: [
-        { op: "page.open", mode: "fixture" },
-        { op: "keyboard.press", resource: "copy", mode: "native" },
-        { op: "clipboard.expectText", mode: "native" },
+        { op: "page.open", mode: "fixture", mechanism: "fixture" },
+        { op: "keyboard.press", resource: "copy", mode: "native", mechanism: "x11" },
+        { op: "clipboard.expectText", mode: "native", mechanism: "x11" },
       ],
     },
   ])
@@ -112,6 +115,42 @@ test("driver observations are ordered, redacted and scoped to the exact registra
     "clipboard.expectText",
     "dispose",
   ])
+})
+
+test("unsupported steps remain blocked after an Effect handles the failure", async () => {
+  using p = project(`
+    yield* keyboard.press(target).pipe(Effect.ignore)
+    yield* keyboard.press(target).pipe(Effect.ignore)
+    yield* clipboard.expectText("SECRET").pipe(Effect.ignore)
+  `)
+  const { session, operations } = recordingSession(undefined, { mode: "blocked" })
+  const result = await runTests({ ...(await p.selection()), session })
+  expect(result.scenarios?.[0]).toEqual({
+    name: "Copy",
+    status: "blocked",
+    failedStep: "keyboard.press",
+    steps: [{ op: "page.open", mode: "fixture", mechanism: "fixture" }],
+  })
+  expect(operations).toEqual(["page.open", "keyboard.press", "dispose"])
+})
+
+test("a WebDriver key cannot count as native keyboard input", async () => {
+  using p = project(`
+    yield* keyboard.press(target)
+    yield* clipboard.expectText("SECRET")
+  `)
+  const { session, operations } = recordingSession(undefined, {
+    mode: "browser",
+    mechanism: "webdriver",
+  })
+  const result = await runTests({ ...(await p.selection()), session })
+  expect(result.scenarios?.[0]).toEqual({
+    name: "Copy",
+    status: "failed",
+    failedStep: "keyboard.press",
+    steps: [{ op: "page.open", mode: "fixture", mechanism: "fixture" }],
+  })
+  expect(operations).toEqual(["page.open", "keyboard.press", "dispose"])
 })
 
 test("catching a failed input cannot retry it or convert it to evidence", async () => {
@@ -126,7 +165,7 @@ test("catching a failed input cannot retry it or convert it to evidence", async 
     name: "Copy",
     status: "failed",
     failedStep: "keyboard.press",
-    steps: [{ op: "page.open", mode: "fixture" }],
+    steps: [{ op: "page.open", mode: "fixture", mechanism: "fixture" }],
   })
   expect(operations).toEqual(["page.open", "keyboard.press", "dispose"])
   expect(JSON.stringify(report)).not.toContain("PRIVATE")

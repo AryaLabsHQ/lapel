@@ -4,21 +4,16 @@ import { dirname, join, resolve } from "node:path"
 import { Schema } from "effect"
 import type { BrowserContext } from "playwright"
 import type { TargetName } from "../target.ts"
-import { BrowserOperation, BrowserStep } from "../testing/protocol.ts"
+import { BrowserStep } from "../testing/protocol.ts"
 import { ToolbarFixture, testLayers } from "../testing.ts"
-import type { BrowserSession, Menus } from "./browser-driver.ts"
+import type { BrowserSession, Menus, StepObservation } from "./browser-driver.ts"
+import { Observation, validObservation } from "./observations.ts"
 import { Diagnostic, TestRef } from "./protocol.ts"
 import { safariFixture } from "./safari/fixture.ts"
 import { clipboard, runFixture } from "./test-chrome.ts"
 
 const Layer = Schema.Literals(testLayers)
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const Observation = Schema.Struct({
-  op: BrowserOperation,
-  probe: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-  resource: Schema.optionalKey(Schema.String),
-  mode: Schema.Literals(["browser", "native", "fixture"]),
-})
 const ScenarioResult = Schema.Struct({
   name: Schema.String,
   status: Schema.Literals(["passed", "blocked", "failed"]),
@@ -177,34 +172,30 @@ export function receipt(selection: Selection, results: readonly boolean[]): Test
 
 function observed(
   step: BrowserStep,
-  probe: number | undefined,
-  target: Exclude<TargetName, "safari">,
+  result: Exclude<StepObservation, { mode: "blocked" }>,
+  session: BrowserSession,
 ): typeof Observation.Type {
   const { op } = step
+  const { mode, mechanism } = result
+  const evidence = {
+    op,
+    mode,
+    mechanism,
+    ...(result.mode === "browser" && result.probe !== undefined && { probe: result.probe }),
+  }
+  if (!validObservation(session, evidence)) throw new Error("Unexpected driver observation")
   switch (step.op) {
-    case "page.expectAttached":
-    case "page.expectAbsent":
-      if (!probe || !Number.isSafeInteger(probe) || probe < 1) throw new Error("Missing DOM probe")
-      return { op, probe, mode: "browser" }
     case "keyboard.press":
-      return { op, resource: step.command, mode: "native" }
+      return { ...evidence, resource: step.command }
     case "menu.choose":
-      return { op, resource: step.menu, mode: "native" }
-    case "clipboard.expectText":
-      return { op, mode: "native" }
+      return { ...evidence, resource: step.menu }
     case "storage.expect":
     case "storage.expectFields":
-      return { op, resource: `Storage/${step.key}`, mode: "browser" }
+      return { ...evidence, resource: `Storage/${step.key}` }
     case "popup.open":
-      return { op, resource: step.popup, mode: target === "firefox" ? "native" : "browser" }
-    case "popup.click":
-      return { op, mode: target === "firefox" ? "browser" : "fixture" }
-    case "page.open":
-    case "page.navigate":
-    case "page.selectText":
-      return { op, mode: "fixture" }
+      return { ...evidence, resource: step.popup }
     default:
-      return { op, mode: "browser" }
+      return evidence
   }
 }
 
@@ -224,6 +215,7 @@ async function runScenario(
   if ((target === "firefox" || needsNative(ref)) && !session.native)
     return { name, status: "blocked", steps, failedStep: "display" }
   let failedStep: string | undefined
+  let blocked = false
   try {
     await using driver = await session.scenario()
     const result = await catalog(selection.entry, selection, {
@@ -245,8 +237,13 @@ async function runScenario(
           return false
         }
         try {
-          const probe = await driver.step(step)
-          steps.push(observed(step, probe, target))
+          const result = await driver.step(step)
+          if (result.mode === "blocked") {
+            blocked = true
+            failedStep = step.op
+            return false
+          }
+          steps.push(observed(step, result, session))
           return true
         } catch {
           failedStep = step.op
@@ -255,6 +252,7 @@ async function runScenario(
       },
     })
     const [ok] = Schema.decodeUnknownSync(Schema.Tuple([Schema.Boolean]))(result)
+    if (blocked && failedStep) return { name, status: "blocked", steps, failedStep }
     if (!ok || failedStep)
       return { name, status: "failed", steps, failedStep: failedStep ?? "effect" }
     const trigger = steps.findIndex(

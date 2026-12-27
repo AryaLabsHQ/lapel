@@ -19,6 +19,17 @@ function run(cwd: string, status: number, ...args: string[]) {
   return JSON.parse(child.stdout.toString())
 }
 
+test("verify help explains browser defaults, selection and planning", () => {
+  const result = Bun.spawnSync([process.execPath, cli, "verify", "--help"])
+  expect(result.exitCode).toBe(0)
+  const help = Bun.stripANSI(result.stdout.toString())
+  expect(help).toMatch(/--target .*defaults to Chrome/)
+  expect(help).toMatch(/--clean .*all registered tests/)
+  expect(help).toMatch(/--changed .*changes since --base/)
+  expect(help).toMatch(/--base .*Git ref or commit/)
+  expect(help).toMatch(/--plan .*without building or running tests/)
+})
+
 test("verification modes require an explicit, unambiguous scope", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "verify-options-"))
   for (const flags of [
@@ -114,6 +125,25 @@ test("wiring a shortcut from a separate module on an unseen base requires its ke
   expect(result.plan.coverage.unverifiedTriggers).toEqual([id])
 })
 
+test("planning flags activeTab subframe menus only for affected Safari resources", () => {
+  using temp = agentProject()
+  const plan = run(temp.path, 0, "--all", "--plan")
+  expect(plan.results.map((item: { diagnostics: unknown }) => item.diagnostics)).toMatchObject([
+    [],
+    [],
+    [
+      {
+        code: "VerifySafariFrameMenu",
+        phase: "plan",
+        target: "safari",
+        field: "activeTab",
+        related: ["copy-page-as-markdown", "copy-selection-as-markdown"],
+        message: expect.stringContaining("srcdoc"),
+      },
+    ],
+  ])
+})
+
 test("an identical base selects no tests even without a stored graph", () => {
   using temp = agentProject()
   commitFixture(temp, ".", ":(exclude)node_modules")
@@ -121,6 +151,9 @@ test("an identical base selects no tests even without a stored graph", () => {
   expect(result.plan.changed).toEqual([])
   expect(result.plan.affected.tests).toEqual([])
   expect(result.required).toEqual([])
+  expect(
+    run(temp.path, 0, "--target", "safari", "--changed", "--base", "HEAD", "--plan").diagnostics,
+  ).toEqual([])
 })
 
 test("an unsupported Git link reports its path and an actionable alternative", () => {

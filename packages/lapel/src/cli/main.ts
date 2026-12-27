@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from "node:path"
+import { dirname, isAbsolute, join, resolve } from "node:path"
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Cause, Console, Effect, Option } from "effect"
 import { Argument, CliConfig, CliError, CliOutput, Command, Flag } from "effect/cli"
@@ -196,23 +196,66 @@ const trace = Command.make(
     }),
 ).pipe(Command.withDescription("Read the most recent trace from the isolated dev session"))
 
+// BunRuntime exits after interrupting the main fiber. Wait for the adapter's
+// shutdown handler before returning control to the caller.
+function runnerReport(json: boolean, run: (signal: AbortSignal) => Promise<object>) {
+  const controller = new AbortController()
+  let pending: Promise<object> | undefined
+  return report("verify", json, () => {
+    pending = run(controller.signal)
+    return pending
+  }).pipe(
+    Effect.onInterrupt(() =>
+      Effect.promise(async () => {
+        controller.abort()
+        await pending?.catch(() => {})
+      }),
+    ),
+  )
+}
+
 const verify = Command.make(
   "verify",
   {
     entry,
-    target: Flag.Literals("target", targetNames).pipe(Flag.optional),
+    target: Flag.Literals("target", targetNames).pipe(
+      Flag.optional,
+      Flag.withDescription("Select one browser (defaults to Chrome). Incompatible with --all"),
+    ),
     all: Flag.Boolean("all").pipe(
       Flag.withDefault(false),
       Flag.withDescription("Verify all declared browser targets sequentially"),
     ),
     json,
-    clean: Flag.Boolean("clean").pipe(Flag.withDefault(false)),
-    changed: Flag.Boolean("changed").pipe(Flag.withDefault(false)),
-    base: Flag.String("base").pipe(Flag.optional),
-    plan: Flag.Boolean("plan").pipe(Flag.withDefault(false)),
+    clean: Flag.Boolean("clean").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Select all registered tests for each chosen browser (default with --all)",
+      ),
+    ),
+    changed: Flag.Boolean("changed").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Select tests affected by changes since --base instead of using --clean",
+      ),
+    ),
+    base: Flag.String("base").pipe(
+      Flag.optional,
+      Flag.withDescription("Local Git ref or commit required with --changed, such as HEAD"),
+    ),
+    plan: Flag.Boolean("plan").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Show selected tests and coverage gaps without building or running tests",
+      ),
+    ),
+    runner: Flag.String("runner").pipe(
+      Flag.optional,
+      Flag.withDescription("Absolute path to a trusted local adapter for isolated verification"),
+    ),
   },
-  ({ entry, target, all, json, clean, changed, base, plan }) =>
-    report("verify", json, async () => {
+  ({ entry, target, all, json, clean, changed, base, plan, runner }) => {
+    const execute = async (signal?: AbortSignal) => {
       if (
         (clean && changed) ||
         (!all && !clean && !changed) ||
@@ -221,7 +264,14 @@ const verify = Command.make(
       ) {
         throw required("either --clean or --changed --base <gitref>")
       }
-      const options = { base: Option.getOrUndefined(base), plan }
+      if (Option.isSome(runner) && !isAbsolute(runner.value))
+        throw required("an absolute executable path for --runner")
+      const options = {
+        base: Option.getOrUndefined(base),
+        plan,
+        ...(Option.isSome(runner) && { runner: runner.value }),
+        ...(signal && { signal }),
+      }
       if (all) {
         if (Option.isSome(target)) throw required("either --all or --target, never both")
         const { verifyAll } = await import("./verify-all.ts")
@@ -232,12 +282,23 @@ const verify = Command.make(
         ...options,
         target: Option.getOrElse(target, () => "chrome" as const),
       })
-    }),
+    }
+    return Option.isSome(runner) ? runnerReport(json, execute) : report("verify", json, execute)
+  },
 ).pipe(
   Command.withDescription(
     "Plan or verify a clean build against all scenarios or changes since a Git base",
   ),
 )
+
+const verifyRunner = Command.make("verify-runner", { entry }, ({ entry }) =>
+  Effect.gen(function* () {
+    const { serve } = yield* Effect.promise(() => import("./verify-runner.ts"))
+    const response = yield* Effect.promise(() => serve(resolve(entry)))
+    if (!response) process.exitCode = 1
+    yield* Console.log(response ?? '{"status":"failed"}')
+  }),
+).pipe(Command.withDescription("Execute one verification job from stdin on a prepared runner"))
 
 function compile(name: "build" | "zip") {
   return Command.make(name, output, ({ entry, target, outdir }) =>
@@ -333,6 +394,7 @@ const cli = Command.make("lapel").pipe(
     test,
     trace,
     verify,
+    verifyRunner,
     compile("build").pipe(Command.withDescription("Build an unpacked extension")),
     develop,
     compile("zip").pipe(Command.withDescription("Build and package a reproducible ZIP")),

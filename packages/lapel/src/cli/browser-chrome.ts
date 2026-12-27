@@ -1,7 +1,8 @@
 import type { BrowserContext, Frame, Page } from "playwright"
 import { type BrowserStep, matchesStorage } from "../testing/protocol.ts"
-import type { Menus, ScenarioDriver } from "./browser-driver.ts"
+import type { Menus, ScenarioDriver, StepObservation } from "./browser-driver.ts"
 import type { NativeDisplay } from "./chrome-native.ts"
+import * as Observation from "./observations.ts"
 import { openToolbar, resetStorage } from "./test-chrome.ts"
 
 async function observe(predicate: () => Promise<boolean>) {
@@ -129,7 +130,7 @@ export async function chromeScenario(
     )
     return {
       [Symbol.asyncDispose]: close,
-      async step(step): Promise<number | undefined> {
+      async step(step): Promise<StepObservation> {
         if (step.op === "page.open" || step.op === "page.navigate") {
           if ((step.op === "page.open") === Boolean(url))
             throw new Error("Unexpected page operation")
@@ -137,7 +138,7 @@ export async function chromeScenario(
           html = step.html
           await page.goto(url)
           await page.bringToFront()
-          return
+          return Observation.fixture
         }
         if (!url || page.url() !== url) throw new Error("Expected a fixture page")
         switch (step.op) {
@@ -149,11 +150,11 @@ export async function chromeScenario(
             const target = frame.locator(`css=${step.selector}`)
             if (step.op === "page.selectText") {
               await target.selectText()
-              return
+              return Observation.fixture
             }
             if (step.op === "page.click") {
               await target.click()
-              return
+              return Observation.playwright
             }
             const document = probes.get(frame) ?? new Map<string, number>()
             probes.set(frame, document)
@@ -164,7 +165,7 @@ export async function chromeScenario(
               throw new Error("Fixture navigated during observation")
             const probe = document.get(step.selector) ?? ++sequence
             document.set(step.selector, probe)
-            return probe
+            return { ...Observation.playwright, probe }
           }
           case "keyboard.press": {
             if (!display) throw new Error("No private display")
@@ -172,7 +173,7 @@ export async function chromeScenario(
             const keys = commands.find(({ name }) => name === step.command)?.shortcut
             if (!keys) throw new Error("Shortcut unavailable")
             await display.shortcut(page, step.command, keys, step.keys)
-            return
+            return Observation.x11
           }
           case "menu.choose": {
             if (!display) throw new Error("No private display")
@@ -184,7 +185,7 @@ export async function chromeScenario(
               step.kind,
               menus,
             )
-            return
+            return Observation.x11
           }
           case "clipboard.expectText": {
             if (!display) throw new Error("No private clipboard")
@@ -192,7 +193,7 @@ export async function chromeScenario(
               const actual = await display.clipboard()
               return step.contains ? actual.includes(step.text) : actual === step.text
             })
-            return
+            return Observation.x11
           }
           case "storage.expect":
           case "storage.expectFields":
@@ -205,11 +206,11 @@ export async function chromeScenario(
                 ),
               ),
             )
-            return
+            return Observation.playwright
           case "popup.open":
             if (popup) throw new Error("Popup already open")
             popup = await openToolbar(page, id)
-            return
+            return Observation.cdp
           case "popup.click":
           case "popup.expectText":
             if (
@@ -217,22 +218,22 @@ export async function chromeScenario(
               (await popup.evaluate(`(${interact})(${JSON.stringify(step)},${!!display})`)) !== true
             )
               throw new Error("Popup interaction failed")
-            return
+            return step.op === "popup.click" ? Observation.fixture : Observation.cdp
           case "popup.close":
             if (!popup) throw new Error("Popup unavailable")
             await popup[Symbol.asyncDispose]()
             popup = undefined
-            return
+            return Observation.cdp
           case "background.terminate":
             await stopWorker(context, page, id)
-            return
+            return Observation.cdp
           case "background.expectRunning":
             await observe(async () =>
               context
                 .serviceWorkers()
                 .some((worker) => worker.url() === `chrome-extension://${id}/worker.js`),
             )
-            return
+            return Observation.playwright
         }
       },
     }
