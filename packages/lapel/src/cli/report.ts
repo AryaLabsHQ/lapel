@@ -106,6 +106,7 @@ export const Catalog = Schema.Struct({
     Schema.Struct({ name: Schema.String, contexts: Schema.Array(Schema.String) }),
   ),
   popup: Schema.optionalKey(BrowserEntry),
+  worker: Schema.optionalKey(BrowserEntry),
   manifest: Schema.JsonObject,
 })
 

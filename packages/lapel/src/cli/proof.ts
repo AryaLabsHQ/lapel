@@ -174,7 +174,7 @@ export function evaluate(
 export function assess(
   required: readonly Requirement[],
   receipts: readonly (TestReceipt & { status: Status })[],
-  { directPopupCommands, missingBrowser }: VerificationPlan["coverage"],
+  { directPopupCommands, missingBrowser, unverifiedEntries }: VerificationPlan["coverage"],
 ) {
   const phase = "scenarios"
   const diagnostics: Diagnostic["fields"][] = []
@@ -213,6 +213,15 @@ export function assess(
       phase,
       message: "No registered scenarios were selected.",
       next: "Inspect lapel.tests.ts and the selection with lapel verify --clean --plan --json.",
+    })
+
+  if (unverifiedEntries?.length)
+    diagnostics.push({
+      code: "VerifyUnverifiedEntries",
+      phase,
+      related: unverifiedEntries,
+      message: "Scenario results do not establish custom worker or automatic script startup.",
+      next: "Check cold worker startup and matching pages in an isolated browser with the packaged extension.",
     })
 
   const statuses = new Set<Status>(receipts.map((receipt) => receipt.status))

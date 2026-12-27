@@ -56,6 +56,8 @@ A sibling call such as `read()` stays in the same script. Lapel exposes `Page.Re
 
 ## Render a popup with Effect UI
 
+If you already have a renderer, [mount it with a scoped Effect](chrome.md#mount-the-popup). The example below uses Effect UI to connect a command to the page.
+
 Declare the popup alongside the page. Lapel uses `entry` to load the component and `title` for the toolbar action. Add `styles: ["./popup.css"]` here if you have a stylesheet. Style paths use the same base as entries. The build emits one local stylesheet and links it from the generated HTML. The optional pure annotation lets Bun omit the unused popup and its UI services from the content script when both entries import the same resource module.
 
 In `popup.ts`, pass the message schema and named operations to `Panel.commands`. Each operation creates an Effect UI `Command.Service`. The component can issue `Commands.Read.make()` without knowing how the page is reached.
@@ -161,7 +163,7 @@ The example uses the default Chrome target. To build the same four modules for d
 
 ## Targets and failures
 
-- A popup captures the active tab when it opens. An event uses its supplied tab and frame. The browser must grant access to the target, including the clicked frame. A cross-origin frame can be inaccessible.
+- A popup using Lapel’s page actions captures the active tab when it opens. An event uses its supplied tab and frame. The browser must grant access to the target, including the clicked frame. A cross-origin frame can be inaccessible.
 - Safari registers menus each time its event page loads. With only `activeTab`, WebKit can hide menus inside a subframe, including menus for selected text. Lapel doesn't request extra host permissions or redirect a frame action to the parent page.
 - On every browser, popup requests use the document ID returned by injection. Chrome and Firefox use the same path for shortcuts and menus. On Safari, shortcuts and menus start the action during injection to preserve the gesture. The background script uses a one-time receipt to collect the reply from that same document.
 - Navigation before injection can change the document in the selected frame. Navigation after injection can prevent delivery or hide the result of an action that already ran. Lapel never retries either operation.

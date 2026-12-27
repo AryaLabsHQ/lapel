@@ -4,7 +4,21 @@ import type { TargetName } from "./target.ts"
 // Link CLI diagnostics to the live declarations without serializing them in a graph or plan.
 export const declarations = /* @__PURE__ */ new WeakMap<TargetGraph, ReadonlyMap<string, object>>()
 
+export interface WorkerRegistration {
+  readonly id: string
+  readonly entry: string
+  readonly declaration: object
+  readonly permissions: Readonly<Record<string, string>>
+  readonly hosts: Readonly<Record<string, string>>
+}
+
+export interface AutomaticScript {
+  readonly matches: readonly string[]
+  readonly runAt: "document_start" | "document_end" | "document_idle"
+}
+
 export interface ScriptRegistration {
+  readonly automatic?: AutomaticScript
   readonly id: string
   readonly file: string
   readonly entry: string

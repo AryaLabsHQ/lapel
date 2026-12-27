@@ -108,6 +108,16 @@ test("rebuilds a standalone worker and a classic script that initializes once pe
   expect(read("worker.js")).toBe(worker)
 })
 
+test("a Chrome worker cannot defer registration with top-level await", async () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "build-"))
+  const { Delayed } = await import("./async-worker.ts")
+  const definition = Extension.make("Delayed", { name: "Delayed", version: "1" }, Delayed)
+  const failure = await Effect.runPromise(Effect.flip(build(definition, { outdir: temp.path })))
+  expect(failure._tag).toBe("BuildError")
+  if (!(failure.cause instanceof AggregateError)) throw failure
+  expect(failure.cause.errors.map(String).join("\n")).toMatch(/top-level await/i)
+})
+
 test("an unowned output directory raises BuildError without modifying user files", async () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "build-"))
   const path = join(temp.path, "manifest.json")

@@ -8,7 +8,7 @@ import { type CommandProps, declarations } from "./registration.ts"
 import { PlanError } from "./resource.ts"
 import { type SafariFields, safariFields } from "./safari/manifest.ts"
 import { shortcutFor } from "./shortcut.ts"
-import { type Target, type TargetName, targetLabels } from "./target.ts"
+import { type TargetName, targetLabels } from "./target.ts"
 
 interface Command {
   readonly description: string
@@ -18,20 +18,25 @@ interface Command {
 export type Manifest = Omit<Metadata, "targets"> & {
   readonly manifest_version: 3
   readonly permissions: readonly string[]
-  readonly host_permissions?: never
   readonly commands?: Readonly<Record<string, Command>>
   readonly action?: { readonly default_popup?: "popup.html"; readonly default_title?: string }
 } & BrowserFields
 
-type BrowserFields = ChromeFields | FirefoxFields | SafariFields
+type BrowserFields =
+  | ChromeFields
+  | ((FirefoxFields | SafariFields) & {
+      readonly host_permissions?: never
+      readonly content_scripts?: never
+    })
 
 function manifestFields(
-  target: Target,
+  view: TargetGraph,
   background: boolean,
 ): Effect.Effect<BrowserFields, PlanError> {
+  const { target } = view
   switch (target.name) {
     case "chrome":
-      return Effect.succeed(chromeFields(background))
+      return chromeFields(view, background)
     case "firefox":
       return firefoxFields(target, background)
     case "safari":
@@ -166,12 +171,20 @@ export const compileTarget = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(fu
       name,
       graph.targets.map(({ target }) => target.name),
     )
-  const { target, metadata, popup } = view
+  const { target, metadata, popup, worker } = view
   const problem = metadataProblem(metadata, name)
   if (problem) return yield* problem
+  if (name !== "chrome") {
+    const resource = worker ?? view.scripts.find((script) => script.automatic)
+    if (resource)
+      return yield* new PlanError({
+        message: `${resource.id} requires Chrome`,
+        details: { code: "LAPEL_TARGET_UNSUPPORTED", target: name, resource: resource.id },
+      })
+  }
   const permissions: Record<string, readonly string[]> = {}
   for (const [requirement, reasons] of Object.entries(view.permissions)) {
-    const permission = permissionFor(target, requirement)
+    const permission = permissionFor(target, requirement, worker?.permissions)
     if (!permission)
       return yield* new PlanError({
         message: `Unsupported permission requirement ${requirement} for ${name}`,
@@ -185,8 +198,8 @@ export const compileTarget = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(fu
     permissions[permission] = reasons
   }
   const commands = yield* manifestCommands(view)
-  const background = view.commands.length > 0 || view.menus.length > 0
-  const fields = yield* manifestFields(target, background)
+  const hasRoutes = view.commands.length > 0 || view.menus.length > 0
+  const fields = yield* manifestFields(view, hasRoutes || worker !== undefined)
   // WebKit reports a manifest error when the description is missing or empty.
   const description =
     target.name === "safari" && !metadata.description?.trim() ? metadata.name : metadata.description
@@ -198,7 +211,7 @@ export const compileTarget = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(fu
     version: metadata.version,
     ...(description !== undefined && { description }),
     ...(view.commands.length > 0 && { commands }),
-    ...((background || popup) && {
+    ...((hasRoutes || popup) && {
       action: popup ? { default_popup: "popup.html", default_title: popup.title } : {},
     }),
     permissions: Object.keys(permissions).sort(),

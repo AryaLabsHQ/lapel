@@ -10,6 +10,23 @@ const permissions = {
 } as const
 export type Permission = keyof typeof permissions
 
+// Explicit Chrome worker grants are separate from the permissions that
+// shared bindings can charge through permissionAccess.
+const workerPermissions = [
+  "activeTab",
+  "contextMenus",
+  "debugger",
+  "scripting",
+  "storage",
+  "unlimitedStorage",
+  "webNavigation",
+] as const
+export type WorkerPermission = (typeof workerPermissions)[number]
+
+export function isWorkerPermission(name: unknown): name is WorkerPermission {
+  return workerPermissions.some((permission) => permission === name)
+}
+
 export const Capability = Object.freeze({
   ...permissions,
   openShortcuts: "openShortcuts",
@@ -90,7 +107,18 @@ export function permissionAccess(target: Target, permission: Permission, host: H
   return "permission"
 }
 
-export function permissionFor(target: Target, requirement: string) {
+export function permissionFor(
+  target: Target,
+  requirement: string,
+  grants?: Readonly<Record<string, string>>,
+) {
+  if (
+    target.name === "chrome" &&
+    grants &&
+    Object.hasOwn(grants, requirement) &&
+    isWorkerPermission(requirement)
+  )
+    return requirement
   if (!isCapability(requirement)) return
   const name = support[target.name]?.[requirement]
   if (typeof name === "string") return name

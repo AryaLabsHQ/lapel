@@ -2,6 +2,9 @@
   "name": "lapel",
   "private": true,
   "version": "0.0.0",
+  "files": [
+    "src"
+  ],
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

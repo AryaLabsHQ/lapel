@@ -324,6 +324,7 @@ export async function verify(
       phase = "typecheck"
       const entries = catalog.scripts.map(({ entry }) => entry)
       if (catalog.popup) entries.push(catalog.popup.entry)
+      if (catalog.worker) entries.push(catalog.worker.entry)
       requireEntries(entries.filter((source) => /\.[cm]?tsx?$/i.test(source)))
       checks.typecheck = "passed"
     }

@@ -13,11 +13,25 @@ bun lapel inspect --id Panel/CopyPage --json
 
 The API catalog works without an extension. Look up the exact `symbol` to see its source file, TypeScript signature, an example, supported hosts, permission costs, common errors and applicable test helpers. Long inferred return types are omitted. The repository checks signatures and examples against the installed TypeScript compiler and public exports.
 
-Inspection evaluates the extension plan and reads `lapel.tests.ts` if present. Keep module initialization and setup free of side effects. They run with local process privileges. Full inspection gives the manifest, permission reasons, reachable nodes and available tests. Use `nodes[].id` for a focused report. Follow `uses` for direct calls, `dependencies` for indirect calls and `consumers` for callers. Missing source or schema names mean Lapel could not identify them uniquely. Test registration shows which checks an author associated with the resource. Only an execution receipt says what ran.
+Inspection evaluates the extension plan and reads `lapel.tests.ts` if present. Keep module initialization and declarations free of side effects. They run with local process privileges. Full inspection gives the manifest, permission reasons, reachable nodes and available tests. Use `nodes[].id` for a focused report. Follow `uses` for direct calls, `dependencies` for indirect calls and `consumers` for callers. Missing source or schema names mean Lapel could not identify them uniquely. Test registration shows which checks an author associated with the resource. Only an execution receipt says what ran.
 
 Use `bun lapel inspect --target firefox --json` and `bun lapel check --target firefox --changed --json` to review the [Firefox build](tooling.md#choose-a-browser) of Markdown It. Read the menu permission as `menus` on Firefox and `contextMenus` on Chrome. A registered Chrome test gives no evidence about an installed Firefox extension.
 
 For [Safari](tooling.md#build-for-safari-on-macos), use `--target safari` with `inspect` and `check`. Inspect `omissions` for optional bindings and `nodes[].uses[].requiresUserGesture` for content clipboard writes. A content script can copy during a user gesture even when the manifest omits `clipboardWrite`.
+
+### Inspect Chrome entries
+
+From the [reading guide example](chrome.md), compare the declared grants with the compiled manifest.
+
+```sh
+bun lapel api Chrome.Worker --json
+bun lapel api Chrome.ContentScript --json
+bun lapel inspect --target chrome --json
+bun lapel inspect --target chrome --id Visits --json
+bun lapel inspect --target chrome --id Reader --json
+```
+
+The `Visits` node maps API names to reasons in `permissionReasons` and host patterns to reasons in `hostPermissions`. Compare these with `manifest.permissions` and `manifest.host_permissions` in the full report. For `Reader`, check `automatic.matches` and `automatic.runAt` against `matches` and `run_at` in `manifest.content_scripts`. The worker has access to the host, but the script runs only under `/guide/`. A popup with `mount: true` owns its UI and has no Effect UI command table to inspect.
 
 ## Edit with one browser
 
@@ -54,6 +68,7 @@ Each command except `api` also accepts an entry path, for example `bun lapel che
 - `coverage.unverifiedTriggers` lists affected native shortcuts and menus that still need a real browser event. A toolbar fixture clicks a popup control. Use a browser scenario to check the actual shortcut or menu.
 - `affected.ids` follows imports and resource dependencies back to callers in both the old and new plans. A helper can change callers even when its file also declares a resource. A changed file or extension entry without a known owner conservatively selects the whole plan. If the edit reaches the extension entry, the report also includes declarations without a unique source file, such as private or re-exported commands. A standalone test importing a resource does not widen an edit to unrelated commands. `affected.tests` lists current registrations to rerun. Editing `lapel.tests.ts` selects every registered case.
 - `affected.permissions` names permissions used by affected resources. `permissions.added` and `permissions.removed` describe changes to the requested permission set.
+- For Chrome, review `hostPermissions.added` and `hostPermissions.removed` separately. Changing the paths in `automatic.matches` can expand where code runs without changing either list. Check [worker and script coverage](verification.md#verify-every-declared-target) for affected entries.
 - If a session directory exists, a full `check` can fall back to an independent plan only after verifying that the directory is private to the current user and the socket is missing or refuses the connection. In that case it returns `session: null` with a `sessionDiagnostic`. An untrusted endpoint, a timeout or an invalid reply fails the check. `check --changed` requires a working connection when a session directory exists. With a session, compare `revision` with `session.loaded`. A stale session or a failed check leaves the previous successful baseline intact.
 
 Revisions hash project files including tests and distributable public assets. The scan skips hidden files, dependency and generated output directories, generated ZIPs, coverage, test results and TypeScript build caches. The scan follows module aliases that Bun resolves inside the project. It also tracks literal relative module imports and local CSS `@import` paths ending in `.css` outside the project, including explicit relative script and style paths. Keep entries under the project whenever possible. A resolved entry outside the snapshot fails validation. If you change installed packages, environment variables, external aliases or runtime-loaded files, restart development and run clean verification. Those inputs can escape a source scan.

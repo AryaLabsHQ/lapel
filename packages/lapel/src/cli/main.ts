@@ -45,6 +45,10 @@ function diagnostic(cause: unknown) {
 
 function describe(graph: Plan) {
   const gestures = graph.bindings.filter((edge) => edge.requiresUserGesture)
+  const hosts = Object.entries(graph.worker?.hosts ?? {})
+  const automatic = graph.scripts.flatMap(({ id, automatic }) =>
+    automatic ? [`  ${id}  ${automatic.runAt}  ${automatic.matches.join(", ")}`] : [],
+  )
   return [
     `${graph.manifest.name} ${graph.manifest.version}`,
     `Target  ${graph.target.name}`,
@@ -61,6 +65,13 @@ function describe(graph: Plan) {
     ...Object.entries(graph.permissions).flatMap(([name, reasons]) =>
       reasons.map((reason) => `  ${name}  ${reason}`),
     ),
+    ...(hosts.length
+      ? [
+          `Host permissions for ${graph.worker?.id}`,
+          ...hosts.map(([host, reason]) => `  ${host}  ${reason}`),
+        ]
+      : []),
+    ...(automatic.length ? ["Automatic content scripts", ...automatic] : []),
     ...(gestures.length
       ? [
           "Requires a user gesture",

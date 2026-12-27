@@ -32,6 +32,8 @@ jq 'if .code then {code, phase, next} else (., .results[]?) | {target: (.target 
 
 In each plan, `plan.coverage.missingBrowser` lists affected popup commands missing a toolbar fixture. `plan.coverage.unverifiedTriggers` lists affected shortcuts or menus missing a browser scenario. Empty lists describe registration coverage only. Check the executed result’s `status` and `evidence` before claiming a pass.
 
+For [Chrome workers and automatic scripts](chrome.md), compare `plan.hostPermissions.reasons.before` and `after` alongside API permissions. A missing base graph gives `null` for the host deltas. Check `plan.coverage.unverifiedEntries` for affected entries. A run can pass its registered scenarios and still report `VerifyUnverifiedEntries`. A popup or shortcut receipt alone cannot establish that a worker handled the first event after restart or that a script ran only on matching documents. Test those cases against the packaged extension in a disposable profile.
+
 To exercise these commands on a disposable Markdown It copy, run `bun run test:firefox` at the repository root. The Linux runner checks that Safari is blocked alongside two passing browsers. It then limits the disposable copy to Chrome and Firefox to verify a clean run and a real source edit against a temporary Git baseline.
 
 ## Verify on prepared runners

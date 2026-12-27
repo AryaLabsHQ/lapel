@@ -196,4 +196,14 @@ test("a directly changed popup command needs its own registration, even with ano
     status: "passed",
     diagnostics: [],
   })
+  expect(
+    assess([popup], [fixture], {
+      ...coverage,
+      directPopupCommands: [],
+      unverifiedEntries: ["Reader", "Visits"],
+    }),
+  ).toMatchObject({
+    status: "passed",
+    diagnostics: [{ code: "VerifyUnverifiedEntries", related: ["Reader", "Visits"] }],
+  })
 })

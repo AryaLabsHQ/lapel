@@ -155,6 +155,7 @@ export function assertInputs(
   const root = realpathSync(dirname(entry))
   const popup = graph.popup
   const paths = graph.scripts.map((script) => script.entry)
+  if (graph.worker) paths.push(graph.worker.entry)
   if (popup) {
     paths.push(popup.entry)
     paths.push(...(popup.styles ?? []))
