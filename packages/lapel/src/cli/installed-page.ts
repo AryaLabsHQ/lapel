@@ -121,6 +121,10 @@ export async function installedPage(
         (await page.evaluate(
           ({ html, selector }) => {
             try {
+              // querySelector silently drops unsupported branches in :is() and
+              // :where(). Check every branch before trusting a missing match.
+              // The outer :is() also accepts comma-separated selector lists.
+              if (!CSS.supports(`selector(:is(${selector}))`)) return false
               const fixture = new DOMParser().parseFromString(html, "text/html")
               // Playwright can match across open shadow roots. DOMParser leaves
               // their contents inside inert templates, so absence is inconclusive.

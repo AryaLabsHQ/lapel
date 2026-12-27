@@ -202,6 +202,40 @@ for (const file of ["worker.js", "background.js", undefined]) {
   console.log("Restart before the stop acknowledgement rejected")
 }
 
+{
+  // Pause the second load after the files have changed but before Chrome has
+  // replaced the registration. The old message handler must still answer.
+  const previous = zipSync(files("worker.js", "old"))
+  writeFileSync(archive, previous)
+  await using context = await launchBrowser(true)
+  const page = await context.newPage()
+  const browser = context.browser()
+  assert(browser)
+  const connect = browser.newBrowserCDPSession.bind(browser)
+  let loads = 0
+  browser.newBrowserCDPSession = async () => {
+    const session = await connect()
+    const send = session.send.bind(session)
+    session.send = async (method, params, options) => {
+      if (method === "Extensions.loadUnpacked" && ++loads === 2) {
+        const reply = await page.evaluate(() => chrome.runtime.sendMessage("version"))
+        assert.equal(reply, "old · 日本語 🐦")
+      }
+      return send(method, params, options)
+    }
+    return session
+  }
+  await using extension = await installedPackage(context, current, {
+    ...fixture,
+    previous: { sha256: digest(previous) },
+  })
+  await page.goto(`chrome-extension://${extension.id}/manifest.json`)
+  await assert.rejects(extension.upgrade(), /Previous worker restarted during replacement/)
+  await assert.rejects(extension.expectSameId())
+  await context.close()
+  console.log("Previous worker restart during replacement rejected")
+}
+
 // A manifest key can change Chrome's ID even though the install path is identical.
 const key = generateKeyPairSync("ed25519")
   .publicKey.export({ type: "spki", format: "der" })

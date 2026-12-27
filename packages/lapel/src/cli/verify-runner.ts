@@ -42,16 +42,16 @@ function select(tests: readonly TestRef[], selection: readonly number[]) {
   return selected
 }
 
-// An adapter returns every receipt in one message. Share the remaining time
-// between browser cases and reserve time for cleanup and the final input checks.
+// An adapter returns every receipt in one message. Reserve a chance for each
+// later case without limiting a slow upgrade to an equal share of a fast suite.
 // Local verification has no adapter deadline and keeps normal per-case limits.
 export function scenarioBudget(tests: readonly TestRef[], end: number) {
   let remaining = tests.filter((test) => test.layer === "browser").length
   return () => {
     const now = performance.now()
-    const share = Math.max(0, end - now) / Math.max(1, remaining)
-    remaining--
-    return now + share
+    const reserve = Math.min(5000, Math.max(0, end - now) / Math.max(1, remaining))
+    remaining = Math.max(0, remaining - 1)
+    return end - reserve * remaining
   }
 }
 

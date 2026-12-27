@@ -44,6 +44,8 @@ export async function installedScenario(
   })
   let active: InstalledPackage | undefined
   cleanup.defer(async () => active?.[Symbol.asyncDispose]())
+  // This case owns the whole profile. Shut the browser down before removing
+  // its package. A busy renderer cannot acknowledge per-page CDP cleanup.
   cleanup.defer(() => context.close())
   try {
     if (context.browser()?.version() !== version)
@@ -53,15 +55,13 @@ export async function installedScenario(
     const pkg = await installedPackage(context, unpacked, installation)
     active = pkg
     const storage = test.uses?.includes("storage")
-      ? cleanup.use(await storageCheckpoints(context, pkg.id))
+      ? await storageCheckpoints(context, pkg.id)
       : undefined
     let page: Awaited<ReturnType<typeof installedPage>> | undefined
     let popup: Awaited<ReturnType<typeof openToolbar>> | undefined
     let panel: string | undefined
     let started = !pkg.previous
     let cold: "stopped" | "triggered" | undefined
-    cleanup.defer(async () => page?.[Symbol.asyncDispose]())
-    cleanup.defer(async () => popup?.[Symbol.asyncDispose]())
     page = await installedPage(context, pkg, installation)
 
     function authorize(key: string, caller?: string) {

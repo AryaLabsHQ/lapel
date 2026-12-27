@@ -6,4 +6,5 @@ await runNative([
   ["bun", "packages/lapel/test/cli/storage-checkpoints-browser.ts"],
   ["bun", "packages/lapel/test/cli/script-observer.ts"],
   ["bun", "tests/browser/installed/browser.ts"],
+  ["bun", "tests/browser/installed/stalled.ts"],
 ])

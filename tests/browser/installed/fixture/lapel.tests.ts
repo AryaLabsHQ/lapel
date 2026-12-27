@@ -59,6 +59,8 @@ export default [
         })
         yield* article.expectScript(Reader)
         yield* article.expectAttached("p")
+        yield* article.expectAttached(":is(p:visible)")
+        yield* article.expectAttached(":where(p:visible, aside)")
         yield* storage.expectRaw("paused", [], true)
         yield* article.expectAttached('html[data-collector="ready"]')
         yield* article.expectAction(Reader, Capture.Add, { payload: "ignored-item", success: 1 })

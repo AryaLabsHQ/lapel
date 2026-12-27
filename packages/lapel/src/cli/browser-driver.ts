@@ -57,6 +57,27 @@ export function needsNative(test: TestRef) {
   )
 }
 
+// An extension can stall its own renderer. Playwright does not time out
+// evaluate() or every CDP cleanup operation. Discard the shared profile on
+// timeout, so late work cannot interfere with subsequent browser assertions.
+export function guardChromeProfile(close: () => Promise<void>, limit = 12_000) {
+  let available = true
+  return async function shared<A>(run: () => PromiseLike<A>): Promise<A> {
+    if (!available) throw new Error("Shared Chrome profile unavailable")
+    const deadline = Promise.withResolvers<never>()
+    const timer = setTimeout(() => {
+      available = false
+      deadline.reject(new Error("Shared Chrome operation timed out"))
+    }, limit)
+    try {
+      return await Promise.race([run(), deadline.promise])
+    } finally {
+      clearTimeout(timer)
+      if (!available) await close()
+    }
+  }
+}
+
 // Install the exact files extracted from the archive. Browser-specific APIs
 // and the input capability stay on this side of the test process boundary.
 export async function openBrowser(
@@ -132,16 +153,25 @@ export async function openBrowser(
       if (!extensionId) throw new Error("No extension in the shared profile")
       return extensionId
     }
+    const version = browser.version()
+    const shared = guardChromeProfile(() => profile.close())
     return {
       target,
-      version: browser.version(),
+      version,
       native: !!display,
-      runFixture: (fixture, revision) => runFixture(profile, installedId(), fixture, revision),
+      runFixture: (fixture, revision) =>
+        shared(() => runFixture(profile, installedId(), fixture, revision)),
       async scenario(test, nodes) {
-        if (!test?.installation) return chromeScenario(profile, installedId(), display, menus)
+        if (!test?.installation) {
+          const driver = await shared(() => chromeScenario(profile, installedId(), display, menus))
+          return {
+            step: (step) => shared(() => driver.step(step)),
+            [Symbol.asyncDispose]: () => shared(() => driver[Symbol.asyncDispose]()),
+          }
+        }
         const { installedScenario } = await import("./installed-scenario.ts")
         if (!nodes) throw new Error("Expected an installed resource catalog")
-        return installedScenario(unpacked, test, test.installation, nodes, browser.version())
+        return installedScenario(unpacked, test, test.installation, nodes, version)
       },
       [Symbol.asyncDispose]: close,
     }

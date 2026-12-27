@@ -72,9 +72,9 @@ const byOp = (op: string) =>
   selected.scenarios[0].steps
     .filter((step: { op: string }) => step.op === op)
     .map((step: { changed?: boolean }) => step.changed)
-// Both selectors for the shadow paragraph and the ordinary paragraph match
-// fixture content. Only the added marker demonstrates a DOM change.
-assert.deepEqual(byOp("page.expectAttached"), [false, false, false, true])
+// The shadow selectors and the three selectors for the static paragraph
+// (including Playwright's :visible) cannot establish a DOM change.
+assert.deepEqual(byOp("page.expectAttached"), [false, false, false, false, false, true])
 assert.deepEqual(byOp("storage.expectRaw"), [true, false, true, true, true])
 const steps = selected.scenarios[0].steps
 assert.deepEqual(

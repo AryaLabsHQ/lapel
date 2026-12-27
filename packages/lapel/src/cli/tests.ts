@@ -137,13 +137,13 @@ async function catalog(
     },
   )
   const code = await child.exited
-  // An isolated case may have died while awaiting a browser operation. Let
-  // its private driver dispose the profile instead of waiting on a dead peer.
-  if (pending && scenario?.installed) {
+  // A response after child exit is never an observation. A private profile
+  // can close immediately. Shared Chrome steps have a separate driver limit.
+  if (pending) {
     invalid = true
-    throw invalidCatalog()
+    if (scenario?.installed) throw invalidCatalog()
+    await pending
   }
-  await pending
   if (code !== 0 || invalid || messages.length !== 1) {
     throw invalidCatalog()
   }
@@ -337,7 +337,13 @@ async function runScenario(
       const status = code === "LAPEL_INSTALLATION_OFFLINE" ? "blocked" : "failed"
       return { name, steps, status, failedStep: "session", code }
     }
-    return { name, status: "failed", steps, failedStep: "session", ...detail }
+    return {
+      name,
+      status: "failed",
+      steps: [...steps],
+      failedStep: failedStep ?? "session",
+      ...detail,
+    }
   }
 }
 

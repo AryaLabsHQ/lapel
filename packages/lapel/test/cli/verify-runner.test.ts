@@ -405,6 +405,55 @@ test.each([
   expect(p.jobs()).toHaveLength(1)
 })
 
+test("an offline Chrome installation block gives runner isolation guidance without fixture details", () => {
+  using p = fixture()
+  const installed = join(import.meta.dir, "../../../../tests/browser/installed/fixture")
+  for (const file of ["extension.ts", "resources.ts", "worker.ts", "reader.ts", "popup.ts"])
+    copyFileSync(join(installed, file), join(p.cwd, file))
+  // The catalog needs a valid pin. This blocked adapter never reads the previous ZIP.
+  writeFileSync(
+    join(p.cwd, "lapel.tests.ts"),
+    readFileSync(join(installed, "lapel.tests.ts"), "utf8")
+      .replace("process.env.LAPEL_FIXTURE_SHA256", JSON.stringify("a".repeat(64)))
+      .replace("process.env.LAPEL_FIXTURE_SIBLINGS", "false")
+      .replace("process.env.LAPEL_FIXTURE_MIXED", "false"),
+  )
+  const adapter = p.adapter(`
+    console.log(JSON.stringify({job, status:"blocked", code:"LAPEL_INSTALLATION_OFFLINE"}))
+  `)
+  const report = p.verify(adapter, 1, "--target", "chrome")
+  expect(report).toMatchObject({
+    ok: false,
+    target: "chrome",
+    status: "blocked",
+    checks: { chrome: "blocked", scenarios: "not-run" },
+    diagnostics: [
+      {
+        code: "LAPEL_INSTALLATION_OFFLINE",
+        target: "chrome",
+        phase: "chrome",
+        next: expect.stringContaining("--network none"),
+      },
+    ],
+    browser: null,
+    receipts: [],
+    evidence: [],
+  })
+  const jobs = p.jobs()
+  expect(jobs).toMatchObject([{ job: { target: "chrome", selection: [0] } }])
+  const output = JSON.stringify({ report, jobs })
+  for (const detail of [
+    p.cwd,
+    adapter,
+    "PRIVATE_",
+    "prior-item",
+    "account-id",
+    "Private article",
+    "/read/article",
+  ])
+    expect(output).not.toContain(detail)
+})
+
 test("a mismatched runner blocks just that target and names the stale input", () => {
   using p = fixture()
   const adapter = p.adapter(`

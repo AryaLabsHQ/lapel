@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test"
 import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { BrowserSession, StepObservation } from "../../src/cli/browser-driver.ts"
+import {
+  type BrowserSession,
+  guardChromeProfile,
+  type StepObservation,
+} from "../../src/cli/browser-driver.ts"
 import { appliesTo } from "../../src/cli/protocol.ts"
 import { sourceRevision } from "../../src/cli/revision.ts"
 import { runTests, testRefs } from "../../src/cli/tests.ts"
@@ -76,6 +80,39 @@ function recordingSession(fail?: BrowserOperation, key?: StepObservation) {
   return { operations, session }
 }
 
+test("a stalled shared profile is closed once and never used by the next case", async () => {
+  let closes = 0
+  const shared = guardChromeProfile(async () => {
+    closes++
+  }, 20)
+  const pending = Promise.withResolvers<string>()
+  expect(await shared(async () => "ready")).toBe("ready")
+  await expect(shared(() => pending.promise)).rejects.toThrow("timed out")
+  pending.resolve("late")
+  let dispatched = false
+  await expect(
+    shared(async () => {
+      dispatched = true
+    }),
+  ).rejects.toThrow("unavailable")
+  expect(dispatched).toBe(false)
+  expect(closes).toBe(1)
+})
+
+test("an early upgrade can use more than an equal share while later cases keep a reserve", async () => {
+  const cases = Array.from({ length: 16 }, (_, index) => ({
+    id: "Panel",
+    file: "lapel.tests.ts",
+    name: `Case${index}`,
+    layer: "browser" as const,
+  }))
+  const end = performance.now() + 130_000
+  const next = scenarioBudget(cases, end)
+  // The first case has 55s, not the 8s that would cut off a healthy 12s upgrade.
+  expect(next()).toBe(end - 15 * 5000)
+  for (let left = 14; left >= 0; left--) expect(next()).toBe(end - left * 5000)
+})
+
 test("hung cases and a crashed browser child leave time for an independent result", async () => {
   using p = project("")
   writeFileSync(
@@ -108,7 +145,7 @@ test("hung cases and a crashed browser child leave time for an independent resul
   const pending = Promise.withResolvers<StepObservation>()
   const result = await runTests({
     ...selected,
-    nextDeadline: scenarioBudget(selected.tests, performance.now() + 6_000),
+    nextDeadline: scenarioBudget(selected.tests, performance.now() + 10_000),
     session: {
       ...session,
       async scenario(ref) {
@@ -146,7 +183,7 @@ test("hung cases and a crashed browser child leave time for an independent resul
     "dispose",
   ])
   expect(JSON.stringify(result)).not.toContain("PRIVATE")
-}, 15_000)
+}, 25_000)
 
 test("an expired runner budget never starts another browser or dispatches a step", async () => {
   using p = project("yield* keyboard.press(target)")
