@@ -1,11 +1,11 @@
 import * as Schema from "effect/Schema"
+import { targetNames } from "../target.ts"
 
 export { schemaVersion } from "./version.ts"
 
 export const firefoxNativeSetup =
   "Use Firefox 153+ in an offline Linux Docker container with --network none, Xvfb, xauth, xdotool, xclip and LAPEL_FIREFOX_NATIVE=1. See docs/browser-tests.md."
 
-export const targetNames = ["chrome", "firefox"] as const
 export const TargetName = Schema.Literals(targetNames)
 
 export const TestTargets = Schema.NonEmptyArray(TargetName).check(Schema.isUnique())
@@ -31,6 +31,7 @@ export function appliesTo(
 
 export const DiagnosticFields = Schema.Struct({
   code: Schema.String,
+  status: Schema.optionalKey(Schema.Literal("blocked")),
   phase: Schema.String,
   message: Schema.String,
   next: Schema.String,
@@ -50,6 +51,20 @@ export class Diagnostic extends Error {
   constructor(readonly fields: typeof DiagnosticFields.Type) {
     super(fields.message)
   }
+}
+
+export const safariSetup =
+  "Use lapel verify --target safari --clean --plan --json to inspect the planned tests without launching a browser."
+
+export function safariUnavailable(phase: "dev" | "test" | "trace" | "safari") {
+  return new Diagnostic({
+    code: "LAPEL_DRIVER_UNAVAILABLE",
+    status: "blocked",
+    phase,
+    target: "safari",
+    message: "This version of Lapel cannot launch or control an isolated Safari session.",
+    next: safariSetup,
+  })
 }
 
 export function validateResources(

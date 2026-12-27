@@ -46,7 +46,7 @@ export default Extension.make(
 
 Choose a stable Firefox add-on ID for your project. Lapel accepts an email-style ID or a GUID in braces. The `dataCollection` declaration describes your extension’s data practices. The starter only draws a local outline. Review your own code before adopting its declaration. You can omit this option for inspection, checks and unpacked builds. A Firefox ZIP requires an explicit declaration.
 
-Omitting `--target` selects Chrome, even when the project declares only Firefox. Use [`verify --all`](verification.md#verify-every-declared-target) to check every declared target. These commands work in the updated starter or [Markdown It](../examples/markdown-it/extension.ts).
+Omitting `--target` selects Chrome, even when the project declares only Firefox or Safari. These commands work in the updated starter or [Markdown It](../examples/markdown-it/extension.ts).
 
 ```sh
 bun lapel inspect --target firefox --json
@@ -60,8 +60,32 @@ bun lapel zip --target firefox
 | --------- | --------------- | ---------------------------------- | --------------- | --------------- |
 | `chrome`  | 106             | Service worker                     | `contextMenus`  | `dist/`         |
 | `firefox` | 153 desktop     | Event page                         | `menus`         | `dist-firefox/` |
+| `safari`  | 27 on macOS     | Event page                         | `contextMenus`  | `dist-safari/`  |
 
-Lapel requires these versions to address the injected document by ID. Both targets support on-demand isolated content scripts, popup commands, context menus, shortcuts, clipboard writes, local storage and document-owned overlays. A build emits only the selected browser’s runtime and the permissions needed by reachable resources. Check installation separately from packaging.
+Use the same on-demand content scripts, popup commands, context menus, shortcuts, local storage and overlays across targets. Each build includes only the selected browser’s runtime and the permissions needed by reachable resources.
+
+### Build for Safari on macOS
+
+Add `import * as Safari from "lapel/safari"` to the starter and include `Safari.Target()` in `targets` alongside the other browsers. For Safari alone, use `targets: [Safari.Target()]`. The [Safari shortcut](../examples/shortcut/safari.ts) shares the original command and page handler. Try it from the repository root.
+
+```sh
+bun lapel inspect examples/shortcut/safari.ts --target safari --json
+bun lapel check examples/shortcut/safari.ts --target safari --changed --json
+bun lapel build examples/shortcut/safari.ts --target safari
+bun lapel zip examples/shortcut/safari.ts --target safari
+```
+
+Check the manifest for `activeTab` and `scripting` from `mark-page`. Lapel sets the [minimum Safari version](https://developer.apple.com/documentation/safariservices/optimizing-your-web-extension-for-safari) and registers the shortcut listener in a nonpersistent background page. Safari requires a description. If you omit `description` or leave it blank, Lapel uses the extension name in the Safari manifest.
+
+To test manually in an isolated macOS environment, follow Apple’s [temporary installation guide](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension). In Safari, choose **Settings → Developer → Add Temporary Extension** and select `examples/shortcut/dist-safari/` or its ZIP. On an ordinary HTTPS page, try **Command+Shift+Y** and look for a green outline. Safari removes temporary extensions on quit or after 24 hours.
+
+Lapel targets desktop Safari only. It produces unsigned web extension files and leaves Xcode packaging, signing and distribution to you.
+
+Use these rules when sharing declarations with Safari.
+
+- **Shortcuts.** Safari uses the `mac` suggestion when present. Use `shortcutOverrides.safari.mac` to change it for Safari alone. In a popup’s `uses`, wrap the keyboard settings binding with `Browser.whenSupported(Browser.Capability.openShortcuts, Browser.openShortcuts)`. It resolves to `undefined` on Safari, so hide the link there. The command’s `.shortcut` binding still reads the assigned key.
+- **Clipboard.** A Safari content script needs a user gesture to write. Inspection marks that binding with `requiresUserGesture: true`. Shortcuts and menus run the selected action during script injection to preserve the gesture. Inspection reports `script-injection` for these routes. Popup calls to a page use `document-rpc` and cannot transfer a clipboard gesture. Write from the focused popup instead. Only a popup write requests `clipboardWrite`. Handle [clipboard errors](runtime.md#share-a-binding-across-hosts) without automatically retrying.
+- **Testing.** Run Story, Scene and Play cases locally and use [`verify --all --clean --plan --json`](verification.md#verify-every-declared-target) to inspect the required checks. Safari has no Lapel driver for development, traces or installed tests. Verification that needs the driver reports `LAPEL_DRIVER_UNAVAILABLE`.
 
 ### Share resources and handle differences
 
@@ -84,7 +108,9 @@ const shortcut = Browser.matchCapability(Browser.Capability.chromeosShortcut, {
 })
 ```
 
-Only the selected branch registers resources. JavaScript still evaluates the arguments, so keep module initialization free of side effects. Use `Browser.whenSupported(capability, declaration)` to omit an optional root where the capability is missing. In a handler’s `uses`, `Browser.whenSupported(capability, binding)` resolves to `undefined` on those targets. Handle that case explicitly. The [popup fixtures](runtime.md#test-the-component-and-its-commands) can exercise both paths.
+Only the selected branch registers resources. JavaScript still evaluates the arguments, so keep module initialization free of side effects. Use `Browser.whenSupported(capability, declaration)` to omit an optional root where the capability is missing.
+
+In a handler’s `uses`, `Browser.whenSupported(capability, binding)` checks both the target browser and the host where the handler runs. For example, a content script cannot inject another script, so a binding guarded by `Browser.Capability.scripting` resolves to `undefined` there on all three browsers. Handle that case explicitly. The [popup fixtures](runtime.md#test-the-component-and-its-commands) can exercise both paths.
 
 Run `bun lapel inspect --target firefox --json` on the modified starter. Look under `omissions` for the skipped capability, reason and any associated resource or binding field. In this example the Firefox manifest still contains `mark-page` with its common shortcut.
 
@@ -137,7 +163,7 @@ Build creates an unpacked Manifest V3 extension in the [target’s output direct
 
 Programmatic builds opt in to copying assets with `publicDir`. By default the CLI resolves relative resource entries such as `"./page.ts"` from the entry module. If that module re-exports a definition from `src/extension.ts`, export `Extension.at(definition, import.meta.url)` from the nested file to resolve those entries from `src/`. Both the CLI and programmatic builds honor that explicit URL.
 
-For a programmatic comparison, `yield* Extension.plan(project)` resolves the resources, bindings and permission requirements of each declared target. Pass that graph to `yield* Chrome.compile(graph)` or `yield* Firefox.compile(graph)` for a plan with a manifest. These Effects write no files. For one target, `plan(project, "firefox")` from `lapel/build` resolves just that target. Pass `target: "firefox"` to `build` and choose a separate `outdir` to keep both outputs.
+For a programmatic comparison, `yield* Extension.plan(project)` resolves the resources, bindings and permission requirements of each declared target. Pass that graph to `yield* Chrome.compile(graph)`, `yield* Firefox.compile(graph)` or `yield* Safari.compile(graph)` for a plan with a manifest. These Effects write no files. For one target, `plan(project, "safari")` from `lapel/build` resolves just that target. Pass `target: "safari"` to `build` and choose a separate `outdir` for each browser.
 
 When calling `plan` or `build` directly with relative entries, supply the definition’s file URL if it has none. For example, put this in `build.ts` next to `extension.ts` and run `bun build.ts`.
 

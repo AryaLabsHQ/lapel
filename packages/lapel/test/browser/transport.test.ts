@@ -1,12 +1,15 @@
-import { afterEach, expect, mock, test } from "bun:test"
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import { Effect, Schema } from "effect"
 import { Bindings, resolve } from "../../src/binding.ts"
 import { installContent } from "../../src/browser/content.ts"
 import { dispatchContent } from "../../src/browser/dispatch.ts"
+import { installTrace } from "../../src/browser/trace.ts"
 import { installWorker } from "../../src/browser/worker.ts"
 import * as Chrome from "../../src/chrome/index.ts"
+import { tracePrefix } from "../../src/cli/trace-protocol.ts"
 import { Action } from "../../src/index.ts"
 import type { Endpoint, Request } from "../../src/protocol.ts"
+import { directInvocation, directKey, installDirect } from "../../src/safari/direct.ts"
 
 const route = { name: "mark", action: "Page.Mark", file: "content/Page.js" }
 const request: Request = { _tag: "lapel/Action", action: route.action, payload: null }
@@ -35,7 +38,7 @@ function browser({
   executeScript?: (target: chrome.scripting.ScriptInjection<[], unknown>) => Promise<unknown>
   sendMessage?: (
     tabId: number,
-    message: Request,
+    message: unknown,
     options: chrome.tabs.MessageSendOptions,
   ) => Promise<unknown>
 } = {}) {
@@ -244,6 +247,180 @@ test("each receiver owns only its actions, checks sender and input, and survives
   expect(handle).toHaveBeenCalledTimes(1)
 })
 
+const directRoute = { ...route, action: "Page/Copy", invocation: "content/invoke/Page/Copy.js" }
+
+function directEndpoint(handle: Endpoint["handle"]) {
+  const { receivers } = browser()
+  const id = crypto.randomUUID()
+  const { action } = directRoute
+  const endpoints = [
+    { id: action, handle },
+    { id: "Page/PopupOnly", handle },
+  ]
+  installDirect(id, new Map(endpoints.map((endpoint) => [endpoint.id, endpoint])), [action])
+  installDirect(id, new Map(), [])
+  expect(receivers).toHaveLength(1)
+  const [receive] = receivers
+  const invoke = Reflect.get(globalThis, Symbol.for(directKey(id)))
+  if (typeof invoke !== "function" || !receive) throw new Error("Missing direct invocation")
+  return { invoke, receive }
+}
+
+test("a direct Safari command starts immediately and each receipt claims just its own reply", async () => {
+  const pending = Promise.withResolvers<void>()
+  const handle = mock<Endpoint["handle"]>(() => Effect.die(new Error("private text")))
+  handle.mockImplementationOnce(() =>
+    Effect.promise(() => pending.promise).pipe(
+      Effect.as({ _tag: "Success", value: null } as const),
+    ),
+  )
+  const { invoke, receive } = directEndpoint(handle)
+  expect(invoke("Page/PopupOnly")).toBeUndefined()
+  expect(handle).not.toHaveBeenCalled()
+  const receipt = invoke(directRoute.action)
+  expect(handle.mock.calls).toEqual([[null]])
+  const other = invoke(directRoute.action)
+  expect(receipt.token).not.toBe(other.token)
+  const first = Promise.withResolvers<unknown>()
+  const second = Promise.withResolvers<unknown>()
+  expect(receive(receipt, { id: "foreign" }, first.resolve)).toBeUndefined()
+  expect(receive({ ...receipt, extra: true }, sender, first.resolve)).toBeUndefined()
+  expect(receive({ ...receipt, action: "Other" }, sender, first.resolve)).toBeUndefined()
+  expect(receive(receipt, sender, first.resolve)).toBe(true)
+  expect(receive(receipt, sender, second.resolve)).toBeUndefined()
+  expect(receive(other, sender, second.resolve)).toBe(true)
+  expect(await second.promise).toEqual({
+    _tag: "Defect",
+    message: "Content action failed unexpectedly",
+  })
+  pending.resolve()
+  expect(await first.promise).toEqual({ _tag: "Success", value: null })
+  expect(handle).toHaveBeenCalledTimes(2)
+})
+
+test("Safari reserves each reply before reentrant calls and releases expired receipts", () => {
+  const handle = mock<Endpoint["handle"]>(() => Effect.succeed({ _tag: "Success", value: null }))
+  const { invoke, receive } = directEndpoint(handle)
+  const pending = Array.from({ length: 63 }, () => invoke(directRoute.action))
+  let nested: unknown = "not attempted"
+  handle.mockImplementationOnce(() => {
+    nested = invoke(directRoute.action)
+    return Effect.succeed({ _tag: "Success", value: null })
+  })
+  pending.push(invoke(directRoute.action))
+  expect(nested).toBeUndefined()
+  expect(invoke(directRoute.action)).toBeUndefined()
+  expect(handle).toHaveBeenCalledTimes(64)
+  const later = Date.now() + 31_000
+  using clock = spyOn(Date, "now").mockReturnValue(later)
+  for (const receipt of pending) expect(receive(receipt, sender, () => {})).toBeUndefined()
+  expect(clock).toHaveBeenCalled()
+  const current = invoke(directRoute.action)
+  expect(receive(current, sender, () => {})).toBe(true)
+})
+
+test("Safari injects synchronously and collects the result from the original document", async () => {
+  const receipt = { _tag: "lapel/DirectReply", action: directRoute.action, token: "1".repeat(32) }
+  const sent = Promise.withResolvers<void>()
+  const { commands, executeScript, sendMessage } = browser({
+    executeScript: async () => [document, { ...document, result: receipt }],
+    sendMessage: async () => {
+      sent.resolve()
+      return { _tag: "Success", value: null }
+    },
+  })
+  installWorker([directRoute], [], directInvocation)
+  commands[0]?.(directRoute.name, { id: 42 })
+  expect(executeScript.mock.calls).toEqual([
+    [
+      {
+        target: { tabId: 42, frameIds: [0] },
+        files: [directRoute.file, directRoute.invocation],
+        world: "ISOLATED",
+      },
+    ],
+  ])
+  await sent.promise
+  expect(sendMessage.mock.calls).toEqual([[42, receipt, { documentId: "original" }]])
+})
+
+test("a direct injection rejects mismatched documents, script errors and malformed receipts without retry", async () => {
+  const receipt = { _tag: "lapel/DirectReply", action: directRoute.action, token: "1".repeat(32) }
+  const done = { ...document, result: receipt }
+  const { executeScript, sendMessage } = browser()
+  const dispatch = dispatchContent(42, directRoute, null, 0, directInvocation)
+  for (const invalid of [
+    dispatchContent(42, directRoute, "unexpected payload", 0, directInvocation),
+    dispatchContent(42, directRoute, null),
+    dispatchContent(42, route, null, 0, directInvocation),
+  ]) {
+    expect(await Effect.runPromise(Effect.flip(invalid))).toMatchObject({ stage: "request" })
+  }
+  expect(executeScript).not.toHaveBeenCalled()
+  const fail = (results: unknown) => {
+    executeScript.mockResolvedValueOnce(results)
+    return Effect.runPromise(Effect.flip(dispatch))
+  }
+  for (const results of [
+    [done],
+    [document, done, done],
+    [{ ...document, frameId: 1 }, done],
+    [document, { ...done, documentId: "replaced" }],
+  ]) {
+    expect(await fail(results)).toMatchObject({ stage: "document" })
+  }
+  expect(await fail([{ ...document, error: undefined }, done])).toMatchObject({ stage: "inject" })
+  for (const result of [
+    null,
+    { ...receipt, token: "bad" },
+    { ...receipt, action: "Other" },
+    { ...receipt, extra: true },
+  ]) {
+    expect(await fail([done, { ...document, result }])).toMatchObject({ stage: "reply" })
+  }
+  expect(sendMessage).not.toHaveBeenCalled()
+  executeScript.mockClear()
+  expect(await fail([document, done])).toMatchObject({ stage: "send" })
+  expect(executeScript).toHaveBeenCalledTimes(1)
+  expect(sendMessage).toHaveBeenCalledTimes(1)
+})
+
+test("direct content actions root their own redacted development trace", async () => {
+  const { action } = directRoute
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "__LAPEL_TRACE__")
+  const events: string[] = []
+  using output = spyOn(console, "debug").mockImplementation((line: string) => {
+    events.push(line.slice(tracePrefix.length))
+  })
+  try {
+    const trace = installTrace({ host: "content", revision: "1".repeat(64) })
+    globalThis.__LAPEL_TRACE__ = trace
+    const handle: Endpoint["handle"] = () =>
+      trace.observe(
+        "binding",
+        "Clipboard/write",
+        Effect.succeed({ _tag: "Failure", error: "private text" }),
+      )
+    const { invoke, receive } = directEndpoint(handle)
+    const receipt = invoke(action)
+    const response = Promise.withResolvers<unknown>()
+    expect(receive(receipt, sender, response.resolve)).toBe(true)
+    expect(await response.promise).toEqual({ _tag: "Failure", error: "private text" })
+    expect(events.join("")).not.toContain(receipt.token)
+    expect(output).toHaveBeenCalled()
+    expect(events.join("")).not.toContain("private text")
+    const run = events.slice(1).map((line) => JSON.parse(line))
+    expect(run.filter(({ root }) => root)).toMatchObject([
+      { host: "content", kind: "action", event: "started", id: action },
+    ])
+    expect(run.at(-1)).toMatchObject({ event: "failed", reason: "Failure" })
+    expect(new Set(run.map(({ trace }) => trace)).size).toBe(1)
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "__LAPEL_TRACE__", previous)
+    else Reflect.deleteProperty(globalThis, "__LAPEL_TRACE__")
+  }
+})
+
 test("a thrown or dying endpoint returns a sanitized defect", async () => {
   const { receivers } = browser()
   const secret = new Error("private text")
@@ -264,7 +441,7 @@ test("a thrown or dying endpoint returns a sanitized defect", async () => {
   }
 })
 
-test("menus are installed only on install/update and honor the clicked frame", async () => {
+test("Chrome installs menus only on install/update and honors the clicked frame", async () => {
   const finished = Promise.withResolvers<void>()
   const { executeScript, sendMessage } = browser({
     executeScript: async () => [{ frameId: 17, documentId: "child" }],

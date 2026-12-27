@@ -59,12 +59,13 @@ describe(
   ["plan"],
   [],
   "Start from the resources yielded by the root Effect. Registration must be synchronous.",
-  'Extension.make("Notes", { name: "Notes", version: "1.0.0", targets: [Chrome.Target(), Firefox.Target({ id: "notes@example.org" })] }, Shortcut)',
+  'Extension.make("Notes", { name: "Notes", version: "1.0.0", targets: [Chrome.Target(), Firefox.Target({ id: "notes@example.org" }), Safari.Target()] }, Shortcut)',
   [
     "Extension.at",
     "Extension.plan",
     "Chrome.Target",
     "Firefox.Target",
+    "Safari.Target",
     "Browser.Command",
     "Browser.Popup",
   ],
@@ -88,7 +89,7 @@ describe(
   [],
   "Resolve the reachable resources for each declared target before compiling a manifest.",
   "Extension.plan(extension)",
-  ["Extension.make", "Chrome.compile", "Firefox.compile"],
+  ["Extension.make", "Chrome.compile", "Firefox.compile", "Safari.compile"],
   ["Declare each target once and use Extension.at for relative entries."],
 )
 describe(
@@ -98,7 +99,7 @@ describe(
   [],
   "Include Chrome in the extension’s targets. Omitting targets selects Chrome alone.",
   "Chrome.Target()",
-  ["Firefox.Target", "Extension.make", "Chrome.compile"],
+  ["Firefox.Target", "Safari.Target", "Extension.make", "Chrome.compile"],
   ["An explicit targets list replaces the default."],
 )
 describe(
@@ -108,11 +109,21 @@ describe(
   [],
   "Include Firefox desktop in the extension’s targets with a stable add-on identifier.",
   'Firefox.Target({ id: "notes@example.org" })',
-  ["Chrome.Target", "Extension.make", "Firefox.compile"],
+  ["Chrome.Target", "Safari.Target", "Extension.make", "Firefox.compile"],
   [
     "Declare the target before selecting it with --target firefox.",
     "Set dataCollection explicitly before creating a Firefox ZIP.",
   ],
+)
+describe(
+  "lapel/safari",
+  "Safari.Target",
+  ["plan"],
+  [],
+  "Include Safari 27 or later on macOS in the extension’s targets.",
+  "Safari.Target()",
+  ["Chrome.Target", "Firefox.Target", "Extension.make", "Safari.compile"],
+  ["Declare the target before selecting it with --target safari."],
 )
 describe(
   "lapel/chrome",
@@ -135,6 +146,16 @@ describe(
   ["The graph must include Firefox."],
 )
 describe(
+  "lapel/safari",
+  "Safari.compile",
+  ["plan"],
+  [],
+  "Compile the Safari desktop view of an extension graph into a plan with an MV3 manifest.",
+  "Effect.flatMap(Extension.plan(extension), Safari.compile)",
+  ["Extension.plan", "Safari.Target"],
+  ["The graph must include Safari."],
+)
+describe(
   browser,
   "Browser.Capability",
   ["plan"],
@@ -149,7 +170,7 @@ describe(
   "Browser.whenSupported",
   ["plan"],
   [],
-  "Register a declaration only on targets that support the capability. For an optional binding, the implementation receives undefined when the capability is unavailable.",
+  "Register a declaration only on targets that support the capability. An optional binding resolves to undefined if the capability is unavailable in the target browser or the host where the handler runs.",
   "Browser.whenSupported(Browser.Capability.serviceWorker, Shortcut)",
   ["Browser.Capability", "Browser.matchCapability"],
   ["Declarations used by another resource can still be reachable."],
@@ -210,8 +231,8 @@ describe(
   ["Browser.ContentScript", "Action.make", "Browser.ContextMenu", "Browser.openShortcuts"],
   [
     "The target must accept a void payload.",
-    "A shortcut needs a default key combination. Ctrl and Alt cannot be combined.",
-    "Chrome allows at most four suggested shortcuts per extension.",
+    "A shortcut needs a default key combination. Chrome does not allow Ctrl and Alt together.",
+    "Chrome and Safari allow at most four suggested shortcuts per extension.",
   ],
   ["BrowserTest.shortcut", "BrowserTest.scenario"],
 )
@@ -220,7 +241,7 @@ describe(
   "Browser.ContextMenu",
   ["worker"],
   [...remote, "contextMenus"],
-  "Dispatch a menu click to a content action with no payload. Chrome uses contextMenus and Firefox uses menus. To check dispatch, right-click a matching page, frame or selection in an isolated browser, choose the menu item and verify the action runs once.",
+  "Dispatch a menu click to a content action with no payload. Chrome and Safari use contextMenus and Firefox uses menus. To check dispatch, right-click a matching page, frame or selection in an isolated browser, choose the menu item and verify the action runs once.",
   'Browser.ContextMenu("copy-title", { title: "Copy title", contexts: ["page"] }, Page.Copy)',
   ["Browser.Command", "Browser.ContentScript"],
   ["Use a nonempty, unique list of page, frame or selection contexts."],
@@ -258,7 +279,7 @@ describe(
   "Browser.Clipboard.write",
   both,
   ["clipboardWrite"],
-  "Write text from a focused, secure document.",
+  "Write text from a focused, secure document. Safari content scripts require a user gesture even when the popup has clipboardWrite.",
   "{ write: Browser.Clipboard.write }",
   ["Binding.make", "Browser.document"],
   ["An insecure or unfocused document cannot write to the clipboard."],
@@ -305,7 +326,10 @@ describe(
   "Open the browser’s keyboard shortcut settings.",
   "{ open: Browser.openShortcuts }",
   ["Browser.Popup", "Browser.Command"],
-  ["Only popup commands can open shortcut settings."],
+  [
+    "Only popup commands can open shortcut settings.",
+    "Safari does not support this operation. Guard it with Browser.whenSupported.",
+  ],
   ["BrowserTest.popup"],
 )
 describe(

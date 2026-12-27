@@ -3,10 +3,11 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { Schema } from "effect"
 import type { BrowserContext } from "playwright"
+import type { TargetName } from "../target.ts"
 import { BrowserOperation, BrowserStep } from "../testing/protocol.ts"
 import { ToolbarFixture, testLayers } from "../testing.ts"
 import type { BrowserSession, Menus } from "./browser-driver.ts"
-import { Diagnostic, TestRef } from "./protocol.ts"
+import { Diagnostic, safariUnavailable, TestRef } from "./protocol.ts"
 import { clipboard, runFixture } from "./test-chrome.ts"
 
 const Layer = Schema.Literals(testLayers)
@@ -42,7 +43,7 @@ interface Selection {
   readonly outdir?: string
   readonly session?: BrowserSession
   readonly menus?: Menus
-  readonly target?: BrowserSession["target"]
+  readonly target?: TargetName
   readonly tests?: readonly TestRef[]
   readonly entry: string
   readonly revision: string
@@ -317,6 +318,8 @@ async function browserTests(selection: Selection): Promise<TestReceipt> {
 
 export async function runTests(selection: Selection): Promise<TestReceipt> {
   const { entry, id, layer, revision, session } = selection
+  if (selection.target === "safari" && (layer === "browser" || layer === "toolbar"))
+    throw safariUnavailable("test")
   if (selection.tests && !selection.tests.some((test) => test.id === id && test.layer === layer))
     return receipt(selection, [])
   if (layer === "browser") return browserTests(selection)

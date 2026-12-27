@@ -1,6 +1,6 @@
 import { lstatSync } from "node:fs"
 import { resolve } from "node:path"
-import type { TargetName } from "../target.ts"
+import { isTargetName, type TargetName } from "../target.ts"
 import { endpoint, exchange, InactiveSession, recovery } from "./dev/channel.ts"
 import type { Command } from "./dev/ipc.ts"
 import { schemaVersion } from "./version.ts"
@@ -214,7 +214,7 @@ export async function warmReport(args: readonly string[]) {
   const query = args.slice(1, -1)
   const targetFlag = query.indexOf("--target")
   const target = targetFlag === -1 ? "chrome" : query[targetFlag + 1]
-  if (target !== "chrome" && target !== "firefox") return
+  if (!isTargetName(target)) return
   if (targetFlag !== -1) query.splice(targetFlag, 2)
   const file = query[0] && !query[0].startsWith("-") ? query.shift() : "extension.ts"
   if (!file) return

@@ -10,5 +10,6 @@ declare const browser: WebExtension & {
 export const target: TargetName = "firefox"
 export const api = (): WebExtension => browser
 export const menus = (): Menus => browser.menus
+export const onMenuSetup = (install: () => void) => browser.runtime.onInstalled.addListener(install)
 export const openShortcutSettings = () => browser.commands.openShortcutSettings()
 export const removeMenus = () => Effect.tryPromise(() => browser.menus.removeAll())

@@ -3,11 +3,12 @@ import { permissionFor } from "./capability.ts"
 import { type ChromeFields, chromeFields } from "./chrome/manifest.ts"
 import type { Metadata } from "./extension.ts"
 import { type FirefoxFields, firefoxFields } from "./firefox/manifest.ts"
-import type { Graph, Plan, TargetGraph } from "./plan.ts"
+import type { CommandPlan, Graph, Plan, TargetGraph } from "./plan.ts"
 import { type CommandProps, declarations } from "./registration.ts"
 import { PlanError } from "./resource.ts"
+import { type SafariFields, safariFields } from "./safari/manifest.ts"
 import { shortcutFor } from "./shortcut.ts"
-import type { TargetName } from "./target.ts"
+import { type Target, type TargetName, targetLabels } from "./target.ts"
 
 interface Command {
   readonly description: string
@@ -20,7 +21,23 @@ export type Manifest = Omit<Metadata, "targets"> & {
   readonly host_permissions?: never
   readonly commands?: Readonly<Record<string, Command>>
   readonly action?: { readonly default_popup?: "popup.html"; readonly default_title?: string }
-} & (ChromeFields | FirefoxFields)
+} & BrowserFields
+
+type BrowserFields = ChromeFields | FirefoxFields | SafariFields
+
+function manifestFields(
+  target: Target,
+  background: boolean,
+): Effect.Effect<BrowserFields, PlanError> {
+  switch (target.name) {
+    case "chrome":
+      return Effect.succeed(chromeFields(background))
+    case "firefox":
+      return firefoxFields(target, background)
+    case "safari":
+      return Effect.succeed(safariFields(background))
+  }
+}
 
 function validVersion(version: string) {
   if (typeof version !== "string") return false
@@ -44,8 +61,7 @@ function metadataProblem({ name, version, description, icons }: Metadata, target
     return invalid(target, "name", "Extension name must contain 1–75 characters")
   }
   if (!validVersion(version)) {
-    const browser = target === "chrome" ? "Chrome" : "Firefox"
-    return new PlanError({ message: `Invalid ${browser} version "${version}"` })
+    return new PlanError({ message: `Invalid ${targetLabels[target]} version "${version}"` })
   }
   if (description !== undefined && (typeof description !== "string" || description.length > 132)) {
     return invalid(
@@ -74,6 +90,12 @@ function metadataProblem({ name, version, description, icons }: Metadata, target
   }
 }
 
+const limitsSuggestedShortcuts = {
+  chrome: true,
+  firefox: false,
+  safari: true,
+} satisfies Record<TargetName, boolean>
+
 function* manifestCommands(view: TargetGraph) {
   const { target } = view
   const commands: Record<string, Command> = {}
@@ -84,11 +106,11 @@ function* manifestCommands(view: TargetGraph) {
       return yield* invalid(target.name, "description", `Command ${name} needs a description`, name)
     }
     const shortcut = yield* shortcutFor(target, name, props)
-    if (shortcut && target.name === "chrome" && ++suggestions > 4) {
+    if (shortcut && limitsSuggestedShortcuts[target.name] && ++suggestions > 4) {
       return yield* invalid(
         target.name,
         "shortcut",
-        "Chrome accepts at most four suggested shortcuts",
+        `${targetLabels[target.name]} accepts at most four suggested shortcuts`,
         name,
       )
     }
@@ -113,7 +135,27 @@ export function undeclaredTarget(id: string, target: TargetName, expected: reado
   })
 }
 
-const compile = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(function* (
+function safariRoutes({ commands, menus }: TargetGraph) {
+  // A command and a menu may invoke the same action. Only case variants need
+  // disambiguation on a case-insensitive filesystem.
+  const paths = new Map<string, string>()
+  const counts = new Map<string, number>()
+  function route<T extends CommandPlan>(entry: T) {
+    const { action } = entry
+    let invocation = paths.get(action)
+    if (!invocation) {
+      const key = action.toLowerCase()
+      const index = counts.get(key) ?? 0
+      invocation = `content/invoke/${action}${index ? `.${index}` : ""}.js`
+      paths.set(action, invocation)
+      counts.set(key, index + 1)
+    }
+    return { ...entry, invocation }
+  }
+  return { commands: commands.map(route), menus: menus.map(route) }
+}
+
+export const compileTarget = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(function* (
   graph: Graph,
   name: TargetName,
 ): Effect.fn.Return<Plan, PlanError> {
@@ -144,26 +186,34 @@ const compile = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(function* (
   }
   const commands = yield* manifestCommands(view)
   const background = view.commands.length > 0 || view.menus.length > 0
-  const fields =
-    target.name === "chrome" ? chromeFields(background) : yield* firefoxFields(target, background)
+  const fields = yield* manifestFields(target, background)
+  // WebKit reports a manifest error when the description is missing or empty.
+  const description =
+    target.name === "safari" && !metadata.description?.trim() ? metadata.name : metadata.description
   const manifest: Manifest = {
     manifest_version: 3,
     ...fields,
     name: metadata.name,
     ...(metadata.icons && { icons: metadata.icons }),
     version: metadata.version,
-    ...(metadata.description !== undefined && { description: metadata.description }),
+    ...(description !== undefined && { description }),
     ...(view.commands.length > 0 && { commands }),
     ...((background || popup) && {
       action: popup ? { default_popup: "popup.html", default_title: popup.title } : {},
     }),
     permissions: Object.keys(permissions).sort(),
   }
-  const plan = { ...view, permissions, manifest }
+  const plan = {
+    ...view,
+    ...(target.name === "safari" && safariRoutes(view)),
+    permissions,
+    manifest,
+  }
   const owners = declarations.get(view)
   if (owners) declarations.set(plan, owners)
   return plan
 })
 
-export const compileChrome = (graph: Graph) => compile(graph, "chrome")
-export const compileFirefox = (graph: Graph) => compile(graph, "firefox")
+export const compileChrome = (graph: Graph) => compileTarget(graph, "chrome")
+export const compileFirefox = (graph: Graph) => compileTarget(graph, "firefox")
+export const compileSafari = (graph: Graph) => compileTarget(graph, "safari")

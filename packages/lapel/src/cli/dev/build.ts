@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { Effect } from "effect"
 import { build } from "../../build/index.ts"
+import { isTargetName } from "../../target.ts"
 import { inspect } from "../discovery.ts"
 import { load } from "../load.ts"
 import { Diagnostic } from "../protocol.ts"
@@ -16,7 +17,7 @@ function missingImport(cause: unknown) {
 
 using _parent = watchParent()
 const [entry, outdir, devRevision, target, devTraceNonce] = process.argv.slice(2)
-if (!entry || !outdir || !devRevision || (target !== "chrome" && target !== "firefox"))
+if (!entry || !outdir || !devRevision || !isTargetName(target))
   throw new Error("Missing development build arguments")
 await Effect.runPromise(
   Effect.gen(function* () {

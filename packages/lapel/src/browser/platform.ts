@@ -1,7 +1,14 @@
 import type { MenuContext } from "../plan.ts"
 
-// Bun replaces this module for a Firefox build. The default also supports unbundled Chrome tests.
-export { api, menus, openShortcutSettings, removeMenus, target } from "../chrome/runtime.ts"
+// Bun substitutes the selected runtime. Unbundled tests default to Chrome.
+export {
+  api,
+  menus,
+  onMenuSetup,
+  openShortcutSettings,
+  removeMenus,
+  target,
+} from "../chrome/runtime.ts"
 
 type Tab = { id?: number }
 type Event<Args extends unknown[], Result = void> = {
@@ -29,7 +36,7 @@ export interface WebExtension {
       target: { tabId: number; frameIds: number[] }
       files: string[]
       world: "ISOLATED"
-    }): Promise<{ frameId: number; documentId?: string; error?: unknown }[]>
+    }): Promise<{ frameId: number; documentId?: string; error?: unknown; result?: unknown }[]>
   }
   tabs: {
     query(options: { active: true; currentWindow: true }): Promise<Tab[]>

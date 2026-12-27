@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { Effect, Exit, Schema, type Scope } from "effect"
 import { validId } from "../resource.ts"
+import { targetNames } from "../target.ts"
 import { BrowserScenario, runScenario } from "../testing/session.ts"
 import { ToolbarFixture, testLayers } from "../testing.ts"
 import { appliesTo, TargetName, TestRef, TestTargets } from "./protocol.ts"
@@ -92,7 +93,7 @@ const refs = cases.map((item) => {
     ...(item.targets && { targets: item.targets }),
   }
   if (item.layer !== "browser") return ref
-  for (const target of item.targets ?? ["chrome", "firefox"]) {
+  for (const target of item.targets ?? targetNames) {
     const key = JSON.stringify([target, item.id, item.name])
     if (names.has(key)) throw new Error("Duplicate scenario")
     names.add(key)

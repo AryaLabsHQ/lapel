@@ -12,7 +12,9 @@ Use a local Git ref or commit that exists in this checkout. For work on top of a
 
 ## Verify every declared target
 
-Verification defaults to Chrome. Use `--target firefox` for Firefox or `--all` for every declared target. In a project such as [Markdown It](../examples/markdown-it/extension.ts), these commands check both browsers. The plan runs without installed browsers. Execution needs both browsers and the [isolated Firefox runner](browser-tests.md#keep-native-input-isolated) for toolbar and native scenarios.
+Verification defaults to Chrome. Use `--target` to select one browser or `--all` for every declared target. In [Markdown It](../examples/markdown-it/extension.ts), these commands check Chrome and Firefox. The plan runs without installed browsers. Execution needs both browsers and the [isolated Firefox runner](browser-tests.md#keep-native-input-isolated) for toolbar and native scenarios.
+
+If the project declares [Safari](tooling.md#build-for-safari-on-macos), `--all --plan` includes it. When verification reaches the browser step, the Safari result reports `status: "blocked"` and `LAPEL_DRIVER_UNAVAILABLE`. A passing archive check cannot establish that a shortcut works in Safari.
 
 ```sh
 bun lapel verify --all --changed --base HEAD --plan --json

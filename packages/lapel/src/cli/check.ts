@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { Schema } from "effect"
+import { targetLabels } from "../target.ts"
 import { workdir } from "./cache.ts"
 import type { Status } from "./dev/ipc.ts"
 import { schemaVersion, TargetName, TestRef, validateResources } from "./protocol.ts"
@@ -163,7 +164,7 @@ export function impact(
         .filter(native)
         .map(({ id }) => id)
         .sort(),
-      [after.target === "chrome" ? "missingChrome" : "missingFirefox"]: affected
+      [`missing${targetLabels[after.target]}`]: affected
         .filter((node) => node.type === "Browser.PopupCommand" && !registered.has(node.id))
         .map(({ id }) => id)
         .sort(),

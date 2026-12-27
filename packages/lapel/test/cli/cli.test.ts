@@ -264,3 +264,174 @@ test("inspection distinguishes unsupported requirements from optional omissions"
     "mark-page  serviceWorker  firefox does not support serviceWorker",
   )
 })
+
+test("Safari inspection distinguishes gesture-bound writes from manifest permissions", () => {
+  const args = [
+    cli,
+    "inspect",
+    "packages/lapel/test/build/safari/extension.ts",
+    "--target",
+    "safari",
+  ]
+  const output = run(root, args)
+  expect(output).toContain(
+    "Requires a user gesture\n  content  Page/Copy → use → Clipboard/write  Copy.uses.write",
+  )
+  expect(output).not.toContain("clipboardWrite")
+  const graph = JSON.parse(run(root, [...args, "--json"]))
+  expect(graph.manifest.permissions).not.toContain("clipboardWrite")
+  for (const name of ["copy-menu", "copy-sample"]) {
+    expect(graph.nodes).toContainEqual(
+      expect.objectContaining({
+        id: name,
+        uses: [expect.objectContaining({ id: "Page/Copy", transport: "script-injection" })],
+      }),
+    )
+  }
+  const page = JSON.parse(run(root, [...args, "--id", "Page/Copy", "--json"]))
+  expect(page.callers).toMatchObject([
+    { from: "copy-menu", transport: "script-injection" },
+    { from: "copy-sample", transport: "script-injection" },
+  ])
+  expect(graph.bindings).toContainEqual(
+    expect.objectContaining({ to: "Clipboard/write", host: "content", requiresUserGesture: true }),
+  )
+})
+
+function declareSafari(project: string, others = "") {
+  run(root, [cli, "create", project])
+  const entry = join(project, "extension.ts")
+  const starter = readFileSync(entry, "utf8")
+  writeFileSync(
+    entry,
+    `
+    import * as Chrome from "lapel/chrome"
+    import * as Firefox from "lapel/firefox"
+    import * as Safari from "lapel/safari"
+    ${starter.replace('name: "Page Outline"', `name: "Page Outline", targets: [${others}Safari.Target()]`)}
+  `,
+  )
+}
+
+test("Safari has independent output, cache, registrations and a matching production archive", async () => {
+  using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
+  const project = temp.path
+  declareSafari(project, 'Chrome.Target(), Firefox.Target({ id: "outline@example.org" }), ')
+  const report = (command: string, ...args: string[]) =>
+    JSON.parse(run(project, [cli, command, "--target", "safari", ...args, "--json"]))
+  expect(readFileSync(join(project, ".gitignore"), "utf8")).toContain("dist-safari/")
+  writeFileSync(
+    join(project, "lapel.tests.ts"),
+    `
+    import { Effect } from "effect"
+    import { story, scene, play, forTargets } from "lapel/testing"
+    export default [
+      forTargets(["firefox"], story("mark-page", import.meta.url, Effect.die("wrong target"))),
+      forTargets(["safari"], story("mark-page", import.meta.url, Effect.void)),
+      scene("mark-page", import.meta.url, Effect.void),
+      play("mark-page", import.meta.url, Effect.void),
+    ]
+  `,
+  )
+  const graph = report("inspect")
+  expect(graph).toMatchObject({
+    target: "safari",
+    manifest: {
+      background: { scripts: ["worker.js"], persistent: false },
+      browser_specific_settings: { safari: { strict_min_version: "27.0" } },
+    },
+    tests: [{ layer: "story", targets: ["safari"] }, { layer: "scene" }, { layer: "play" }],
+  })
+  expect(report("check")).toMatchObject({
+    ok: true,
+    target: "safari",
+    coverage: { missingSafari: [] },
+  })
+  expect(readdirSync(join(project, ".lapel"))).toEqual(["safari"])
+  run(project, [cli, "build", "--target", "safari"])
+  const manifest = readFileSync(join(project, "dist-safari", "manifest.json"), "utf8")
+  expect(JSON.parse(manifest)).toEqual(graph.manifest)
+  const packaged = run(project, [cli, "zip", "--target", "safari"])
+    .trim()
+    .replace(/^Packaged /, "")
+  expect(packaged).toStartWith(join(project, "dist-safari-"))
+  const files = await new Bun.Archive(readFileSync(packaged)).files()
+  expect(await files.get("manifest.json")?.text()).toBe(manifest)
+  expect(existsSync(join(project, "dist-firefox"))).toBe(false)
+  expect(existsSync(join(project, "dist"))).toBe(false)
+  expect(report("check", "--changed")).toMatchObject({
+    revision: graph.revision,
+    baseline: graph.revision,
+    changed: [],
+  })
+  for (const layer of ["story", "scene", "play"]) {
+    expect(report("test", "--layer", layer, "--id", "mark-page")).toMatchObject({
+      ok: true,
+      target: "safari",
+      layer,
+      attempted: 1,
+      passed: 1,
+    })
+  }
+  const all = JSON.parse(run(project, [cli, "verify", "--all", "--plan", "--json"]))
+  expect(all).toMatchObject({
+    ok: true,
+    status: "planned",
+    targets: ["chrome", "firefox", "safari"],
+    results: ["chrome", "firefox", "safari"].map((target) => ({
+      target,
+      revision: graph.revision,
+      checks: { [target]: "not-run" },
+      browser: null,
+    })),
+  })
+}, 20000)
+
+test("Safari reports blocked installed testing without attributing another browser's proof", () => {
+  using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
+  const project = temp.path
+  declareSafari(project)
+  for (const args of [
+    ["dev"],
+    ["trace", "--last"],
+    ["test", "--layer", "browser", "--id", "mark-page"],
+    ["test", "--layer", "toolbar", "--id", "mark-page"],
+  ]) {
+    expect(
+      JSON.parse(run(project, [cli, ...args, "--target", "safari", "--json"], 1)),
+    ).toMatchObject({
+      command: args[0],
+      ok: false,
+      target: "safari",
+      status: "blocked",
+      code: "LAPEL_DRIVER_UNAVAILABLE",
+      next: expect.stringContaining("--target safari"),
+    })
+  }
+  expect(existsSync(join(project, ".lapel"))).toBe(false)
+  const result = JSON.parse(run(project, [cli, "verify", "--all", "--json"], 1))
+  expect(result).toMatchObject({
+    status: "blocked",
+    ok: false,
+    targets: ["safari"],
+    results: [
+      {
+        target: "safari",
+        status: "blocked",
+        ok: false,
+        browser: null,
+        receipts: [],
+        evidence: [],
+        checks: {
+          typecheck: "passed",
+          build: "passed",
+          archive: "passed",
+          catalog: "passed",
+          safari: "blocked",
+          scenarios: "not-run",
+        },
+        diagnostics: [{ code: "LAPEL_DRIVER_UNAVAILABLE", target: "safari", phase: "safari" }],
+      },
+    ],
+  })
+}, 20000)

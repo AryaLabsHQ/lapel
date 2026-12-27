@@ -2,7 +2,7 @@ import { basename, dirname, isAbsolute, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Cause, Effect, Exit, Schema } from "effect"
 import { declaredTargets, PlanError, plan } from "../plan.ts"
-import type { TargetName } from "../target.ts"
+import { type TargetName, targetLabels } from "../target.ts"
 import { check } from "./check.ts"
 import { sessionStatus } from "./dev/client.ts"
 import { inspect } from "./discovery.ts"
@@ -43,7 +43,7 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
     }
     const symbols: Record<string, string> = {
       LAPEL_TARGET: "Extension.make",
-      LAPEL_TARGET_UNDECLARED: target === "chrome" ? "Chrome.Target" : "Firefox.Target",
+      LAPEL_TARGET_UNDECLARED: `${targetLabels[target]}.Target`,
       LAPEL_TARGET_UNSUPPORTED: "Browser.whenSupported",
       LAPEL_UNKNOWN_CAPABILITY: "Browser.Capability",
       LAPEL_FIREFOX_ID: "Firefox.Target",
@@ -61,9 +61,13 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       next:
         code === "LAPEL_ENTRY_LOAD"
           ? "Check the entry path, syntax, imports and module initialization."
-          : code === "LAPEL_TARGET_UNDECLARED" && declared
-            ? `Run bun lapel inspect --target ${declared} --json or declare the requested target with ${symbol}.`
-            : `bun lapel api ${symbol} --json`,
+          : code === "LAPEL_TARGET_UNSUPPORTED" &&
+              target === "safari" &&
+              error.details.capability === "openShortcuts"
+            ? "Use Browser.whenSupported(Browser.Capability.openShortcuts, Browser.openShortcuts) and show Safari Settings instructions when unavailable."
+            : code === "LAPEL_TARGET_UNDECLARED" && declared
+              ? `Run bun lapel inspect --target ${declared} --json or declare the requested target with ${symbol}.`
+              : `bun lapel api ${symbol} --json`,
       ...error.details,
     })
     if (fields.source) {
@@ -72,13 +76,13 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
     }
     return fields
   }
-  if (/^Invalid (?:Chrome|Firefox) version/.test(error.message))
+  if (error.message.startsWith(`Invalid ${targetLabels[target]} version`))
     return {
       code: "LAPEL_VERSION",
       phase: "plan",
       source,
       field: "version",
-      message: target === "chrome" ? "Invalid Chrome version." : "Invalid Firefox version.",
+      message: `Invalid ${targetLabels[target]} version.`,
       next: "Use one to four integers from 0 to 65535, without leading zeros and not all zero.",
     }
   return {

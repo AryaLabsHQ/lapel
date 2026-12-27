@@ -2,7 +2,7 @@ import { Cause, Effect, Exit } from "effect"
 import { Table } from "./action.ts"
 import * as Binding from "./binding.ts"
 import { PanelImplementation } from "./chrome/panel.ts"
-import { compileChrome, compileFirefox, type Manifest, undeclaredTarget } from "./compiler.ts"
+import { compileTarget, type Manifest, undeclaredTarget } from "./compiler.ts"
 import type { Definition, Metadata } from "./extension.ts"
 import {
   type CommandProps,
@@ -20,7 +20,7 @@ import {
   Resource,
   validId,
 } from "./resource.ts"
-import { chromeTarget, type Target, type TargetName } from "./target.ts"
+import { chromeTarget, isTargetName, type Target, type TargetName } from "./target.ts"
 
 export { PlanError } from "./resource.ts"
 
@@ -28,6 +28,8 @@ export interface CommandPlan {
   readonly name: string
   readonly action: string
   readonly file: string
+  /** A static action entry executed during the same injection as the content script. */
+  readonly invocation?: string
 }
 
 export type MenuContext = "page" | "frame" | "selection"
@@ -54,6 +56,7 @@ export interface ScriptPlan {
 export interface Edge {
   readonly host?: "content" | "popup"
   readonly field?: string
+  readonly requiresUserGesture?: true
   readonly from: string
   readonly operation: string
   readonly to: string
@@ -410,8 +413,8 @@ export const declaredTargets = /* @__PURE__ */ Effect.fn("Lapel.declaredTargets"
     return yield* invalid("Declare at least one browser target")
   const seen = new Set<TargetName>()
   for (const target of targets) {
-    if (target?.name !== "chrome" && target?.name !== "firefox")
-      return yield* invalid("Expected Chrome.Target() or Firefox.Target({ id })")
+    if (typeof target !== "object" || !isTargetName(target?.name))
+      return yield* invalid("Expected Chrome.Target(), Firefox.Target({ id }) or Safari.Target()")
     if (seen.has(target.name)) return yield* invalid(`Duplicate browser target: ${target.name}`)
     seen.add(target.name)
   }
@@ -442,5 +445,5 @@ export const plan = /* @__PURE__ */ Effect.fn("Lapel.compile")(function* (
   target: TargetName = "chrome",
 ): Effect.fn.Return<Plan, PlanError> {
   const graph = yield* resolveGraph(definition, target)
-  return yield* target === "chrome" ? compileChrome(graph) : compileFirefox(graph)
+  return yield* compileTarget(graph, target)
 })

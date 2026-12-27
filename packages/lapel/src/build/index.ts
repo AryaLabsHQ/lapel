@@ -1,8 +1,10 @@
 import { fileURLToPath } from "node:url"
 import { Data, Effect, Schema } from "effect"
+import { supports } from "../capability.ts"
 import { Revision } from "../cli/trace-protocol.ts"
 import type { Definition } from "../extension.ts"
 import { type Plan, PlanError, plan, type ScriptPlan } from "../plan.ts"
+import { directKey } from "../safari/direct.ts"
 import type { TargetName } from "../target.ts"
 import { withAssets } from "./assets.ts"
 import { writeOutput } from "./output.ts"
@@ -13,7 +15,7 @@ export class BuildError extends Data.TaggedError("BuildError")<{
   readonly cause: unknown
 }> {}
 
-function contentEntry(script: ScriptPlan) {
+function contentEntry(script: ScriptPlan, direct: readonly string[]) {
   const endpoints = script.actions.map(({ exportName, id, bindings }) => {
     const key = JSON.stringify(id)
     const action =
@@ -25,10 +27,12 @@ function contentEntry(script: ScriptPlan) {
     .map(({ id }) => `endpoints.get(${JSON.stringify(id)})`)
   return `
     import { installContent } from "../browser/content.ts"
+    ${direct.length ? 'import { installDirect } from "../safari/direct.ts"' : ""}
     import * as content from ${JSON.stringify(fileURLToPath(script.entry))}
     const endpoints = new Map()
     ${endpoints.join("\n")}
     installContent(${JSON.stringify(script.id)}, [${receivers.join(",")}])
+    ${direct.length ? `installDirect(${JSON.stringify(script.id)}, endpoints, ${JSON.stringify(direct)})` : ""}
   `
 }
 
@@ -45,7 +49,8 @@ async function bundle(
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
   const host = scriptId !== undefined ? "content" : file === "popup.js" ? "popup" : "worker"
-  const classic = host === "content" || (target === "firefox" && host === "worker")
+  const classic =
+    host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
   if (revision !== undefined) {
     if (!Schema.is(Revision)(revision)) throw new Error("Expected a SHA-256 development revision")
     source = `
@@ -100,12 +105,34 @@ async function compile(graph: Plan, revision?: string, nonce?: string) {
   if (workerFile) {
     const worker = `
       import { installWorker } from "../browser/worker.ts"
-      installWorker(${JSON.stringify(graph.commands)}, ${JSON.stringify(graph.menus)})
+      ${target === "safari" ? 'import { directInvocation } from "../safari/direct.ts"' : ""}
+      installWorker(${JSON.stringify(graph.commands)}, ${JSON.stringify(graph.menus)}${target === "safari" ? ", directInvocation" : ""})
     `
     await bundle(files, target, workerFile, worker, revision, nonce)
   }
+  const invocations = new Map<string, string>()
+  for (const route of [...graph.commands, ...graph.menus]) {
+    if (route.invocation) invocations.set(route.action, route.invocation)
+  }
   for (const script of graph.scripts) {
-    await bundle(files, target, script.file, contentEntry(script), revision, nonce, script.id)
+    const direct: string[] = []
+    for (const { id } of script.actions) {
+      const invocation = invocations.get(id)
+      if (!invocation) continue
+      direct.push(id)
+      // The final expression returns a synchronous receipt from the isolated world.
+      const key = JSON.stringify(directKey(script.id))
+      files.set(invocation, `globalThis[Symbol.for(${key})](${JSON.stringify(id)})\n`)
+    }
+    await bundle(
+      files,
+      target,
+      script.file,
+      contentEntry(script, direct),
+      revision,
+      nonce,
+      script.id,
+    )
   }
   if (graph.popup) {
     const { entry, exportName, title, bindings, styles } = graph.popup
@@ -171,7 +198,7 @@ export const build = Effect.fn("Lapel.build")(function* (
   if (
     packaging &&
     graph.target.name === "firefox" &&
-    !graph.manifest.browser_specific_settings?.gecko.data_collection_permissions
+    !graph.manifest.browser_specific_settings?.gecko?.data_collection_permissions
   ) {
     return yield* new PlanError({
       message: "Declare dataCollection in Firefox.Target before packaging the extension",

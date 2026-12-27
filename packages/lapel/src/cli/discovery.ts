@@ -5,14 +5,16 @@ import { appliesTo, Diagnostic, type TestRef } from "./protocol.ts"
 
 export { api } from "./discovery/api.ts"
 
-function transport(edge: Edge) {
-  return edge.operation === "document-rpc" || edge.operation === "invoke" ? "document-rpc" : "local"
-}
-
 const sorted = (values: Iterable<string>) => [...new Set(values)].sort()
 
 function index(plan: Plan, entry: string) {
   const { root, metadata } = sources(plan, entry)
+  function transport(edge: Edge) {
+    if (edge.operation === "invoke" && plan.target.name === "safari") return "script-injection"
+    return edge.operation === "document-rpc" || edge.operation === "invoke"
+      ? "document-rpc"
+      : "local"
+  }
   const types = new Map(plan.resources.map(({ id, type }) => [id.slice(id.indexOf("/") + 1), type]))
   const outgoing = new Map<string, Edge[]>()
   const incoming = new Map<string, Edge[]>()
@@ -30,8 +32,12 @@ function index(plan: Plan, entry: string) {
   for (const [permission, reasons] of Object.entries(plan.permissions)) {
     for (const reason of reasons) charges.set(reason, [...(charges.get(reason) ?? []), permission])
   }
-  function charged({ from, operation, to }: Edge) {
-    return charges.get(`${from} → ${operation} → ${to}`) ?? []
+  function charged({ from, operation, to, requiresUserGesture }: Edge) {
+    const permissions = charges.get(`${from} → ${operation} → ${to}`) ?? []
+    // A popup and a content script can share the same binding and permission reason.
+    return requiresUserGesture
+      ? permissions.filter((name) => name !== "clipboardWrite")
+      : permissions
   }
   function hostOf(id: string) {
     switch (types.get(id)) {
@@ -60,6 +66,7 @@ function index(plan: Plan, entry: string) {
           transport: transport(edge),
           ...(target && { host: target }),
           ...(edge.field && { field: edge.field }),
+          ...(edge.requiresUserGesture && { requiresUserGesture: true }),
           permissions: charged(edge),
         }
       })

@@ -10,6 +10,7 @@ declare const chrome: WebExtension & {
 export const target: TargetName = "chrome"
 export const api = (): WebExtension => chrome
 export const menus = (): Menus => chrome.contextMenus
+export const onMenuSetup = (install: () => void) => chrome.runtime.onInstalled.addListener(install)
 export const openShortcutSettings = () =>
   chrome.tabs.create({ url: "chrome://extensions/shortcuts" })
 

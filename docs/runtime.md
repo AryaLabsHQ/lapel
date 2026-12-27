@@ -129,7 +129,7 @@ const fixture = BrowserTest.popup(implementation, {
 
 The fixture uses the declared request and reply codecs. To simulate a blocked tab, use `BrowserTest.action(Page.Read, { transportFailure: "inject" })`. This fails after request encoding and skips the page handler. A missing, duplicate or unrelated fixture fails setup. For other panels, add `BrowserTest.storage`, `BrowserTest.shortcut` and `BrowserTest.clipboard` as needed. Check toolbar access, permissions, focus and downloads in a real browser.
 
-Fixtures default to Chrome. For a popup with [optional bindings](tooling.md#share-resources-and-handle-differences), import `* as Firefox` from `lapel/firefox`. Pass `target: Firefox.Target({ id: "title@lapel.example" })` alongside `bindings` to exercise the Firefox branch. Supply only the fixtures that branch needs. The test host resolves the command services locally without launching a browser.
+Fixtures default to Chrome. For a popup with [optional bindings](tooling.md#share-resources-and-handle-differences), pass the target alongside `bindings`. Use `target: Firefox.Target({ id: "title@lapel.example" })` from `lapel/firefox` or `target: Safari.Target()` from `lapel/safari`. Supply only the fixtures that branch needs. The test host resolves the command services locally without launching a browser.
 
 ## Connect the triggers
 
@@ -162,9 +162,11 @@ The example uses the default Chrome target. To build the same four modules for d
 ## Targets and failures
 
 - A popup captures the active tab when it opens. An event uses its supplied tab and frame. The browser must grant access to the target, including the clicked frame. A cross-origin frame can be inaccessible.
-- Calls use the document ID returned by injection. Navigation after injection fails delivery without replay. A menu click identifies a frame. Navigation before injection can change the document in that frame.
+- Safari registers menus each time its event page loads. With only `activeTab`, WebKit can hide menus inside a subframe, including menus for selected text. Lapel doesn't request extra host permissions or redirect a frame action to the parent page.
+- On every browser, popup requests use the document ID returned by injection. Chrome and Firefox use the same path for shortcuts and menus. On Safari, shortcuts and menus start the action during injection to preserve the gesture. The background script uses a one-time receipt to collect the reply from that same document.
+- Navigation before injection can change the document in the selected frame. Navigation after injection can prevent delivery or hide the result of an action that already ran. Lapel never retries either operation.
 - A popup call returns a decoded success or raises a declared error, `Browser.TransportError` or `Browser.ActionDefect`. A background action that fails logs the route and sets a per-tab `!` badge where possible. A successful action clears it.
-- Use a command declaration’s `.shortcut` handle, `Browser.openShortcuts` or `Browser.closePopup` in a popup command to read the assigned shortcut, open keyboard settings or close the panel. An unassigned shortcut returns `undefined`.
+- Use a command declaration’s `.shortcut` handle, `Browser.openShortcuts` or `Browser.closePopup` in a popup command to read the assigned shortcut, open keyboard settings or close the panel. An unassigned shortcut returns `undefined`. Make the settings binding [optional on Safari](tooling.md#build-for-safari-on-macos).
 
 ## Share a binding across hosts
 

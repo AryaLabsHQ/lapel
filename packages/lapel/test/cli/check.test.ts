@@ -372,7 +372,7 @@ test("snapshot covers all public files, outside entry/style paths and their stat
     expect(sourceRevision(entry), file).not.toBe(before)
   }
   const before = sourceRevision(entry)
-  for (const name of ["dist", "dist-firefox", "node_modules", ".lapel"]) {
+  for (const name of ["dist", "dist-firefox", "dist-safari", "node_modules", ".lapel"]) {
     mkdirSync(join(root, name))
     writeFileSync(join(root, name, "generated.ts"), "")
   }

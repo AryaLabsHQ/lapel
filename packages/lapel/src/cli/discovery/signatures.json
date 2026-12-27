@@ -139,13 +139,21 @@
     "source": "src/compiler.ts",
     "signature": "Firefox.compile(graph: Extension.Graph): Effect.Effect<Plan, PlanError, never>"
   },
+  "Safari.Target": {
+    "source": "src/target.ts",
+    "signature": "Safari.Target(): { readonly name: \"safari\"; }"
+  },
+  "Safari.compile": {
+    "source": "src/compiler.ts",
+    "signature": "Safari.compile(graph: Extension.Graph): Effect.Effect<Plan, PlanError, never>"
+  },
   "Test.chrome": {
     "source": "src/testing.ts",
     "signature": "Test.chrome(id: string, source: string, fixture: { readonly html: string; readonly click: string; readonly expect: { readonly selector: string; readonly text: string; readonly clipboardAttempts?: number; }; })"
   },
   "Test.forTargets": {
     "source": "src/testing.ts",
-    "signature": "Test.forTargets<T extends { readonly layer: string; }>(targets: T[\"layer\"] extends \"chrome\" ? readonly [\"chrome\"] : readonly [Extension.TargetName, ...Extension.TargetName[]], test: T): T & { targets: T[\"layer\"] extends \"chrome\" ? readonly [\"chrome\"] : readonly [\"chrome\" | \"firefox\", ...(\"chrome\" | \"firefox\")[]]; }"
+    "signature": "Test.forTargets<T extends { readonly layer: string; }>(targets: T[\"layer\"] extends \"chrome\" ? readonly [\"chrome\"] : readonly [Extension.TargetName, ...Extension.TargetName[]], test: T): T & { targets: T[\"layer\"] extends \"chrome\" ? readonly [\"chrome\"] : readonly [\"chrome\" | \"firefox\" | \"safari\", ...(\"chrome\" | \"firefox\" | \"safari\")[]]; }"
   },
   "Test.play": {
     "source": "src/testing.ts",

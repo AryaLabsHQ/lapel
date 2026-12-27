@@ -4,12 +4,13 @@ import { Cause, Console, Effect, Option } from "effect"
 import { Argument, CliConfig, CliError, CliOutput, Command, Flag } from "effect/cli"
 import { version } from "../../package.json" with { type: "json" }
 import { BuildError, build, type Plan, plan } from "../build/index.ts"
+import { targetNames } from "../target.ts"
 import { testLayers } from "../testing.ts"
 import { archive } from "./archive.ts"
-import { workdir } from "./cache.ts"
+import { defaultOutdir, workdir } from "./cache.ts"
 import { create } from "./create.ts"
 import { load } from "./load.ts"
-import { Diagnostic, firefoxNativeSetup, targetNames } from "./protocol.ts"
+import { Diagnostic, firefoxNativeSetup, safariUnavailable } from "./protocol.ts"
 import { emit, failure, projectReport, report, required, validatedCatalog } from "./report.ts"
 import { sourceRevision } from "./revision.ts"
 
@@ -28,7 +29,7 @@ const output = {
   outdir: Flag.String("outdir").pipe(
     Flag.optional,
     Flag.withDescription(
-      "Output directory relative to the entry module (dist for Chrome, dist-firefox for Firefox)",
+      "Output directory relative to the entry module (dist for Chrome, dist-<target> otherwise)",
     ),
   ),
 }
@@ -42,6 +43,7 @@ function diagnostic(cause: unknown) {
 }
 
 function describe(graph: Plan) {
+  const gestures = graph.bindings.filter((edge) => edge.requiresUserGesture)
   return [
     `${graph.manifest.name} ${graph.manifest.version}`,
     `Target  ${graph.target.name}`,
@@ -58,6 +60,15 @@ function describe(graph: Plan) {
     ...Object.entries(graph.permissions).flatMap(([name, reasons]) =>
       reasons.map((reason) => `  ${name}  ${reason}`),
     ),
+    ...(gestures.length
+      ? [
+          "Requires a user gesture",
+          ...gestures.map(
+            ({ host, field, from, operation, to }) =>
+              `  ${host}  ${from} → ${operation} → ${to}${field ? `  ${field}` : ""}`,
+          ),
+        ]
+      : []),
   ].join("\n")
 }
 
@@ -174,6 +185,7 @@ const trace = Command.make(
   ({ entry, target, json, last }) =>
     report("trace", json, async () => {
       if (!last) throw required("--last")
+      if (target === "safari") throw safariUnavailable("trace")
       const { lastTrace } = await import("./trace.ts")
       return { ...(await lastTrace(resolve(entry), target)), target }
     }),
@@ -228,7 +240,7 @@ function compile(name: "build" | "zip") {
       const root = dirname(resolve(entry))
       const dir = resolve(
         root,
-        Option.getOrElse(outdir, () => (target === "chrome" ? "dist" : "dist-firefox")),
+        Option.getOrElse(outdir, () => defaultOutdir(target)),
       )
       const extension = yield* load(entry)
       const graph = yield* build(extension, {
@@ -264,6 +276,7 @@ const develop = Command.make(
   },
   ({ entry, target, outdir, headless, json }) =>
     Effect.gen(function* () {
+      if (target === "safari") return yield* Effect.fail(safariUnavailable("dev"))
       const { dev } = yield* Effect.promise(() => import("./dev/index.ts"))
       const path = resolve(entry)
       const dir = yield* Effect.try({
@@ -272,7 +285,7 @@ const develop = Command.make(
             ? resolve(dirname(path), outdir.value)
             : json
               ? join(workdir(path, target), "dev")
-              : join(dirname(path), target === "chrome" ? "dist" : "dist-firefox"),
+              : join(dirname(path), defaultOutdir(target)),
         catch: diagnostic,
       })
       yield* dev({ entry: path, outdir: dir, headless, json, target }).pipe(
