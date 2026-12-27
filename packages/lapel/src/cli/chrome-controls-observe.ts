@@ -194,9 +194,17 @@ function inspect(this: Element, control: Control, point: Point | null, other?: E
       // so only allow hits within that text's painted bounds.
       let slottedText = false
       const throughSlot = (target: Element, hit: Element) => {
-        for (const slot of target.querySelectorAll("slot")) {
+        // A forwarding slot may override pointer-events on the inner slot.
+        // Follow the chain to the slot whose style the text inherits.
+        const slots = new Set(target.querySelectorAll("slot"))
+        for (const slot of slots) {
           if (!(slot instanceof HTMLSlotElement)) continue
-          for (const node of slot.assignedNodes({ flatten: true })) {
+          const assigned = slot.assignedNodes()
+          for (const node of assigned.length ? assigned : slot.childNodes) {
+            if (node instanceof HTMLSlotElement && node.getRootNode() instanceof ShadowRoot) {
+              slots.add(node)
+              continue
+            }
             if (node.contains(hit)) return true
             if (node instanceof Text && hit === node.parentElement) {
               // A non-interactive slot lets the pointer fall through to the
