@@ -17,6 +17,6 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["packages", "examples", "tests", "scripts"],
+  "include": ["packages", "examples", "tests", "scripts", "site"],
   "exclude": ["**/dist", "**/dist-firefox", "**/dist-safari", "**/.lapel", "**/node_modules"]
 }

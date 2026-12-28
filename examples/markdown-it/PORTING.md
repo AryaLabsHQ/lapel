@@ -1,6 +1,6 @@
 # Port a WXT extension to Lapel
 
-Use Markdown It to follow one user action from the toolbar to the page and back. This example builds for Chrome, desktop Firefox and Safari on macOS from the same Manifest V3 declarations. It reimplements the behavior of [Saatvik Arya’s Markdown It 1.1.0](https://github.com/aryasaatvik/markdown-it/tree/02f650276457c9bdb1d5897b01fd8905acdf2e6e/apps/extension) with a new interface and icons. You can build it without that repository.
+Use Markdown It to follow one user action from the toolbar to the page and back. This example builds for Chrome, desktop Firefox and Safari on macOS from the same Manifest V3 declarations. It reimplements the behavior of Markdown It 1.1.0 with a new interface and icons. You can build it without that repository.
 
 ## Quickstart
 

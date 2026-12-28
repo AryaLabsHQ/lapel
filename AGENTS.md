@@ -5,5 +5,5 @@
 - Use the Bun version in `.bun-version` and install with `bun install --frozen-lockfile`. Run `bun run check` and `bun run test:browser` before landing a change. Use isolated profiles and fixture pages. Never send test keystrokes to the user's desktop.
 - Keep declaration/setup synchronous, charge permissions to reachable bindings, and validate both ends of messaging. Never retry an ambiguous side effect.
 - Use conventional commit messages and PR titles. Codex reviews PRs when available. Include behavioral tests for public contracts and browser proof for lifecycle changes.
-- Only `@lapeljs/core` is published to npm. Keep the repository, workspace root and examples private. Add user-facing release notes under `.tegami/` for package changes. Tegami owns the changelog and publish lock. See [Releases](docs/releases.md).
+- Only `@lapeljs/core` is published to npm. Never change repository visibility without explicit permission. Keep the workspace root and examples private on npm. Add user-facing release notes under `.tegami/` for package changes. Tegami owns the changelog and publish lock. See [Releases](docs/releases.md).
 - Stay on `0.x`. Moving to version 1 or higher requires Saatvik’s explicit approval.

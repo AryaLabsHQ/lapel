@@ -1,21 +1,27 @@
 # Diagnose an extension edit
 
-Run these commands in a trusted extension project. The examples below use [Markdown It](../examples/markdown-it), with Bun dependencies installed from the repository root and [Chrome for Testing](tooling.md#develop-in-an-isolated-browser) installed locally. The same commands work in a separate project created with `bun lapel create`. Use IDs and layers from that project's inspection report.
+The [Lapel skill](../skills/lapel/SKILL.md) gives an agent the short version of this workflow. Use the CLI installed in the extension project. Check `bun lapel --help` for commands available in that version. If you're starting from scratch, [choose a starter](starters.md).
+
+The examples below run from [Markdown It](../examples/markdown-it) after installing dependencies at the repository root. For your own project, work from the directory containing `extension.ts` and use the IDs and layers in your inspection report. Planning imports project modules and test registrations with your process privileges. Only run it on trusted source.
 
 ## Find a command and its dependencies
 
 ```sh
 bun lapel api --json
 bun lapel api Browser.ContentScript --json
+bun lapel doctor --json
 bun lapel inspect --json
+bun lapel explain Panel/CopyPage --json
 bun lapel inspect --id Panel/CopyPage --json
 ```
 
-The API catalog works without an extension. Look up the exact `symbol` to see its source file, TypeScript signature, an example, supported hosts, permission costs, common errors and applicable test helpers. Long inferred return types are omitted. The repository checks signatures and examples against the installed TypeScript compiler and public exports.
+1. **Check the installed API.** Read `version`, `effectVersion` and `symbols[].symbol` from the catalog. Look up an exact symbol for its module, signature, example, supported hosts, permissions, common errors and test helpers. Long inferred return types are omitted. The catalog works without an extension.
+2. **Check the environment.** [Doctor](doctor.md) checks static prerequisites. Read `checks` and `capabilities` for the requested operation. Required checks can pass even when native input is unavailable.
+3. **Choose a resource.** Full inspection gives the target manifest, permission reasons, reachable `nodes[].id` values and applicable tests. Keep the target consistent across subsequent commands. Compare the [browser support matrix](capabilities.md) if the feature differs by browser.
+4. **Follow a call.** In the [explanation](explain.md) for `Panel/CopyPage`, start at `definition` and `uiHandlers`. Follow `bindings` to the action that reads the page. Under `persistence`, find the write to `Storage/lastClip/write` through `Binding/CopyAndSave`. Check `unknowns` against the source. The report describes potential calls. Use a [trace](trace.md) to see which ran.
+5. **Check callers.** In a focused inspection, follow `uses` for direct dependencies, `dependencies` for the full chain and `consumers` for callers. Missing source or schema names mean Lapel could not identify them uniquely. Choose tests by the registered resource and layer, then check the execution receipts.
 
-Inspection evaluates the extension plan and reads `lapel.tests.ts` if present. Keep module initialization and declarations free of side effects. They run with local process privileges. Full inspection gives the manifest, permission reasons, reachable nodes and available tests. Use `nodes[].id` for a focused report. Follow `uses` for direct calls, `dependencies` for indirect calls and `consumers` for callers. Missing source or schema names mean Lapel could not identify them uniquely. Test registration shows which checks an author associated with the resource. Only an execution receipt says what ran.
-
-Use `bun lapel inspect --target firefox --json` and `bun lapel check --target firefox --changed --json` to review the [Firefox build](tooling.md#choose-a-browser) of Markdown It. Read the menu permission as `menus` on Firefox and `contextMenus` on Chrome. A registered Chrome test gives no evidence about an installed Firefox extension.
+For Firefox, run `bun lapel inspect --target firefox --json` and `bun lapel check --target firefox --changed --json`. Expect the menu permission to be `menus` on Firefox and `contextMenus` on Chrome.
 
 For [Safari](tooling.md#build-for-safari-on-macos), use `--target safari` with `inspect` and `check`. Inspect `omissions` for optional bindings and `nodes[].uses[].requiresUserGesture` for content clipboard writes. A content script can copy during a user gesture even when the manifest omits `clipboardWrite`.
 
@@ -25,10 +31,12 @@ From the [reading guide example](chrome.md), compare the declared grants with th
 
 ```sh
 bun lapel api Chrome.Worker --json
+bun lapel api Chrome.Worker.action --json
 bun lapel api Chrome.ContentScript --json
 bun lapel inspect --target chrome --json
 bun lapel inspect --target chrome --id Panel/Refresh --json
 bun lapel inspect --target chrome --id Visits/Status --json
+bun lapel explain Visits/Seen --target chrome --json
 bun lapel inspect --target chrome --id Visits/Route --json
 ```
 
@@ -36,11 +44,12 @@ In the full report, compare the worker’s `permissionReasons` and `hostPermissi
 
 - `Panel/Refresh` uses `Visits/Status` through `worker-rpc`. Follow `dependencies` to `StorageRecord/History/read` and its local key.
 - On `Visits/Status`, `from` lists allowed resources. `callers` identifies the command that uses the action. Neither field establishes that a particular request passed the worker’s authorization check.
+- `Visits/Seen` uses [`Chrome.Worker.action`](chrome.md#bind-an-effect-service) to select a handler from the worker’s `VisitLog` service. Check which callers the action allows before changing the service method.
 - `Visits/Route` listens to `webNavigation.onHistoryStateUpdated` and uses `Reader/Refresh` through `script-rpc`. The reader’s startup bindings appear under `Reader/start`.
 
 ## Edit with one browser
 
-Start a disposable browser and leave the process running. Chrome and Firefox accept `--headless` to run without a window.
+Install [Chrome for Testing](tooling.md#develop-in-an-isolated-browser), then start a disposable browser and leave the process running. Chrome and Firefox accept `--headless` to run without a window.
 
 ```sh
 bun lapel dev --json
@@ -61,7 +70,7 @@ Use `--target firefox` throughout for a [Firefox session](dev.md#develop-in-desk
 
 For [Safari development](dev.md#safari), use `--target safari` throughout. In Markdown It, run `bun lapel test --target safari --id Panel/OpenShortcuts --layer play --json` to check the settings fallback. Verify that `session.loaded` matches the current revision after each reload. Stop dev before a clean verification. A successful Safari installation does not establish toolbar, shortcut, menu or clipboard behavior. Keep blocked scenarios visible in the report.
 
-Each command except `api` also accepts an entry path, for example `bun lapel check examples/markdown-it/extension.ts --changed --json` from the repository root. Select the same entry for the [development session](dev.md). Use Ctrl+C to stop it.
+For a different working directory, pass the entry path. From the repository root, run `bun lapel check examples/markdown-it/extension.ts --changed --json` or `bun lapel explain Panel/CopyPage examples/markdown-it/extension.ts --json`. Select the same entry for the [development session](dev.md). Use Ctrl+C to stop it.
 
 ### Read the change report
 
@@ -113,10 +122,23 @@ With `--json`, read one JSON object from stdout, or one object per line for the 
 
 Keep secrets out of declared names, source filenames and manifest metadata. Inspection includes public extension metadata. The machine reports omit project console output and exception causes. For details available only on the local machine, run `bun lapel inspect` without JSON.
 
-Use [verification](verification.md) to compare with a pinned Git base. Review the affected registrations and required browser observations first. Run the changed cases, then verify the complete production package.
+## Verify an edit
+
+Use [smart verification](verification.md) to select cases for an edit. The default base is `HEAD`. To include committed work, pass a local ref that precedes the change. Preview the selection before running it.
 
 ```sh
-bun lapel verify --changed --base origin/main --plan --json
-bun lapel verify --changed --base origin/main --json
-bun lapel verify --clean --json
+bun lapel verify --smart --base HEAD --plan --json
+bun lapel verify --smart --base HEAD --json
 ```
+
+Check `selection.scope` and `selection.reason`. A permission change or an unavailable base can select the full suite. Use `--changed --base <ref>` instead of `--smart` when you require a comparison against a particular Git base.
+
+Read `status`, `revision` and `stale` before interpreting `evidenceSummary`. A plan can return `ok: true` without running a case. Compare `required` with `evidence`, inspect `receipts` for the actual inputs and outcomes, and report `unverified` separately. For a failure, check [Chrome extension errors](browser-errors.md) and [diagnostics](diagnostics.md) before using the suggested rerun. Reuse the same reviewed runner and fixture inputs.
+
+For installed Chrome scenarios with Docker, use `bun lapel verify --offline --clean --json`. This selects a single target. Do not combine `--offline` and `--all`.
+
+For a multi-browser release, run `bun lapel verify --all --clean --json` on [prepared runners](verification.md#verify-on-prepared-runners). Read each browser's result in `results`. Report blocked interactions even when the package installed successfully.
+
+## Match a ZIP to its verification
+
+Run `bun lapel zip` with the same entry and target. Use the exact path printed after `Packaged`. The default is `dist-<digest>.zip` for Chrome. Compare its full SHA-256 with `artifact.sha256` from the successful report for that browser. For example, run `shasum -a 256 <path>` on macOS. Stop if the digest differs or the report is stale. A 12-character filename suffix alone cannot establish a match.

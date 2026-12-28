@@ -17,7 +17,7 @@ const outdir = join(root, "dist")
 const id = "Panel/CopyPage"
 const cases = join(root, "test/Panel.cases.ts")
 const catalog = join(root, "lapel.tests.ts")
-// Like Birdfeed, the popup bundles an @import while an automatic content
+// The popup bundles an @import while an automatic content
 // script imports the same CSS as text for its shadow root.
 const shared = join(root, "overlay.css")
 const popup = join(root, "src/Panel.css")
