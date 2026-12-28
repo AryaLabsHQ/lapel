@@ -1,5 +1,6 @@
 ---
 import "./studio.css"
+import { description, origin, software, tagline } from "../identity.ts"
 import { initialTransform, landscape, portrait } from "./projection.js"
 import Stickers from "./Stickers.astro"
 
@@ -15,9 +16,28 @@ const links = [
   ["API", "/api"],
   ["Test", "/docs/browser-tests"],
 ]
-const title = "Lapel — Build browser extensions with Bun and Effect"
-const description =
-  "Build a browser extension with Bun and Effect. Use Lapel to generate a manifest and test the extension in Chrome, Firefox or Safari."
+const title = `${software.name} — ${tagline}`
+const url = `${origin}/`
+const image = `${origin}/og/index.png`
+// The custom homepage bypasses Blume's article layout. Match its site identity.
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebSite", "@id": `${origin}#website`, name: software.name, url: origin },
+    {
+      "@type": "WebPage",
+      "@id": `${url}#page`,
+      name: title,
+      description,
+      url,
+      image,
+      inLanguage: "en",
+      isPartOf: { "@id": `${origin}#website` },
+      mainEntity: { "@id": `${origin}#software` },
+    },
+    { "@type": "SoftwareApplication", "@id": `${origin}#software`, ...software, description, url },
+  ],
+}
 ---
 <!doctype html>
 <html lang="en">
@@ -26,16 +46,25 @@ const description =
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
+    <meta property="og:site_name" content={software.name} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://lapel.arya.sh/" />
-    <meta property="og:image" content="https://lapel.arya.sh/og/index.png" />
+    <meta property="og:url" content={url} />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={title} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
-    <meta name="twitter:image" content="https://lapel.arya.sh/og/index.png" />
-    <link rel="canonical" href="https://lapel.arya.sh/" />
+    <meta name="twitter:image" content={image} />
+    <meta name="twitter:image:alt" content={title} />
+    <script type="application/ld+json" is:inline set:html={JSON.stringify(structuredData).replaceAll("<", "\\u003c")} />
+    <link rel="alternate" type="text/markdown" href="/index.md" />
+    <link rel="describedby" type="application/json" href="/agent-readability.json" />
+    <link rel="describedby" type="text/plain" href="/llms.txt" />
+    <link rel="canonical" href={url} />
     <link rel="icon" href="/lapel.svg" />
   </head>
   <body>

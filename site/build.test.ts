@@ -6,7 +6,7 @@ import { build, write } from "./build.ts"
 import { descriptions } from "./descriptions.ts"
 import { resolveLinks, validate } from "./guides.ts"
 import { catalog, type Page, root } from "./reference.ts"
-import { verify } from "./verify.ts"
+import { verify, verifyHead } from "./verify.ts"
 
 const { pages: published, files } = build()
 
@@ -147,6 +147,21 @@ test("cleanup removes only files recorded by an earlier generation", async () =>
   } finally {
     rmSync(site, { recursive: true })
   }
+})
+
+test("PageGraph checks the homepage and generated pages before deployment", () => {
+  const url = "https://lapel.test/"
+  const head = `<title>Lapel</title><meta name="description" content="Build browser extensions.">
+    <link rel="canonical" href="${url}">`
+  const product = `<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Lapel"}</script>`
+  expect(verifyHead(url, head + product)).toEqual([])
+  expect(verifyHead(url, head)).toContain(`${url}: Missing valid SoftwareApplication data`)
+  const docs = `${url}docs`
+  expect(verifyHead(docs, head.replace(url, docs))).toEqual([])
+  expect(verifyHead(docs, `${head}<meta name="robots" content="noindex, follow">`)).toEqual([
+    `${docs}: Expected canonical URL ${docs}`,
+    `${docs}: Page blocks indexing`,
+  ])
 })
 
 test("the verifier reports each kind of damage to a finished site", () => {

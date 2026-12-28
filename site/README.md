@@ -42,6 +42,10 @@ bun run --cwd site wrangler dev --local
 
 The checks compare the rendered pages with the sources, follow local links and fragments, and verify the machine-readable files. The static Worker serves `site/dist` at the domain root. Test an unknown path for a 404 and a trailing slash for a redirect to the canonical page.
 
+PageGraph checks the rendered HTML during `docs:validate`, including the custom homepage. Blume generates the sitemap, social cards and article metadata. The homepage shares the [site identity](identity.ts) and supplies its own structured data.
+
+After deploying, run `bun run --cwd site audit:live` to check how the public site serves the homepage, guides, API and CLI. This makes HTTP requests to production, so it runs separately from the local checks.
+
 Start at `/llms.txt` for a guide index. Append `.md` to a page path for Markdown, or use `/llms-full.txt` for the complete text. The versioned symbol catalog is at `/api.json`.
 
 The sample [popup](public/tempo-popup.png) and [article](public/tempo-essay.png) come from a single Tempo run on Chrome 161.0.8219.4. Both ReadEssay and ChangePace passed on development build `22203c6416a05e64725d1c982a5f0761af3df8be73561a9c47fba98dc4eb3ff2`. To refresh them, run `bun lapel verify --offline --artifacts .lapel/site --capture-failures --json` from a complete starter with a fresh artifact directory. Check both image hashes against the receipt and update the browser version and digest together.

@@ -1,4 +1,5 @@
 import { join, posix } from "node:path"
+import { inspectHtml } from "pagegraph"
 import { build } from "./build.ts"
 import type { Page } from "./reference.ts"
 
@@ -15,6 +16,20 @@ const machineFiles = [
 
 const localPath =
   /file:\/\/\/|(?:\/Users|\/home|[A-Z]:\\Users)[/\\][\w.-]+|\/(?:private\/tmp|var\/folders)\//
+
+export function verifyHead(url: string, html: string) {
+  const { issues, canonical, robots, jsonLd } = inspectHtml(url, 200, html)
+  const problems = [...issues]
+  if (canonical !== url) problems.push(`Expected canonical URL ${url}`)
+  if (/\b(noindex|none)\b/i.test(robots ?? "")) problems.push("Page blocks indexing")
+  if (
+    new URL(url).pathname === "/" &&
+    !jsonLd.some((node) => node.type === "SoftwareApplication" && node.valid)
+  ) {
+    problems.push("Missing valid SoftwareApplication data")
+  }
+  return problems.map((problem) => `${url}: ${problem}`)
+}
 
 /** Check Blume's output, keyed by absolute URL path, against the generated pages. */
 export function verify(
@@ -153,6 +168,10 @@ if (import.meta.main) {
   if (!site) throw new Error("Set deployment.site in blume.config.ts")
   const generated = build()
   const problems = verify(dist, generated, site)
+  for (const route of ["/", ...generated.pages.map((page) => page.path)]) {
+    const html = dist.get(posix.join(route, "index.html"))
+    if (html) problems.push(...verifyHead(site + route, html))
+  }
   if (problems.length > 0) {
     console.error(problems.join("\n"))
     console.error(`\n${problems.length} problems in site/dist`)

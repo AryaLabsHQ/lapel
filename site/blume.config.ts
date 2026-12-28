@@ -1,12 +1,12 @@
 import { defineConfig } from "blume"
 import { orama } from "blume/search"
 import { filesystem } from "blume/sources"
+import { description, origin, software, tagline } from "./identity.ts"
 
 export default defineConfig({
-  title: "Lapel",
-  description:
-    "Build and test browser extensions for Chrome, Firefox and Safari with Bun and Effect.",
-  deployment: { site: "https://lapel.arya.sh" },
+  title: software.name,
+  description,
+  deployment: { site: origin },
   logo: { image: "/lapel.svg", text: "Lapel", href: "/" },
   content: { sources: [filesystem({ root: "content" })] },
   navigation: {
@@ -30,12 +30,7 @@ export default defineConfig({
     radius: "sm",
   },
   seo: {
-    og: { titles: { "/": "Build browser extensions with Bun and Effect" } },
-    software: {
-      name: "Lapel",
-      applicationCategory: "DeveloperApplication",
-      license: "MIT",
-      sameAs: ["https://www.npmjs.com/package/@lapeljs/core"],
-    },
+    og: { titles: { "/": tagline } },
+    software,
   },
 })
