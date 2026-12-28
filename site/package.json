@@ -17,9 +17,9 @@
     "three": "0.188.0"
   },
   "devDependencies": {
-    "astro": "7.3.8",
+    "astro": "7.4.7",
     "pagegraph": "0.23.1",
-    "vite": "8.3.4",
+    "vite": "8.3.7",
     "wrangler": "4.127.1"
   }
 }
