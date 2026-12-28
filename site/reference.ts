@@ -11,6 +11,7 @@ export function catalog() {
 
 export type Page = {
   path: string
+  source?: string
   title: string
   markdown: string
   section: string

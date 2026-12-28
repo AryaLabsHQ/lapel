@@ -3,7 +3,16 @@ import { dirname, join, normalize } from "node:path"
 import { type Page, root } from "./reference.ts"
 
 const chapters = {
-  "Get started": ["tooling", "starters", "capabilities", "doctor", "dev", "agent", "explain"],
+  "Get started": [
+    "starters",
+    "tooling",
+    "porting",
+    "capabilities",
+    "doctor",
+    "dev",
+    "agent",
+    "explain",
+  ],
   Build: ["runtime", "chrome", "panel-state", "persistent-state"],
   Test: [
     "browser-tests",
@@ -29,10 +38,11 @@ export function guides(): Page[] {
     if (!known.has(name)) sections.push({ name, section: "More guides" })
   }
   return sections.map(({ name, section }) => {
-    const markdown = readFileSync(join(root, "docs", `${name}.md`), "utf8")
+    const source = name === "porting" ? "examples/markdown-it/PORTING.md" : `docs/${name}.md`
+    const markdown = readFileSync(join(root, source), "utf8")
     const title = /^# (.+)$/m.exec(markdown)?.[1]
-    if (!title) throw new Error(`Missing title in docs/${name}.md`)
-    return { path: `/docs/${name}/`, title, section, markdown }
+    if (!title) throw new Error(`Missing title in ${source}`)
+    return { path: `/docs/${name}/`, title, section, markdown, source }
   })
 }
 
@@ -79,8 +89,12 @@ export function render(page: Page) {
         const href = link.getAttribute("href") ?? ""
         if (/^(?:https?:\/\/|#|\/)/.test(href)) return
         const [file, hash] = href.split("#")
-        const parent = dirname(page.path.slice(1, -1))
+        const parent = dirname(page.source ?? page.path.slice(1, -1))
         const source = normalize(join(parent, file ?? ""))
+        if (source === "examples/markdown-it/PORTING.md") {
+          link.setAttribute("href", `/docs/porting/${hash ? `#${hash}` : ""}`)
+          return
+        }
         if (source.startsWith("docs/") && source.endsWith(".md")) {
           link.setAttribute("href", `/${source.slice(0, -3)}/${hash ? `#${hash}` : ""}`)
           return

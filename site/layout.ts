@@ -98,7 +98,7 @@ export function home() {
       <div>
         <h1>Build browser extensions <span>with Effect.</span></h1>
         <p>Define typed actions in TypeScript. Lapel builds the manifest and scripts for Chrome, Firefox and Safari, then helps you test the packaged extension.</p>
-        <div class="actions"><a class="primary" href="/docs/tooling/">Get started</a><a href="#tempo">Try Tempo ↓</a></div>
+        <div class="actions"><a class="primary" href="/docs/starters/">Get started</a><a href="#tempo">Try Tempo ↓</a></div>
       </div>
       <figure>
         <img width="324" height="285" src="/tempo-popup.png" alt="Tempo in Chrome with 300 words per minute selected and a three-minute estimate for 900 words.">

@@ -12,6 +12,8 @@ test("every guide, CLI option and API example is available without client-side r
     expect(files.get(name)).toBe(markdown)
     expect(files.get(`${path}index.html`)).toContain("<article>")
   }
+  expect(files.get("/docs/porting/index.html")).toContain('href="/docs/runtime/"')
+  expect(files.get("/docs/porting/index.html")).toContain("examples/markdown-it/extension.ts")
   const api = catalog()
   expect(files.get("/api.json")).toEqual(JSON.stringify(api, null, 2))
   for (const symbol of api.symbols) {
