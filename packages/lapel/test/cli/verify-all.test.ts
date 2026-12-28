@@ -56,5 +56,7 @@ test("an invalid target declaration has no assumed browser", () => {
   )
   const invalid = report(temp.path)
   expect(invalid.code).toBe("LAPEL_TARGET")
+  expect(invalid.failureId).toMatch(/^verify-[a-f0-9]+$/)
+  expect(invalid.rerun).toBe("bun lapel verify --all --clean --plan --json")
   expect(invalid).not.toHaveProperty("target")
 })

@@ -141,5 +141,5 @@ export function sources(plan: Plan, entry: string) {
         : {}),
     }
   }
-  return { root, metadata, entries }
+  return { root, metadata, entries, owners, locations }
 }
