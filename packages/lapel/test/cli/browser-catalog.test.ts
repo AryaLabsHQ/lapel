@@ -183,7 +183,7 @@ test("hung cases and a crashed browser child leave time for an independent resul
     "dispose",
   ])
   expect(JSON.stringify(result)).not.toContain("PRIVATE")
-}, 25_000)
+})
 
 test("an expired runner budget never starts another browser or dispatches a step", async () => {
   using p = project("yield* keyboard.press(target)")

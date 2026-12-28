@@ -135,7 +135,7 @@ test("a Git inventory only accepts an immutable matching target graph, including
   expect(unknown.base?.graph).toBe("unknown")
   expect(unknown.permissions.removed).toBeNull()
   expect(unknown.resources).toBeNull()
-}, 15_000)
+})
 
 test("binding edits select callers and popup scenarios, command-specific edits expose missing proof", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "changed-"))

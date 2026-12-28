@@ -197,7 +197,7 @@ test("a child-only snapshot mismatch retries after the temporary file disappears
   )
   expect(events).toEqual(["building", "failed", "building"])
   expect(launched).toBe(true)
-}, 8000)
+})
 
 test.each(["restored", "missing", "unrelated error"])(
   "only a missing module gets one delayed compile retry (%s)",
@@ -279,5 +279,4 @@ test.each(["restored", "missing", "unrelated error"])(
       await Effect.runPromise(Fiber.interrupt(fiber))
     }
   },
-  8000,
 )

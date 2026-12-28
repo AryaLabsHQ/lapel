@@ -87,7 +87,7 @@ test("api reports the installed versions, examples and public test tools", () =>
   expect(menu.description).toContain("choose the menu item")
   expect(api("Browser.closePopup")).toMatchObject({ hosts: ["popup"], permissions: [] })
   expect(run(["api", "not-a-symbol"], 1)).toMatchObject({ code: "UnknownSymbol", expected: names })
-}, 20000)
+})
 
 test("api connects Chrome entry points to their permissions, hosts and local test layer", () => {
   expect(run(["api", "Chrome.Worker"])).toMatchObject({
@@ -508,7 +508,7 @@ test("installed TypeScript signatures and examples agree with the public API", a
     return
   }
   expect(generated).toEqual(signatures)
-}, 20000)
+})
 
 test("api symbols resolve against public module exports", async () => {
   const catalog = api()
@@ -617,7 +617,7 @@ test("Markdown It reports the real popup command, action schemas and incoming me
   )
   expect(JSON.stringify(selection.dependencies)).not.toContain("StartPicker.uses")
   expect(JSON.stringify(selection.dependencies)).toContain("CopySelection.uses.publish.uses.copy")
-}, 20000)
+})
 
 test("a planned shortcut reaches the content action with relative paths and its injection costs", () => {
   const selected = run(["inspect", entry, "--id", "mark-page"])
@@ -642,7 +642,7 @@ test("a planned shortcut reaches the content action with relative paths and its 
   expect(invalid).toMatchObject({ code: "UnknownResource", phase: "inspect" })
   expect(invalid.expected).toContain("Page/Mark")
   expect(JSON.stringify(invalid)).not.toContain("secret-that-must-not-be-reflected")
-}, 20000)
+})
 
 const popup = {
   id: "Panel",

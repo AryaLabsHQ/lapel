@@ -153,7 +153,7 @@ test("CLI root and workspace edits select the worker and its tests on a matching
     changed: ["../../packages/shared/fixture.ts"],
     affected: { ids: ["Reader"], tests: [{ id: "Reader" }] },
   })
-}, 15_000)
+})
 
 test("revisions use portable export paths and observe redirection in the running process", () => {
   using a = mkdtempDisposableSync(join(import.meta.dir, "workspace-"))

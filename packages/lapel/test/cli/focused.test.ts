@@ -83,7 +83,7 @@ test("visual and focused checks select complete browser groups without advancing
   expect(unchangedVisual(entry)?.revision).toBe(next.revision)
   writeFileSync(join(folder.path, "bun.lock"), "other dependency graph")
   expect(unchangedVisual(entry)).toBeUndefined()
-}, 20_000)
+})
 
 test("changed automatic scripts can affect pages captured by another owner", async () => {
   using folder = mkdtempDisposableSync(join(import.meta.dir, "visual-overlap-"))
@@ -133,7 +133,7 @@ test("changed automatic scripts can affect pages captured by another owner", asy
     {},
   )
   expect(removal.plan.affected.tests).toEqual([panel])
-}, 20_000)
+})
 
 test("nested visual selection rechecks the staged workspace inputs before skipping and accepting", async () => {
   using folder = mkdtempDisposableSync(join(import.meta.dir, "visual-workspace-"))
@@ -210,7 +210,7 @@ test("nested visual selection rechecks the staged workspace inputs before skippi
   expect(uncertain.plan.affected.tests).toEqual(all)
   uncertain.accept()
   expect(unchangedVisual(entry)).toBeUndefined()
-}, 20_000)
+})
 
 test("offline checks reject ambiguous combinations before loading a project", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "args-"))
@@ -229,7 +229,7 @@ test("offline checks reject ambiguous combinations before loading a project", ()
   ]) {
     expect(invoke(temp.path, ...args)).toMatchObject({ ok: false, code: "LAPEL_ARGUMENTS" })
   }
-}, 20_000)
+})
 
 test("offline plans default to a full selection without running a container", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "plan-"))

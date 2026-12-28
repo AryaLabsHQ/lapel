@@ -93,7 +93,7 @@ test("standalone test imports cannot widen a popup edit to unrelated native trig
   expect(edit.affected.permissions).not.toContain("contextMenus")
   expect(edit.coverage.unverifiedTriggers).toEqual([])
   expect(edit.affected.tests.length).toBeGreaterThan(0)
-}, 20_000)
+})
 
 test("an imported private command stays affected when its caller owns another command", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
@@ -134,7 +134,7 @@ test("an imported private command stays affected when its caller owns another co
   expect(edit.changed).toEqual(["shared.ts"])
   expect(edit.coverage.unverifiedTriggers).toContain("private")
   expect(check().affected.ids).toEqual([])
-}, 20_000)
+})
 
 test("Bun-resolved aliases link local helpers to callers without pulling in installed packages", () => {
   using project = mkdtempDisposableSync(join(import.meta.dir, "check-"))
@@ -192,7 +192,7 @@ test("an edit to another export of a binding module reaches its importers and te
   )
   expect(check().affected.tests).toHaveLength(3)
   expect(check().affected.tests).toEqual([])
-}, 30_000)
+})
 
 test("external imports in generic TypeScript and nested styles affect the revision", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "check-"))
@@ -516,7 +516,7 @@ test("target checks use separate baselines, permissions, catalogs and dev sessio
       permissions: { added: [], removed: [] },
     })
   }
-}, 15000)
+})
 
 test("target selectors follow omitted resources and count only applicable cases in a group", () => {
   using project = mkdtempDisposableSync(join(import.meta.dir, "targets-"))
@@ -574,4 +574,4 @@ test("target selectors follow omitted resources and count only applicable cases 
     target: "firefox",
     next: expect.stringContaining("inspect --target firefox --json"),
   })
-}, 20000)
+})

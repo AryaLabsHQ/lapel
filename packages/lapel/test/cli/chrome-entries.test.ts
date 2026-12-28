@@ -228,4 +228,4 @@ test("host permissions cannot hide browser entries excluded by TypeScript", asyn
   expect(result.diagnostics).toMatchObject([
     { code: "VerifyEntryExcluded", source: "reader.ts", related: ["worker.ts"] },
   ])
-}, 20000)
+})

@@ -13,6 +13,8 @@ Run `bun run docs:dev` to preview the [site and guides](site/README.md).
 
 ## Prove the behavior
 
+Run a single file with `bun run test:unit packages/lapel/test/cli/cli.test.ts`. This uses the same 60-second limit per test as `bun run check`. Some CLI cases build several extensions in separate processes. Keep deadlines for the behavior under test, such as worker shutdown, inside the test.
+
 Put a small regression case beside the contract it exercises. For public TypeScript changes, include an example that should typecheck and a negative example. Keep browser code free of Bun and filesystem imports. Explain new permissions through the binding that requires them.
 
 Install the pinned browser with `bunx playwright install chromium` and run `bun run test:browser`. Use isolated profiles and fixture pages. For interaction or lifecycle changes, also run the relevant `test:runtime`, `test:installed` or `test:dev` script. The [Check workflow](.github/workflows/check.yml) supplies a disposable Linux display for native input. Never send test shortcuts to your desktop. See [browser support](docs/capabilities.md) for the limits of each target.
