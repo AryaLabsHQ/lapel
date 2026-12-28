@@ -10,10 +10,11 @@
   "scripts": {
     "test:dev": "bun packages/lapel/test/cli/dev/browser.ts && bun packages/lapel/test/cli/dev/replan.browser.ts && bun packages/lapel/test/cli/browser.ts && bun packages/lapel/test/cli/tests-browser.ts && bun packages/lapel/test/cli/browser-errors.browser.ts && bun packages/lapel/test/cli/trace-browser.ts && bun packages/lapel/test/cli/verify-browser.ts && bun tests/benchmark.ts 1",
     "bench:agent": "bun tests/benchmark.ts",
-    "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun run lint && bun run test",
-    "lint": "biome check .",
-    "format": "biome check --write .",
+    "typecheck": "effect-tsgo tsrs@7.1.0 --noEmit",
+    "check": "bun run typecheck && bun run lint && bun run format:check && bun run test",
+    "lint": "bun lint --max-warnings=0",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
     "test:unit": "bun test --timeout 60000",
     "test": "bun run test:unit packages examples/markdown-it/test tests/release-guard.test.ts tests/package.test.ts site",
     "docs:dev": "bun run --cwd site dev",
@@ -30,7 +31,7 @@
     "tegami": "bun scripts/tegami.mts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.12",
+    "@effect/tsgo": "0.80.0",
     "@lapeljs/core": "workspace:*",
     "@types/bun": "1.5.0",
     "@types/chrome": "0.3.10",

@@ -150,6 +150,7 @@ export function dev(
         }
       }
       const revision = () => readSource()?.revision ?? null
+      // eslint-disable-next-line prefer-const -- Status requests can arrive before the browser opens.
       let session: DevSession | undefined
       const status = () => {
         const current = revision()

@@ -141,7 +141,7 @@ export function mountBinding(id: string) {
         Effect.gen(function* () {
           yield* setup(session)
           session.ready()
-          yield* Effect.never
+          return yield* Effect.never
         }),
       ),
   })

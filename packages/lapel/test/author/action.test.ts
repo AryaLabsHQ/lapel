@@ -14,9 +14,7 @@ test("a void action accepts null and discards the handler's return value", async
   const Mark = Page.action(
     "Mark",
     {},
-    Effect.gen(function* () {
-      return () => Effect.sync(() => ++presses)
-    }),
+    Effect.succeed(() => Effect.sync(() => ++presses)),
   )
   const endpoint = Mark.endpoint([])
   expect(await Effect.runPromise(endpoint.handle({}))).toMatchObject({ _tag: "Defect" })

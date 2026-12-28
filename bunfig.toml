@@ -1,0 +1,6 @@
+[fmt]
+printWidth = 100
+semi = false
+# Standalone Effect generator fragments in Markdown aren't complete TS programs.
+embeddedLanguageFormatting = "off"
+ignorePatterns = [".tegami/**", "**/CHANGELOG.md"]

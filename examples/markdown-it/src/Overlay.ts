@@ -36,8 +36,8 @@ export const Notice = Browser.ContentUI("Notice", {
         doc.addEventListener("pointerdown", dismiss, options)
       }
       session.ready()
-      if (urgent) yield* Effect.never
-      else yield* Effect.sleep("2 seconds")
+      if (urgent) return yield* Effect.never
+      yield* Effect.sleep("2 seconds")
     }),
 })
 

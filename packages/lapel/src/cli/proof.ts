@@ -13,9 +13,7 @@ type BrowserCase = { readonly id: string; readonly name: string; readonly instal
 export interface Requirement {
   readonly id: string
   readonly required:
-    | "keyboard.press"
-    | "menu.choose"
-    | NonNullable<ReturnType<typeof installedRequirement>>
+    "keyboard.press" | "menu.choose" | NonNullable<ReturnType<typeof installedRequirement>>
   readonly installedScenario?: string
   readonly browserCases?: readonly BrowserCase[]
   readonly registrations: readonly string[]

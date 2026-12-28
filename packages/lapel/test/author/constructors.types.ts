@@ -12,9 +12,7 @@ const Page = legacyScript("Page", {
 const Read = Page.action(
   "Read",
   { success: Schema.String },
-  Effect.gen(function* () {
-    return () => Effect.succeed("selection")
-  }),
+  Effect.succeed(() => Effect.succeed("selection")),
 )
 
 const shortcut = Chrome.Command(
@@ -34,9 +32,7 @@ const contract = { payload: Schema.NumberFromString, success: Schema.String, err
 const Select = Page.action(
   "Select",
   contract,
-  Effect.gen(function* () {
-    return (index) => Effect.succeed(index.toFixed())
-  }),
+  Effect.succeed((index) => Effect.succeed(index.toFixed())),
 )
 
 // @ts-expect-error Keyboard commands cannot provide an action payload.

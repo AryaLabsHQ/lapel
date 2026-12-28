@@ -78,8 +78,9 @@ export function legacyScript(id: string, props: ScriptLocation) {
   return Object.assign(host, { action: Action.on(host), contract: Action.contract(host) })
 }
 
-export interface ContentScriptProps<D extends Action.Definitions = Action.Definitions>
-  extends ScriptLocation {
+export interface ContentScriptProps<
+  D extends Action.Definitions = Action.Definitions,
+> extends ScriptLocation {
   readonly actions: D
 }
 

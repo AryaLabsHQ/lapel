@@ -92,7 +92,7 @@ function inspect(this: Element, control: Control, point: Point | null, other?: E
           : this.textContent === control.text,
       )
     case "expectNoText": {
-      // biome-ignore lint/performance/useDomNodeTextContent: Collapsed details must not contribute hidden text.
+      // Collapsed details must not contribute hidden text.
       const text = this instanceof HTMLElement ? this.innerText : (this.textContent ?? "")
       return test(
         !(control.ignoreCase
@@ -226,6 +226,7 @@ function inspect(this: Element, control: Control, point: Point | null, other?: E
         }
         return false
       }
+      // eslint-disable-next-line @typescript-eslint/no-this-alias -- Walk from the element to each shadow host.
       let target = this
       for (;;) {
         const owner = target.getRootNode()

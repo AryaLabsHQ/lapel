@@ -26,7 +26,7 @@ Worker.implement({
       run: ({ sender }, delta) =>
         Effect.gen(function* () {
           // @ts-expect-error Sender is supplied by Chrome and has no user-defined caller field.
-          sender.caller
+          void sender.caller
           // @ts-expect-error Handlers receive the decoded value.
           delta.toUpperCase()
           return delta + (yield* Counter)
@@ -39,9 +39,9 @@ Worker.implement({
       uses: {},
       run: (api, event) => {
         // @ts-expect-error A before-navigation event has no committed document id.
-        event.documentId
+        void event.documentId
         // @ts-expect-error Uses from another handler do not leak to this one.
-        api.sender
+        void api.sender
         return Effect.asVoid(Counter)
       },
     },

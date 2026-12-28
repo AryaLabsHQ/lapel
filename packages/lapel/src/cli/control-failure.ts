@@ -29,9 +29,8 @@ export async function controlFailure(
       return { dimensions }
     const name = `failure-${crypto.randomUUID().replaceAll("-", "")}`
     const control = { kind: "screenshot", name } as const
-    const png = await ("screenshot" in target
-      ? target.screenshot({ timeout: 1500 })
-      : chromeControl(target, control)
+    const png = await (
+      "screenshot" in target ? target.screenshot({ timeout: 1500 }) : chromeControl(target, control)
     ).catch(() => undefined)
     return { dimensions, control, png }
   }

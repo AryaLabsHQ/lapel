@@ -335,6 +335,7 @@ test("installed services fail closed without leaking step or driver values", asy
   await Effect.runPromise(record(item, steps))
   expect(steps.map((step) => step.op)).toEqual(["page.open", "storage.checkpoint"])
   const failed = await Effect.runPromise(
+    // @effect-diagnostics-next-line globalErrorInEffectFailure:off -- Exercise redaction of untyped driver failures.
     Effect.flip(runScenario(item, () => Effect.fail(new Error(secret)))),
   )
   expect(failed).toMatchObject({ operation: "page.open", reason: "DriverFailed" })
@@ -422,13 +423,13 @@ Test.scenario("Types", {
   uses,
   run: ({ popup, storage }) => {
     // @ts-expect-error content actions cannot be invoked as worker methods
-    popup.expectAction(Reader.Read, { success: undefined })
+    void popup.expectAction(Reader.Read, { success: undefined })
     // @ts-expect-error non-void payloads are required
-    popup.expectAction(Worker.Add, { success: { count: 1 } })
+    void popup.expectAction(Worker.Add, { success: { count: 1 } })
     // @ts-expect-error authors cannot substitute a wire token for an opaque checkpoint
-    storage.expectUnchanged(1)
+    void storage.expectUnchanged(1)
     // @ts-expect-error storage paths only accept string or integer segments
-    storage.expectRaw("a", [true], 1)
+    void storage.expectRaw("a", [true], 1)
     return Effect.void
   },
 })

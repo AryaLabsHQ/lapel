@@ -11,8 +11,7 @@ export { ContentScript, type ContentScriptProps } from "../chrome/script.ts"
 export type { CommandProps } from "../registration.ts"
 
 type CommandAction = (
-  | Resource<Action.Reference>
-  | (Action.Reference & { readonly owner: Resource<void> })
+  Resource<Action.Reference> | (Action.Reference & { readonly owner: Resource<void> })
 ) & {
   readonly rpc: { readonly payloadSchema: Schema.Codec<void, unknown> }
 }

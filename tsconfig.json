@@ -15,7 +15,30 @@
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "includeSuggestionsInTsc": false,
+        "ignoreEffectWarningsInTscExitCode": false,
+        "diagnosticSeverity": {
+          "experimentalApiUsage": "off",
+          "unstableApiUsage": "off"
+        },
+        "overrides": [
+          {
+            "include": ["packages/lapel/test/**/*.types.ts"],
+            "options": {
+              "diagnosticSeverity": {
+                "floatingEffect": "off",
+                "missingEffectContext": "off",
+                "missingEffectError": "off"
+              }
+            }
+          }
+        ]
+      }
+    ]
   },
   "include": ["packages", "examples", "tests", "scripts", "site"],
   "exclude": [

@@ -247,9 +247,9 @@ export function methods<const D extends Definitions>(
     }),
   )
 
-  function implement<const U extends { [K in keyof D]: Binding.Uses<"content"> }>(
-    handlers: { [K in keyof U]: K extends keyof D ? Handler<U[K], D[K]> : never },
-  ): Table {
+  function implement<const U extends { [K in keyof D]: Binding.Uses<"content"> }>(handlers: {
+    [K in keyof U]: K extends keyof D ? Handler<U[K], D[K]> : never
+  }): Table {
     const actions: Record<string, Action<unknown, unknown, unknown>> = {}
     if (Object.keys(handlers).length !== names.length)
       return new Table(host, actions, `Expected exactly these actions: ${names.join(", ")}`)

@@ -13,11 +13,10 @@ afterEach(() => {
 
 function install(items: Record<string, unknown>) {
   const local = {
-    get: mock(
-      async (keys: string[]): Promise<unknown> =>
-        Object.fromEntries(
-          keys.filter((key) => Object.hasOwn(items, key)).map((key) => [key, items[key]]),
-        ),
+    get: mock(async (keys: string[]): Promise<unknown> =>
+      Object.fromEntries(
+        keys.filter((key) => Object.hasOwn(items, key)).map((key) => [key, items[key]]),
+      ),
     ),
     set: mock(async (patch: Record<string, unknown>) => {
       Object.assign(items, patch)

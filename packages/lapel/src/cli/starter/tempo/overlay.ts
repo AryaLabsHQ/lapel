@@ -15,7 +15,7 @@ export const commands = Reader.commands(
       uses: { doc: Chrome.document, read: Preferences.Read },
       mode: "switch",
       run: ({ doc, read }) => {
-        // biome-ignore lint/performance/useDomNodeTextContent: Only count visible article text.
+        // Only count visible article text.
         const text = doc.querySelector("article")?.innerText.trim()
         if (!text) return Effect.succeed(Message.Result({ text: "No article found" }))
         const words = text.split(/\s+/).length

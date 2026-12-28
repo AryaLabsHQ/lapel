@@ -24,13 +24,13 @@ Chrome.ContentScript("NoActions", {
   world: "isolated",
 })
 // @ts-expect-error Only Page.implement may supply handlers.
-Page.Read.implement
+void Page.Read.implement
 // @ts-expect-error Public content UI declarations include uses and run.
 Chrome.ContentUI("Legacy")
 // @ts-expect-error The popup receives page references in uses.
-Chrome.client
+void Chrome.client
 // @ts-expect-error A shortcut handle belongs to a declared command.
-Chrome.shortcut
+void Chrome.shortcut
 
 const title = Binding.make("Title", {
   uses: { doc: Chrome.document },

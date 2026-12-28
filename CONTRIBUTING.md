@@ -9,6 +9,10 @@ bun run check
 bun run docs:build
 ```
 
+Run `bun run format` to apply Bun formatting. The full check runs Effect TSRS, Bun lint, a read-only format check and the tests. For a quick TypeScript-only pass, use `bun check --no-script`. It skips Effect diagnostics. The workspace keeps TypeScript for the compiler API used by the signature tests and for checking extension projects.
+
+Effect warnings fail the check. Lapel deliberately uses experimental and unstable Effect APIs, including Effect UI, so the checker skips those stability notices. Negative type fixtures in `*.types.ts` exercise missing services, mismatched errors and unconsumed Effects. They still run through the compiler with their `@ts-expect-error` assertions.
+
 Run `bun run docs:dev` to preview the [site and guides](site/README.md).
 
 ## Prove the behavior

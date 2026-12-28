@@ -497,12 +497,9 @@ test("installed TypeScript signatures and examples agree with the public API", a
   }
   if (process.env.LAPEL_UPDATE_SIGNATURES === "1") {
     const path = resolve(import.meta.dir, "../../src/cli/discovery/signatures.json")
-    const format = Bun.spawnSync(
-      [process.execPath, "run", "biome", "format", "--stdin-file-path", path],
-      {
-        stdin: Buffer.from(JSON.stringify(generated)),
-      },
-    )
+    const format = Bun.spawnSync([process.execPath, "fmt", "--stdin-filepath", path], {
+      stdin: Buffer.from(JSON.stringify(generated)),
+    })
     expect(format.exitCode, format.stderr.toString()).toBe(0)
     writeFileSync(path, format.stdout)
     return

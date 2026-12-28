@@ -171,9 +171,8 @@ export const define = <Args extends readonly unknown[], A, E, const H extends Ho
   const setup: Effect.Effect<Run, never, Bindings> = Bindings.use((access) => {
     check(access, { ...spec, id, permissions: spec.permissions ?? [], identity: setup })
     if (access.mode === "plan") {
-      return Effect.succeed(
-        (..._args: Args): Effect.Effect<A, E> =>
-          Effect.die(new Error(`Binding ${id} cannot be called while planning`)),
+      return Effect.succeed((..._args: Args): Effect.Effect<A, E> =>
+        Effect.die(new Error(`Binding ${id} cannot be called while planning`)),
       )
     }
     if (access.overrides) {

@@ -189,15 +189,15 @@ scenario("Types", {
     // @ts-expect-error an undeclared service is unavailable
     api.clipboard.expectText("text")
     // @ts-expect-error a menu cannot be pressed as a shortcut
-    api.keyboard.press(Menu)
+    void api.keyboard.press(Menu)
     // @ts-expect-error a shortcut cannot be selected from a menu
-    api.menu.choose(Shortcut, { kind: "page", selector: "body" })
+    void api.menu.choose(Shortcut, { kind: "page", selector: "body" })
     // @ts-expect-error the decoded count must be a number
-    api.storage.expect(Count, "42")
+    void api.storage.expect(Count, "42")
     // @ts-expect-error partial values must use the declared fields
-    api.storage.expectFields(Clip, { unknown: "text" })
+    void api.storage.expectFields(Clip, { unknown: "text" })
     // @ts-expect-error substring matching only supports string fields
-    api.storage.expectFields(Clip, { count: 42 }, { contains: ["count"] })
+    void api.storage.expectFields(Clip, { count: 42 }, { contains: ["count"] })
     return Effect.void
   },
 })

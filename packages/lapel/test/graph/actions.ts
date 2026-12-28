@@ -27,8 +27,7 @@ export const Bad = Page.action(
   {},
   Effect.gen(function* () {
     const store = yield* write
-    yield* store()
-    return () => Effect.void
+    return yield* store()
   }),
 )
 

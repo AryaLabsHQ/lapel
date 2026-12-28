@@ -64,7 +64,7 @@ export const sessions = Effect.gen(function* () {
       Effect.gen(function* () {
         session.ready()
         yield* Effect.yieldNow
-        yield* publish()
+        return yield* publish()
       }),
   })
   const { notify } = yield* resolve({ notify: notice.start }, "content")
@@ -107,7 +107,7 @@ export const cancellation = Effect.gen(function* () {
     run: (_, session) =>
       Effect.gen(function* () {
         yield* Deferred.succeed(Deferred.isDoneUnsafe(first) ? second : first, session)
-        yield* Effect.never
+        return yield* Effect.never
       }),
   })
   const { start } = yield* resolve({ start: picker.start }, "content")

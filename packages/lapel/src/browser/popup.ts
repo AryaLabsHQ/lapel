@@ -26,7 +26,7 @@ export function installPopup(
       tab,
     })
     yield* mount(root)
-    yield* Effect.never
+    return yield* Effect.never
   })
   const fiber = Effect.runFork(
     (globalThis.__LAPEL_TRACE__?.popup(run) ?? run).pipe(

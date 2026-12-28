@@ -148,8 +148,7 @@ export async function openBrowser(
     // Installed-only cases load both packages in their own isolated profile.
     // Never run their worker in the shared profile just to read Chrome's version.
     let installed:
-      | { id: string; errors: Awaited<ReturnType<typeof observeChromeErrors>> }
-      | undefined
+      { id: string; errors: Awaited<ReturnType<typeof observeChromeErrors>> } | undefined
     if (usesSharedProfile(selected)) {
       const errors = await observeChromeErrors(profile)
       const session = await browser.newBrowserCDPSession()
