@@ -81,10 +81,25 @@
     "signature": "BrowserTest.Clipboard: \"clipboard\"",
     "methods": ["clipboard.expectText(text: string, options?: Match)"]
   },
+  "BrowserTest.Clock": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Clock: \"clock\"",
+    "methods": ["clock.advance(duration: Input)", "clock.pause()", "clock.resume()"]
+  },
   "BrowserTest.Extension": {
     "source": "src/testing/browser.ts",
     "signature": "BrowserTest.Extension: \"extension\"",
     "methods": ["extension.expectSameId()", "extension.installPrevious()", "extension.upgrade()"]
+  },
+  "BrowserTest.Faults": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Faults: \"fault\"",
+    "methods": [
+      "faults.dropNextReply(method: Method)",
+      "faults.holdNextReply(method: Method)",
+      "faults.refuseNextWrite(target: string | Store)",
+      "faults.storageUnavailable()"
+    ]
   },
   "BrowserTest.Keyboard": {
     "source": "src/testing/browser.ts",
@@ -102,7 +117,9 @@
     "source": "src/testing/browser.ts",
     "signature": "BrowserTest.Network: \"fixture\"",
     "methods": [
+      "network.disconnect()",
       "network.expectPending(route: { readonly method: \"DELETE\" | \"GET\" | \"PATCH\" | \"POST\" | \"PUT\"; readonly url: string; })",
+      "network.reconnect()",
       "network.service(route: { readonly url: string; readonly json: Schema.Json; readonly status?: number; readonly unavailable?: never; readonly method: \"DELETE\" | \"GET\" | \"PATCH\" | \"POST\" | \"PUT\"; readonly stall?: never; } | { readonly url: string; readonly unavailable: true; readonly status?: never; readonly json?: never; readonly method: \"DELETE\" | \"GET\" | \"PATCH\" | \"POST\" | \"PUT\"; readonly stall?: never; } | { readonly method: \"DELETE\" | \"GET\" | \"PATCH\" | \"POST\" | \"PUT\"; readonly url: string; readonly stall: true; readonly status?: never; readonly json?: never; readonly unavailable?: never; })"
     ]
   },
@@ -218,6 +235,8 @@
     "signature": "BrowserTest.Storage: \"storage\"",
     "methods": [
       "storage.checkpoint(keys: readonly string[])",
+      "storage.corrupt(store: Store)",
+      "storage.corrupt<K extends string>(store: StoredRecord<K>, field: NoInfer<K>)",
       "storage.expect<A>(store: Resource<{ key: string; version: number; }> & { read: Effect.Effect<() => Effect.Effect<A, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\" | \"worker\", () => Effect.Effect<A, Browser.StorageError, never>, () => Effect.Effect<A, Browser.StorageError, never>>; write: Effect.Effect<(input: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"popup\" | \"worker\", (input: A) => Effect.Effect<void, Browser.StorageError, never>, (input: A) => Effect.Effect<void, Browser.StorageError, never>>; [storageCodec]: { key: string; version: number; encode: (input: A) => Effect.Effect<{ version: number; value: Schema.Json; }, Browser.StorageError, never>; decode: (raw: unknown) => Effect.Effect<A, Browser.StorageError, never>; }; }, expected: NoInfer<A>)",
       "storage.expectAbsent(key: string)",
       "storage.expectAll(values: Schema.JsonObject)",
@@ -241,7 +260,7 @@
   },
   "BrowserTest.scenario": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.scenario<const U extends Readonly<Record<string, \"background\" | \"clipboard\" | \"extension\" | \"fixture\" | \"keyboard\" | \"menu\" | \"page\" | \"popup\" | \"storage\">>>(name: string, spec: ScenarioTarget & { readonly source?: string; readonly uses: U; readonly run: (api: Resolved<U>) => Effect.Effect<unknown, unknown, Scope>; }): BrowserScenario"
+    "signature": "BrowserTest.scenario<const U extends Readonly<Record<string, \"background\" | \"clipboard\" | \"clock\" | \"extension\" | \"fault\" | \"fixture\" | \"keyboard\" | \"menu\" | \"page\" | \"popup\" | \"storage\">>>(name: string, spec: ScenarioTarget & { readonly source?: string; readonly uses: U; readonly run: (api: Resolved<U>) => Effect.Effect<unknown, unknown, Scope>; }): BrowserScenario"
   },
   "BrowserTest.scriptHost": {
     "source": "src/chrome/worker-host.ts",
@@ -370,6 +389,14 @@
   "Safari.compile": {
     "source": "src/compiler.ts",
     "signature": "Safari.compile(graph: Extension.Graph): Effect.Effect<Plan, PlanError, never>"
+  },
+  "Test.Fixture.Clock": {
+    "source": "src/testing/browser.ts",
+    "signature": "Test.Fixture.Clock: \"clock\""
+  },
+  "Test.Fixture.Faults": {
+    "source": "src/testing/browser.ts",
+    "signature": "Test.Fixture.Faults: \"fault\""
   },
   "Test.Fixture.Network": {
     "source": "src/testing/browser.ts",

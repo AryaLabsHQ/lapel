@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { isFaultArm } from "../testing/fault-protocol.ts"
 import { BrowserOperation } from "../testing/protocol.ts"
 import type { Inspection } from "./change-select.ts"
 import { commandJourney, isInput, probeValidator, storageExpectation } from "./journey.ts"
@@ -116,7 +117,13 @@ export function installedObservation(id: string, required: Operation, scenario: 
         return { outcome: op, assertion: control }
     } else if (
       op === "storage.seed" ||
+      op === "storage.corrupt" ||
       op === "fixture.service" ||
+      op === "fixture.disconnect" ||
+      op === "fixture.reconnect" ||
+      op === "fault.recover" ||
+      op.startsWith("clock.") ||
+      isFaultArm(op) ||
       op === "page.permission" ||
       op === "page.history" ||
       op === "page.fetch" ||
@@ -183,6 +190,10 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
   let page = false
   let panel: string | undefined
   let checkpoint = false
+  let faults = 0
+  let confirmed = 0
+  let paused = false
+  let online: boolean | undefined
   let cold: "stopped" | "triggered" | undefined
   for (const [index, step] of steps.entries()) {
     const { op, resource, caller, control, visual } = step
@@ -222,6 +233,20 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
       op !== "page.expectScript"
     )
       return false
+
+    if (previous && !upgraded && (op.startsWith("fault.") || op.startsWith("clock."))) return false
+    if (isFaultArm(op)) faults++
+    if (op === "fault.expectInjected" && ++confirmed > faults) return false
+    if (op === "fault.recover" && !faults) return false
+    if (op.startsWith("clock.")) {
+      if (paused !== (op !== "clock.pause")) return false
+      paused = op !== "clock.resume"
+    }
+    if (op === "fixture.disconnect" || op === "fixture.reconnect") {
+      if (online === (op === "fixture.reconnect")) return false
+      online = op === "fixture.reconnect"
+    }
+    if (op === "fixture.expectPending" && online === false) return false
 
     switch (op) {
       case "keyboard.press":
@@ -319,7 +344,9 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
         failedStep === "assertion")
     )
   }
+  // Every injected fault needs an observation. Recovery alone cannot show that it fired.
   if (failedStep !== undefined || preview || cold || (previous && !sameId)) return false
+  if (faults !== confirmed) return false
   return missingOutcome(scenario, test, resources) === undefined
 }
 

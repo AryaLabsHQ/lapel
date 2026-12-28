@@ -46,7 +46,10 @@ async function observe({ id, salt, saved }: { id: string; salt: string; saved: C
   }
 
   function matches(
-    input: Extract<StorageStep, { key: string } | { op: "storage.expectAll" }>,
+    input: Exclude<
+      Extract<StorageStep, { key: string } | { op: "storage.expectAll" }>,
+      { op: "storage.corrupt" }
+    >,
     record: Record<string, unknown>,
   ) {
     if (input.op === "storage.expectAll") return canonical(record) === canonical(input.values)
@@ -122,6 +125,13 @@ async function observe({ id, salt, saved }: { id: string; salt: string; saved: C
         case "storage.seed":
           await local.set(input.values)
           return true
+        case "storage.corrupt": {
+          // A mistyped or missing key would exercise a first run instead.
+          const current = await local.get(input.key)
+          if (!Object.hasOwn(current, input.key)) return false
+          await local.set({ [input.key]: input.value })
+          return true
+        }
         case "storage.expect":
         case "storage.expectFields":
         case "storage.expectAbsent":

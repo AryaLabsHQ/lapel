@@ -30,6 +30,7 @@ export const Assertion = Schema.Literals([
 ])
 
 const localCategories = [
+  "missing-coverage",
   "effect",
   "defect",
   "interrupted",

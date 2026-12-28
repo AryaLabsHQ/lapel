@@ -2,6 +2,12 @@ import { Predicate, Schema } from "effect"
 import { Command, Query } from "effect/ui"
 import { validId } from "../resource.ts"
 
+// Preserve ScenarioError.InvalidStep for callers. The reporter uses the
+// captured site without exposing command names or the control's label.
+export class MissingCoverage {
+  constructor(readonly site: Error) {}
+}
+
 export const ActionId = Schema.String.check(
   Schema.makeFilter((id) => {
     const parts = id.split("/")

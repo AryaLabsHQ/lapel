@@ -3,8 +3,8 @@ import { ScenarioError } from "./browser.ts"
 import { ServiceRoute } from "./fixture-protocol.ts"
 import { type BrowserStep, Installation } from "./protocol.ts"
 
-/** Request the installed extension's isolated HTTP service fixtures in a scenario. */
-export { Network } from "./browser.ts"
+/** Request the installed extension's isolated HTTP services, worker faults and worker clock. */
+export { Clock, type Fault, Faults, Network } from "./browser.ts"
 
 /** A synthetic, installed document suitable for page.open or page.navigate. */
 export type Page = Omit<Extract<BrowserStep, { op: "page.open" }>, "op" | "url"> & {

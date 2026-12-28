@@ -1,14 +1,21 @@
-import { Data, Duration, Effect, Schema, type Scope } from "effect"
+import { Cause, Data, Duration, Effect, Schema, type Scope } from "effect"
 import type { Command, ContextMenu } from "../browser/index.ts"
 import { type Storage as LocalStorage, storageCodec } from "../chrome/storage.ts"
 import type { Method, methods } from "../chrome/worker-actions.ts"
 import type { ScriptRegistration } from "../registration.ts"
 import type { Resource } from "../resource.ts"
-import { commandId, type PanelCommand, pageControls, popupControls } from "./controls.ts"
-import { documentFixtures, fixtureApi } from "./fixture-session.ts"
+import {
+  commandId,
+  MissingCoverage,
+  type PanelCommand,
+  pageControls,
+  popupControls,
+} from "./controls.ts"
+import { clockApi, corruptApi, documentFixtures, faultApi, fixtureApi } from "./fixture-session.ts"
 import { type BrowserService, BrowserStep, type Installation, isFixturePage } from "./protocol.ts"
 import { BrowserScenario, Driver, type Execute } from "./session.ts"
 
+export type { Fault } from "./fixture-session.ts"
 export type { Installation } from "./protocol.ts"
 
 export const Page = "page" as const
@@ -20,6 +27,10 @@ export const Menu = "menu" as const
 export const Popup = "popup" as const
 export const Background = "background" as const
 export const Extension = "extension" as const
+/** Inject storage and reply faults into the installed worker. */
+export const Faults = "fault" as const
+/** Control timers and time in the installed worker. */
+export const Clock = "clock" as const
 
 type Shortcut = ReturnType<typeof Command>
 type MenuItem = ReturnType<typeof ContextMenu> & { readonly shortcut?: never }
@@ -66,6 +77,9 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
   const scripts = new Set<string>()
   let live = true
   let busy = false
+  let settled = false
+  let paused = false
+  let online: boolean | undefined
   let document: symbol | undefined
   let origin: string | undefined
   let popup: Panel | undefined
@@ -81,7 +95,7 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
     if (step.op === "popup.control" || step.op === "page.control") {
       const { control } = step
       if ("command" in control) {
-        if (preview || phase === "previous" || !covers?.includes(control.command)) return false
+        if (preview || phase === "previous") return false
         const owner = control.command.split("/")[0]
         if (!owner || (step.op === "popup.control" ? owner !== popup?.id : !scripts.has(owner)))
           return false
@@ -100,8 +114,23 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
         if (step.op === "page.open" ? document !== undefined : document === undefined) return false
         return !popup && isFixturePage(step, installation)
       case "fixture.expectPending":
+        return online !== false && !!installation?.origins.includes(new URL(step.route.url).origin)
       case "fixture.service":
         return !!installation?.origins.includes(new URL(step.route.url).origin)
+      case "fixture.disconnect":
+      case "fixture.reconnect":
+        return !!installation && online !== (step.op === "fixture.reconnect")
+      case "clock.pause":
+      case "clock.advance":
+      case "clock.resume":
+        return !!installation && phase !== "previous" && paused === (step.op !== "clock.pause")
+      case "fault.refuseWrite":
+      case "fault.storageUnavailable":
+      case "fault.dropReply":
+      case "fault.holdReply":
+      case "fault.expectInjected":
+      case "fault.recover":
+        return !!installation && phase !== "previous"
       case "page.expectActive":
         return !!installation && !!document
       case "page.history":
@@ -140,6 +169,7 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       case "storage.expectAll":
       case "storage.expectAbsent":
       case "storage.seed":
+      case "storage.corrupt":
       case "storage.expectRaw":
       case "storage.checkpoint":
       case "storage.expectUnchanged":
@@ -164,6 +194,19 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
         Effect.catchCause(() => Effect.fail(invalid(operation))),
         Effect.flatMap((request) => {
           if (!allowed(request)) return Effect.fail(invalid(operation))
+          if (
+            (request.op === "popup.control" || request.op === "page.control") &&
+            "command" in request.control &&
+            !covers?.includes(request.control.command)
+          ) {
+            return Effect.fail(
+              new ScenarioError({
+                operation,
+                reason: "InvalidStep",
+                cause: new MissingCoverage(site),
+              }),
+            )
+          }
           // Even a failed navigation may already have destroyed the old world.
           if (
             operation === "page.navigate" ||
@@ -173,6 +216,13 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
             document = undefined
           if (operation === "popup.close" || operation === "extension.upgrade") popup = undefined
           return Effect.suspend(() => execute(request, site)).pipe(
+            Effect.onError((cause) =>
+              Effect.sync(() => {
+                // An interrupted step may still finish in the driver. Let the
+                // finalizer fail the case instead of leaving a fault active.
+                if (!Cause.hasInterruptsOnly(cause)) settled = true
+              }),
+            ),
             Effect.mapError(
               (cause) =>
                 new ScenarioError({
@@ -191,6 +241,10 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
                   if (request.control.kind === "preview") preview = true
                   if (request.control.kind === "endPreview") preview = false
                 }
+                if (operation === "clock.pause") paused = true
+                if (operation === "clock.resume") paused = false
+                if (operation === "fixture.disconnect") online = false
+                if (operation === "fixture.reconnect") online = true
                 if (operation === "extension.installPrevious") phase = "previous"
                 if (operation === "extension.upgrade") phase = "upgraded"
                 if (operation === "extension.expectSameId") phase = "current"
@@ -294,8 +348,12 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
     }
   }
 
+  const session = { send, active: () => live && !settled }
+  const faults = faultApi(session)
   const api = {
-    fixture: fixtureApi(send),
+    fixture: fixtureApi(session, () => online === false),
+    fault: faults.api,
+    clock: clockApi(session, () => paused),
     extension: {
       installPrevious: () => send({ op: "extension.installPrevious" }),
       upgrade: () => send({ op: "extension.upgrade" }),
@@ -339,6 +397,7 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       expectAll: (values: Schema.JsonObject) => send({ op: "storage.expectAll", values }),
       expectAbsent: (key: string) => send({ op: "storage.expectAbsent", key }),
       seed: (values: Schema.JsonObject) => send({ op: "storage.seed", values }),
+      corrupt: corruptApi(send),
       expectRaw: (key: string, path: Request<"storage.expectRaw">["path"], expected: Schema.Json) =>
         send({ op: "storage.expectRaw", key, path, expected }),
       checkpoint: (keys: readonly string[]) =>
@@ -398,6 +457,8 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       if (phase === "pending") return Effect.fail(invalid("extension.installPrevious"))
       if (phase === "previous") return Effect.fail(invalid("extension.upgrade"))
       if (phase === "upgraded") return Effect.fail(invalid("extension.expectSameId"))
+      if (faults.unconfirmed()) return Effect.fail(invalid("fault.expectInjected"))
+      settled = true
       return Effect.void
     },
     close() {

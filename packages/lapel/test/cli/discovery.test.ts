@@ -160,6 +160,12 @@ test("api connects popup actions, offline fixtures and installed controls", () =
     })
   expect(api("Storage.persistent")).toEqual(api("Browser.Storage.persistent"))
   expect(api("Fixture.compose")).toEqual(api("Test.Fixture.compose"))
+  for (const service of ["Faults", "Clock"]) {
+    expect(api(`Fixture.${service}`)).toEqual(api(`Test.Fixture.${service}`))
+    expect(api(`Fixture.${service}`)).toMatchObject({
+      related: expect.arrayContaining([`BrowserTest.${service}`]),
+    })
+  }
   expect(api("Fixture.Network")).toEqual(api("Test.Fixture.Network"))
   expect(api("Test.Fixture.compose")).toMatchObject({
     related: expect.arrayContaining(["BrowserTest.Network", "BrowserTest.Popup"]),

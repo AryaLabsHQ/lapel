@@ -935,6 +935,29 @@ describe(
   ["Only offline Chrome scenarios support service routes."],
 )
 
+describe(
+  "@lapeljs/core/testing",
+  "Test.Fixture.Faults",
+  ["test"],
+  [],
+  "Request BrowserTest.Faults in the scenario's uses. Arm a fault, trigger the action, then confirm it with expectInjected().",
+  "{ faults: Test.Fixture.Faults }",
+  ["BrowserTest.Faults", "BrowserTest.Storage", "Test.Fixture.Clock"],
+  [
+    "Use an offline Chrome installation. Confirm a lost reply against storage before repeating a write.",
+  ],
+)
+describe(
+  "@lapeljs/core/testing",
+  "Test.Fixture.Clock",
+  ["test"],
+  [],
+  "Request BrowserTest.Clock in the scenario's uses to control worker timers.",
+  "{ clock: Test.Fixture.Clock }",
+  ["BrowserTest.Clock", "Test.Fixture.Faults"],
+  ["Use an offline Chrome installation. The page clock is independent."],
+)
+
 const services = [
   [
     "BrowserTest.Page",
@@ -1071,9 +1094,23 @@ const services = [
   [
     "BrowserTest.Storage",
     "{ storage: BrowserTest.Storage }",
-    "Compare versioned values with expect or selected primitive fields with expectFields. In installed Chrome cases, seed raw JSON. Use expectRaw(key, path, expected) for an exact match, [] for the whole value, expectAll for the entire storage area or expectAbsent for a missing key. A checkpoint requires every named key and returns a handle local to the case.",
+    "Compare versioned values with expect or selected primitive fields with expectFields. In installed Chrome cases, seed raw JSON or corrupt a stored value to test recovery. Use expectRaw(key, path, expected) for an exact match, [] for the whole value, expectAll for the entire storage area or expectAbsent for a missing key. A checkpoint requires every named key and returns a handle local to the case.",
     "expectUnchanged checks whole values and observed writes, with an optional wait of up to five seconds. A change reversed while the observer is detached during replacement can escape detection.",
     ["BrowserTest.Extension", "Browser.Storage.record"],
+  ],
+  [
+    "BrowserTest.Faults",
+    "{ faults: BrowserTest.Faults }",
+    "Refuse a local write, simulate unavailable storage, or hold or drop an action reply in an installed Chrome case. Check the effect with expectInjected() and recover() before testing the restored state.",
+    "An armed fault must be observed. A lost reply can follow a completed write. Confirm state before deciding what to do next.",
+    ["BrowserTest.Storage", "BrowserTest.Background", "BrowserTest.Clock"],
+  ],
+  [
+    "BrowserTest.Clock",
+    "{ clock: BrowserTest.Clock }",
+    "Pause and advance the installed Chrome worker clock to exercise timer-driven behavior.",
+    "Page clocks and worker clocks are separate. Advance only after the worker clock has paused.",
+    ["BrowserTest.Background", "BrowserTest.Faults"],
   ],
   [
     "BrowserTest.Background",

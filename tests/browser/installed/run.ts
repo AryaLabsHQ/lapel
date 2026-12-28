@@ -11,4 +11,6 @@ await runNative([
   ["bun", "tests/browser/installed/browser.ts"],
   ["bun", "tests/browser/installed/experience.ts"],
   ["bun", "tests/browser/installed/stalled.ts"],
+  ["bun", "tests/browser/installed/faults.ts"],
+  ["bun", "tests/browser/installed/recovery.ts"],
 ])

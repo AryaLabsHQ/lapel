@@ -1,4 +1,4 @@
-import type { BrowserContext, Frame } from "playwright"
+import type { BrowserContext, CDPSession, Frame } from "playwright"
 import { type BrowserStep, type Installation, isFixturePage } from "../testing/protocol.ts"
 import { documentFrame } from "./browser-chrome.ts"
 import type { StepObservation } from "./browser-driver.ts"
@@ -23,6 +23,7 @@ export async function installedPage(
   context: BrowserContext,
   pkg: InstalledPackage,
   installation: Installation,
+  online: () => boolean | undefined = () => undefined,
 ) {
   const manifest = `chrome-extension://${pkg.id}/manifest.json`
   const shared = context.pages().find((tab) => tab.url() === manifest)
@@ -91,15 +92,44 @@ export async function installedPage(
     if (!served || !response || !["fetch", "xhr"].includes(request.resourceType()))
       return route.abort()
     requests.set(request.url(), (requests.get(request.url()) ?? 0) + 1)
-    return respond(route, response)
+    return online() === false ? route.abort("internetdisconnected") : respond(route, response)
   })
 
   function check() {
     if (page.isClosed() || changes !== expected || (url && page.url() !== url))
       throw new Error("Installed fixture navigated unexpectedly")
   }
+  let sessions: CDPSession[] | undefined
   return {
     check,
+    // A loopback-only container reports navigator.onLine as false. Override each
+    // renderer. The extension's tab shares its process with the worker and popup,
+    // so its override also reaches them and a restarted worker.
+    async connection(online: boolean) {
+      if (!sessions) {
+        sessions = [await context.newCDPSession(tabs), await context.newCDPSession(page)]
+        for (const session of sessions) await session.send("Network.enable")
+      }
+      // A closing popup can drop the override just after it was applied. Accept
+      // the state only once it has held, and apply it again otherwise.
+      for (let attempt = 0; attempt < 10; attempt++) {
+        for (const session of sessions)
+          await session.send("Network.overrideNetworkState", {
+            offline: !online,
+            // Without a nonzero condition Chrome restores the container's state.
+            // This setting changes navigator only and adds no delay to requests.
+            latency: online ? 1 : 0,
+            downloadThroughput: -1,
+            uploadThroughput: -1,
+          })
+        await Bun.sleep(50)
+        const states = await Promise.all(
+          [tabs, page].map((tab) => tab.evaluate(() => navigator.onLine)),
+        )
+        if (states.every((state) => state === online)) return
+      }
+      throw new Error("Browser connection state did not change")
+    },
     active() {
       check()
       if (!url) throw new Error("Expected a fixture document")
@@ -182,7 +212,7 @@ export async function installedPage(
           }, target)
           if (
             requests.get(target) === before ||
-            status !== (response.unavailable ? 0 : (response.status ?? 200))
+            status !== (response.unavailable || online() === false ? 0 : (response.status ?? 200))
           )
             throw new Error("Unexpected fixture response")
           return Observation.fixture

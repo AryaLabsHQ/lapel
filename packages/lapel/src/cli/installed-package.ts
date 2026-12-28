@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { BrowserContext, CDPSession } from "playwright"
 import type { Installation } from "../testing/protocol.ts"
+import type { WorkerFixture } from "./fixture-worker.ts"
 import { extractPrevious } from "./previous-zip.ts"
 import { Diagnostic, installationIssue } from "./protocol.ts"
 import { digest } from "./revision.ts"
@@ -113,6 +114,7 @@ export async function installedPackage(
   context: BrowserContext,
   unpacked: string,
   installation: Installation,
+  prepareWorker?: (cdp: CDPSession) => WorkerFixture,
 ): Promise<InstalledPackage> {
   const browser = context.browser()
   if (!browser) throw new Error("Chrome closed")
@@ -134,6 +136,8 @@ export async function installedPackage(
     resources.defer(async () => {
       if (browser.isConnected()) await cdp.detach()
     })
+    const fixture = prepareWorker?.(cdp)
+    if (fixture && !current.worker) throw new Error("Expected an extension worker")
     const page = await context.newPage()
     resources.defer(async () => {
       if (!page.isClosed()) await page.close()
@@ -164,6 +168,21 @@ export async function installedPackage(
       return targetInfos.filter(
         (t) => t.type === "service_worker" && t.url.startsWith(`chrome-extension://${id}/`),
       )
+    }
+
+    // Chrome reveals the worker only once it runs. Let the verified package
+    // finish that start, then restart it with the fixture in place.
+    async function prepare(targetId: string, id: string) {
+      if (!fixture) return
+      await fixture.attach(targetId)
+      await Bun.sleep(250)
+      await stop()
+      cold = "triggered"
+      await lifecycle.send("ServiceWorker.startWorker", {
+        scopeURL: `chrome-extension://${id}/`,
+      })
+      await expectRunning()
+      await fixture.ready()
     }
 
     async function load(pkg: Awaited<ReturnType<typeof manifest>>, expectedId?: string) {
@@ -205,12 +224,11 @@ export async function installedPackage(
           throw new Error("Previous worker restarted during replacement")
         active = worker
         cold = undefined
+        if (pkg === current) await prepare(worker.targetId, id)
       }
       return id
     }
 
-    const id = await load(first)
-    let prior = !!previous
     async function stop() {
       if (cold || !active || versions.get(active.versionId)?.runningStatus !== "running")
         throw new Error("Expected a running extension worker")
@@ -221,6 +239,22 @@ export async function installedPackage(
       const state = await observe(lifecycle, () => cold !== "stopping" && cold)
       if (state !== "stopped") throw new Error("Worker restarted during termination")
     }
+
+    async function expectRunning() {
+      if ((cold !== "triggered" && cold !== "running") || !active)
+        throw new Error("Missing cold worker trigger")
+      // Chrome can reuse the same target ID on wake. Only a new running event
+      // for the exact stopped version can satisfy this observation.
+      const { versionId } = active
+      await observe(
+        lifecycle,
+        () => cold === "running" && versions.get(versionId)?.runningStatus === "running",
+      )
+      cold = undefined
+    }
+
+    const id = await load(first)
+    let prior = !!previous
 
     return {
       id,
@@ -258,18 +292,7 @@ export async function installedPackage(
           throw new Error("Worker woke before its trigger")
         cold = "triggered"
       },
-      async expectRunning() {
-        if ((cold !== "triggered" && cold !== "running") || !active)
-          throw new Error("Missing cold worker trigger")
-        // Chrome can reuse the same target ID on wake. Only a new running event
-        // for the exact stopped version can satisfy this observation.
-        const { versionId } = active
-        await observe(
-          lifecycle,
-          () => cold === "running" && versions.get(versionId)?.runningStatus === "running",
-        )
-        cold = undefined
-      },
+      expectRunning,
       [Symbol.asyncDispose]: () => resources.disposeAsync(),
     }
   } catch (cause) {

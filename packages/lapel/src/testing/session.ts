@@ -25,7 +25,14 @@ export const BrowserScenario = Schema.Struct({
           (service) => service === "keyboard" || service === "menu" || service === "clipboard",
         ) &&
         (!installation.previous || uses.includes("extension"))
-      : covers === undefined && !uses.includes("extension") && !uses.includes("fixture"),
+      : covers === undefined &&
+        !uses.some(
+          (service) =>
+            service === "extension" ||
+            service === "fixture" ||
+            service === "fault" ||
+            service === "clock",
+        ),
   ),
 )
 export type BrowserScenario = typeof BrowserScenario.Type
