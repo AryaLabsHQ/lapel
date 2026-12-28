@@ -1,10 +1,10 @@
 core:changelogs:
-  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: minor\n---\n\n### Test the installed Chrome extension\n\nRun `bun lapel verify --offline` with Docker to check the production ZIP in an isolated Chrome profile. Exercise toolbar and overlay controls by role, verify what changed after a command, and compare screenshots against reviewed PNGs. Compose synthetic responses, route changes, permission changes and worker restarts in one scenario.\n\n### Find the failing step and rerun it\n\nUse `bun lapel test --changed --visual --json` to run affected installed scenarios. Failures include the operation and a focused rerun command. Request local diagnostic screenshots with `--capture-failures --artifacts test-results/debug`. The development session now accepts test-only edits without reloading the extension.\n\n### Keep Effect UI in sync with the worker\n\nUse `Panel.command` to map a browser reply to a message. On `Chrome.Popup`, pair `Panel.query` with `Panel.mutation` to refresh a read after a write and keep older replies from replacing new state. Use `Browser.Storage.persistent` for preferences that need a safe initial value, a shared first read and ordered writes across callbacks.\n"
-    filename: 2026-12-28-43ea69.md
+  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: minor\n---\n\n### Follow an action from the popup to the worker\n\nBind an Effect service method with `Chrome.Worker.action`. Use `lapel explain <id>` to find declarations, handlers, dependencies and matching tests. Unresolved links stay visible.\n\n### Start and verify an extension\n\nChoose `minimal`, `popup` or `complete` with `create-lapel --template`. Run `lapel doctor` to check prerequisites and `lapel verify --smart` while editing. Verification reports show the selection, evidence, remaining gaps and rerun instructions. Use a full clean run for releases.\n\n### Test Chrome recovery paths\n\nExercise failures and recovery in isolated installed Chrome scenarios. Unexpected extension exceptions surface in test results without including raw browser error messages.\n\n### Use Lapel under MIT\n\nThe package now includes the MIT license.\n"
+    filename: 2026-12-28-b45d29.md
     v: 0.0.0
 core:packages:
   - changelogIds:
-      - 2026-12-28-43ea69.md
+      - 2026-12-28-b45d29.md
     id: npm:@lapeljs/core
     updated: true
 npm:packages:
