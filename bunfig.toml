@@ -1,3 +1,7 @@
+[install]
+# The prepare script patches tsc. Keep that binary local to this checkout.
+globalStore = false
+
 [fmt]
 printWidth = 100
 semi = false

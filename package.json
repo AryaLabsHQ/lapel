@@ -8,9 +8,10 @@
     "examples/*"
   ],
   "scripts": {
+    "prepare": "effect-tsgo patch",
     "test:dev": "bun packages/lapel/test/cli/dev/browser.ts && bun packages/lapel/test/cli/dev/replan.browser.ts && bun packages/lapel/test/cli/browser.ts && bun packages/lapel/test/cli/tests-browser.ts && bun packages/lapel/test/cli/browser-errors.browser.ts && bun packages/lapel/test/cli/trace-browser.ts && bun packages/lapel/test/cli/verify-browser.ts && bun tests/benchmark.ts 1",
     "bench:agent": "bun tests/benchmark.ts",
-    "typecheck": "effect-tsgo tsrs@7.1.0 --noEmit",
+    "typecheck": "effect-tsgo tsrs --noEmit",
     "check": "bun run typecheck && bun run lint && bun run format:check && bun run test",
     "lint": "bun lint --max-warnings=0",
     "format": "bun fmt",
@@ -38,6 +39,7 @@
     "effect": "4.2.2",
     "playwright": "1.66.1",
     "tegami": "1.6.1",
+    "tsrs": "7.1.0",
     "typescript": "7.1.2"
   }
 }
