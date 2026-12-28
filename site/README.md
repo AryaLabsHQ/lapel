@@ -27,7 +27,7 @@ bunx playwright install --no-shell chromium
 bun run --cwd site stills http://127.0.0.1:4321/
 ```
 
-Check a narrow phone and a desktop with scripts delayed. The welcome window should stay on the glass. With reduced motion enabled, the page opens on the finished scene.
+Check a narrow phone and a desktop with scripts delayed. The welcome window should stay on the glass. As startup finishes, the computer turns to face you. Grabbing it interrupts the turn. With reduced motion enabled, the computer stays at its original angle.
 
 ## Check the production build
 

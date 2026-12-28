@@ -18,7 +18,28 @@ let W,
   goal = 0,
   hover = null,
   last = 0
+// As startup ends, the computer turns once from the angle of the still to face
+// front. Input that needs it to stay put ends the turn, or stops it from starting.
+const arrivalStart = 1250,
+  arrivalTime = 950
+let arrival = { timer: 0, turning: false, yaw: 0, elapsed: 0 }
+function hold() {
+  clearTimeout(arrival?.timer)
+  arrival = null
+}
+function arrive() {
+  // A press can predate this module, so the listeners below would miss it.
+  if (quiet.matches || $("main:active")) {
+    hold()
+    return
+  }
+  arrival.turning = true
+  arrival.yaw = turn
+  last = performance.now()
+  wake()
+}
 const home = () => {
+  hold()
   restoreDisk()
   target = 0
   goal = 0
@@ -511,7 +532,12 @@ function paint(now) {
   const dt = Math.min(70, now - last)
   last = now
   const blend = quiet.matches || drag ? 1 : 1 - Math.exp(-dt * 0.013)
-  turn += (target - turn) * blend
+  if (arrival?.turning) {
+    // Count capped frame time so a stalled frame cannot skip part of the turn.
+    arrival.elapsed += dt
+    turn = target = arrival.yaw * (1 - ease(arrival.elapsed / arrivalTime))
+    if (arrival.elapsed >= arrivalTime) arrival = null
+  } else turn += (target - turn) * blend
   pitch += (goal - pitch) * blend
   pose(computer, turn, pitch)
   const inserting = opening && !quiet.matches && progress(now) < 1
@@ -538,6 +564,7 @@ function paint(now) {
   }
   renderer.render(scene, camera)
   if (
+    arrival?.turning ||
     flying ||
     inserting ||
     Math.abs(target - turn) > 0.0003 ||
@@ -561,6 +588,9 @@ function pick(e) {
   const k = m.object.userData.key
   return k !== "docs" && Math.cos(turn) < 0.26 ? null : k
 }
+// Capture runs before the handlers here and in screen.js, so a drag starts from
+// a still computer. Clicks also cover the keyboard.
+for (const type of ["pointerdown", "click"]) $("main").addEventListener(type, hold, true)
 canvas.onpointerdown = (e) => {
   if (e.button !== 0 || !e.isPrimary) return
   const selected = pick(e)
@@ -649,6 +679,7 @@ canvas.onpointerleave = () => {
   wake()
 }
 $("#turn").onclick = () => {
+  hold()
   target = Math.abs(target) < 1.7 ? -PI + 0.38 : homeYaw()
   goal = 0
   noise(900, 180, 0.38, 0.115)
@@ -683,6 +714,7 @@ document.addEventListener("keydown", (e) => {
     wake()
   }
   if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    hold()
     target += e.key === "ArrowLeft" ? -0.32 : 0.32
     wake()
   }
@@ -827,6 +859,10 @@ function init() {
   turn = homeYaw()
   target = homeYaw()
   paint(performance.now())
+  if (!arrival) return
+  // The CSS startup began at first paint. Once finished, it is no longer listed.
+  const elapsed = $("#boot").getAnimations()[0]?.currentTime ?? arrivalStart
+  arrival.timer = setTimeout(arrive, Math.max(0, arrivalStart - elapsed))
 }
 Promise.allSettled([
   document.fonts.load("187px Anton"),
