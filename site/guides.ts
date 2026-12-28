@@ -27,114 +27,100 @@ const chapters = {
   Verify: ["verification", "offline", "safari-verification", "releases"],
 }
 
+/** Guides in sidebar order. Every Markdown file under docs/ becomes a page. */
+export function sections() {
+  const known = new Set(Object.values(chapters).flat())
+  const others = [...new Bun.Glob("**/*.md").scanSync({ cwd: join(root, "docs") })]
+    .map((file) => file.slice(0, -3))
+    .filter((name) => !known.has(name))
+    .sort()
+  return Object.entries({ ...chapters, "More guides": others })
+    .filter(([, names]) => names.length > 0)
+    .map(([title, names]) => ({ title, names, key: title.toLowerCase().replaceAll(" ", "-") }))
+}
+
 export function guides(): Page[] {
-  const files = [...new Bun.Glob("**/*.md").scanSync({ cwd: join(root, "docs") })].sort()
-  const sections = Object.entries(chapters).flatMap(([section, entries]) =>
-    entries.map((name) => ({ name, section })),
-  )
-  const known = new Set(sections.map(({ name }) => name))
-  for (const file of files) {
-    const name = file.slice(0, -3)
-    if (!known.has(name)) sections.push({ name, section: "More guides" })
-  }
-  return sections.map(({ name, section }) => {
-    const source = name === "porting" ? "examples/markdown-it/PORTING.md" : `docs/${name}.md`
-    const markdown = readFileSync(join(root, source), "utf8")
-    const title = /^# (.+)$/m.exec(markdown)?.[1]
-    if (!title) throw new Error(`Missing title in ${source}`)
-    return { path: `/docs/${name}/`, title, section, markdown, source }
+  const pages = [
+    { path: "/docs", file: "docs/index.md", source: "site/overview.md" },
+    ...sections().flatMap(({ key, names }) =>
+      names.map((name) => ({
+        path: `/docs/${name}`,
+        // Blume groups a parenthesized folder in the sidebar and leaves it out of the URL.
+        file: `docs/(${key})/${name}.md`,
+        source: name === "porting" ? "examples/markdown-it/PORTING.md" : `docs/${name}.md`,
+      })),
+    ),
+  ]
+  const routes = new Map(pages.map(({ source, path }) => [source, path]))
+  return pages.map((page) => {
+    const [, title, body] =
+      /^# (.+)\n+([\s\S]*)$/.exec(readFileSync(join(root, page.source), "utf8")) ?? []
+    if (!title || !body) throw new Error(`Missing title in ${page.source}`)
+    return {
+      ...page,
+      title,
+      markdown: resolveLinks(body, page.source, routes),
+    }
   })
 }
 
-export const encodeText = Bun.escapeHTML
+const code = /^ *(`{3,}|~{3,})[\s\S]*?^ *\1[`~]* *$|(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\2(?!`)/
+const link = /\[((?:[^[\]`]|`[^`]*`)*)\]\(([^()\s]+)\)/
+const codeOrLink = new RegExp(`${code.source}|${link.source}`, "gm")
 
-const options = { headings: { ids: true }, noHtmlBlocks: true, noHtmlSpans: true, tasklists: false }
-
-export function render(page: Page) {
-  const headings: { title: string; id: string }[] = []
-  const columns: string[] = []
-  const labels: string[] = []
-  let column = 0
-  Bun.markdown.render(
-    page.markdown,
-    {
-      th(label) {
-        columns.push(label)
-      },
-      td() {
-        labels.push(columns[column++] ?? "")
-      },
-      tr() {
-        column = 0
-      },
-      table() {
-        columns.length = 0
-      },
-      heading(title, { level, id }) {
-        if (level === 2 && id) headings.push({ title, id })
-      },
-    },
-    options,
-  )
-  const html = Bun.markdown.html(page.markdown, options)
-  const body = new HTMLRewriter()
-    // Repeat column headings when a small screen stacks the cells into a list.
-    .on("td", {
-      element(cell) {
-        cell.setAttribute("data-heading", labels.shift() ?? "")
-      },
-    })
-    .on("a", {
-      element(link) {
-        const href = link.getAttribute("href") ?? ""
-        if (/^(?:https?:\/\/|#|\/)/.test(href)) return
-        const [file, hash] = href.split("#")
-        const parent = dirname(page.source ?? page.path.slice(1, -1))
-        const source = normalize(join(parent, file ?? ""))
-        if (source === "examples/markdown-it/PORTING.md") {
-          link.setAttribute("href", `/docs/porting/${hash ? `#${hash}` : ""}`)
-          return
-        }
-        if (source.startsWith("docs/") && source.endsWith(".md")) {
-          link.setAttribute("href", `/${source.slice(0, -3)}/${hash ? `#${hash}` : ""}`)
-          return
-        }
-        if (source.startsWith("..") || !existsSync(join(root, source))) {
-          throw new Error(`${page.path} refers to missing source ${href}`)
-        }
-        // Source links in the private checkout are useful as paths, never as public URLs.
-        link.removeAndKeepContent()
-        link.after(` <code class="source">${encodeText(source)}</code>`, { html: true })
-      },
-    })
-    .transform(html)
-  return { body, headings }
+/** Point links between guides at their routes and show checkout files as local paths. */
+export function resolveLinks(markdown: string, from: string, routes: ReadonlyMap<string, string>) {
+  return markdown.replace(codeOrLink, (match, _fence, _ticks, label, href?: string) => {
+    if (href === undefined || /^(?:https?:\/\/|#)/.test(href)) return match
+    const [file = "", hash] = href.split("#")
+    const anchor = hash ? `#${hash}` : ""
+    if (file.startsWith("/")) return `[${label}](${file.replace(/(?<=.)\/$/, "")}${anchor})`
+    const source = normalize(join(dirname(from), file))
+    const route = routes.get(source)
+    if (route) return `[${label}](${route}${anchor})`
+    if (source.startsWith("..") || !existsSync(join(root, source))) {
+      throw new Error(`${from} refers to missing source ${href}`)
+    }
+    // Source links in the private checkout are useful as paths, never as public URLs.
+    return `${label} \`${source}\``
+  })
 }
 
-export function validate(files: ReadonlyMap<string, string | Uint8Array>) {
-  const targets = new Set(files.keys())
+/** Check the generated Markdown with a full parser, including links the rewrite cannot read. */
+export function validate(
+  pages: readonly Pick<Page, "path" | "markdown">[],
+  assets: readonly string[],
+) {
+  const targets = new Set(["/", ...assets])
   const links: [string, string][] = []
-  for (const [name, file] of files) {
-    if (typeof file !== "string" || !name.endsWith(".html")) continue
-    const route = name.replace(/index\.html$/, "")
-    targets.add(route)
-    new HTMLRewriter()
-      .on("*", {
-        element(element) {
-          const id = element.getAttribute("id")
-          if (id) {
-            if (targets.has(`${route}#${id}`)) throw new Error(`Duplicate anchor ${route}#${id}`)
-            targets.add(`${route}#${id}`)
-          }
-          const url = element.getAttribute("href") ?? element.getAttribute("src")
-          if (url === null) return
-          if (element.tagName === "a" && /^https?:\/\//.test(url)) return
-          links.push([route, url.startsWith("#") ? route + url : url])
+  for (const { path, markdown } of pages) {
+    if (targets.has(path)) throw new Error(`Duplicate page ${path}`)
+    targets.add(path)
+    Bun.markdown.render(
+      markdown,
+      {
+        heading(_, { id }) {
+          targets.add(`${path}#${id}`)
+          return ""
         },
-      })
-      .transform(file)
+        link(_, { href }) {
+          if (!/^https?:\/\//.test(href)) links.push([path, href])
+          return ""
+        },
+        image(_, { src }) {
+          links.push([path, src])
+          return ""
+        },
+        html(html) {
+          throw new Error(`Raw HTML in ${path}: ${html}`)
+        },
+      },
+      { headings: { ids: true } },
+    )
   }
-  for (const [source, target] of links) {
-    if (!targets.has(target)) throw new Error(`Broken link from ${source} to ${target}`)
+  for (const [path, href] of links) {
+    if (!targets.has(href.startsWith("#") ? path + href : href)) {
+      throw new Error(`Broken link from ${path} to ${href}`)
+    }
   }
 }

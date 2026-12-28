@@ -1,0 +1,152 @@
+---
+import "./studio.css"
+import { initialTransform, landscape, portrait } from "./projection.js"
+import Stickers from "./Stickers.astro"
+
+const colors = [
+  ["Lagoon", "#29dcff", "#117bac"],
+  ["Grape", "#be9afc", "#6634b1"],
+  ["Strawberry", "#ff87af", "#ba1758"],
+  ["Tangerine", "#ffb257", "#e25809"],
+  ["Lime", "#b6f565", "#559623"],
+]
+const links = [
+  ["Docs", "/docs"],
+  ["API", "/api"],
+  ["Test", "/docs/browser-tests"],
+]
+const title = "Lapel — Build browser extensions with Bun and Effect"
+const description =
+  "Build a browser extension with Bun and Effect. Use Lapel to generate a manifest and test the extension in Chrome, Firefox or Safari."
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://lapel.arya.sh/" />
+    <meta property="og:image" content="https://lapel.arya.sh/og/index.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content="https://lapel.arya.sh/og/index.png" />
+    <link rel="canonical" href="https://lapel.arya.sh/" />
+    <link rel="icon" href="/lapel.svg" />
+  </head>
+  <body>
+    <div id="light"></div>
+    <div id="printWorld" aria-hidden="true">
+      <svg viewBox="0 0 1280 480" fill="#170e0a" fill-rule="evenodd">
+        <path d="M0 0h106v393h124v87H0Z"/>
+        <path d="M231 480 282 0h173l51 480H397l-5-79h-49l-5 79Zm117-156h39L369 71h-3Z"/>
+        <path d="M514 480V0h158q109 0 109 117v83q0 115-108 115h-52v165Zm107-397v149h23q30 0 30-37v-77q0-35-30-35Z"/>
+        <path d="M790 0h241v92H898v97h126v91H898v108h142v92H790Z"/>
+        <path d="M1050 0h106v393h124v87h-230Z"/>
+      </svg>
+    </div>
+    <header>
+      <a href="/" class="brand" aria-label="Lapel home"><img src="/lapel.svg" width="32" height="32" alt="" />Lapel</a>
+      <div class="controller">
+        <ui-button>
+          <button id="turn" class="round" aria-label="Turn the computer around">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 15a9 6 0 1 1 6 3M3.5 10v5h5"/></svg>
+          </button>
+        </ui-button>
+        <ui-button>
+          <button data-sfx class="round" aria-label="Sound effects" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 9h4l5-4v14l-5-4H3Z" fill="currentColor"/>
+              <path class="mute" d="m16 10 5 5m0-5-5 5"/>
+              <path class="loud" d="M16 8q3 4 0 8m3-11q6 7 0 14"/>
+            </svg>
+          </button>
+        </ui-button>
+      </div>
+    </header>
+    <main>
+      <picture id="still" aria-hidden="true">
+        <source media="(max-width: 760px), (max-aspect-ratio: 1/1)" srcset="/studio-narrow.webp" />
+        <img src="/studio.webp" width="970" height="938" alt="" fetchpriority="high" />
+      </picture>
+      <canvas id="studio" aria-label="Translucent computer. Drag to rotate or insert the Docs disk to open the guides."></canvas>
+      <div id="screen" style={{
+        "--landscape": initialTransform(landscape),
+        "--portrait": initialTransform(portrait),
+      }}>
+        <svg id="wall" viewBox="0 0 660 460" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+        <linearGradient id="ocean" x2=".35" y2="1"><stop stop-color="#001d5d"/><stop offset=".46" stop-color="#005dd5"/><stop offset=".88" stop-color="#00dbf6"/><stop offset="1" stop-color="#83ffff"/></linearGradient>
+        <linearGradient id="curl" x1=".36" y1="0" x2=".46" y2="1"><stop stop-color="#a8ecff"/><stop offset=".36" stop-color="#256dfe"/><stop offset=".8" stop-color="#002778"/><stop offset="1" stop-color="#107ddb"/></linearGradient>
+        <linearGradient id="wave" x2=".05" y2="1"><stop stop-color="#8efeff"/><stop offset=".12" stop-color="#03bfff"/><stop offset=".48" stop-color="#0667d9"/><stop offset="1" stop-color="#031366"/></linearGradient>
+        </defs>
+        <path fill="url(#ocean)" d="M0 0h660v460H0Z"/>
+        <path fill="url(#curl)" d="M-30 77C267-93 245 299 701 55V480H-30Z"/>
+        <path fill="url(#wave)" d="M-20 48C240 27 342 506 700 218V490H-20Z"/>
+        <path fill="url(#curl)" d="M-20 460C103 266 165 500 680 155Q469 455 247 352Q114 353 128 490H-20Z"/>
+        <path fill="url(#ocean)" opacity=".85" d="M-10 395Q106 105 452 424Q513 471 712 307V460H0Z"/>
+        <path fill="url(#wave)" d="M-15 328C200 240 311 560 697 323Q602 484 190 463L-15 485Z"/>
+        </svg>
+        <nav id="menu" aria-label="Main">
+          <img class="menu-icon" src="/lapel.svg" width="32" height="32" alt="" />
+          <a href="/" data-home><b>Lapel</b></a>
+          {links.map(([name, href]) => <a href={href}>{name}</a>)}
+          <time></time>
+        </nav>
+        <div id="desktop">
+          <ui-button><button data-home id="openhome" hidden><img src="/lapel.svg" width="32" height="32" alt="" />Lapel</button></ui-button>
+        </div>
+        <div id="window">
+          <div class="titlebar">
+            <div class="lights">
+              <ui-button><button aria-label="Close window"></button></ui-button>
+              <ui-button><button aria-label="Minimize window"></button></ui-button>
+              <ui-button><button aria-label="Zoom window" aria-pressed="false"></button></ui-button>
+            </div>
+            <span>Welcome to Lapel</span>
+          </div>
+          <div class="page" id="home">
+            <h1><img src="/lapel.svg" width="32" height="32" alt="" />Lapel</h1>
+            <p>Build browser extensions<br />with Bun and Effect.</p>
+            <div class="actions">
+              <a class="gel primary" href="/docs"><span>Get started</span></a>
+            </div>
+          </div>
+        </div>
+        <Stickers />
+        <div id="boot" class="startup" aria-hidden="true">
+          <div><img src="/lapel.svg" width="32" height="32" alt="" /><i><b></b></i></div>
+        </div>
+        <div id="sleep" hidden></div>
+      </div>
+      <canvas id="fx" aria-hidden="true"></canvas>
+      <div id="keys">
+        <ui-button><button id="butterfly">Butterfly</button></ui-button>
+        <ui-button><button id="switch" aria-pressed="true">Power</button></ui-button>
+        <a href="/docs" data-floppy="0">Docs</a>
+      </div>
+    </main>
+    <nav id="shortcuts" aria-label="Quick links">
+      {links.slice(1).map(([name, href]) => <a href={href}>{name}</a>)}
+      <a href="/docs" class="gel primary"><span>Get started</span></a>
+    </nav>
+    <footer aria-label="Shell color">
+      {colors.map(([name, hi, lo], index) => (
+        <ui-button>
+          <button class="color" aria-label={name} aria-pressed={index === 0 ? "true" : "false"} style={{ "--hi": hi, "--lo": lo }}></button>
+        </ui-button>
+      ))}
+    </footer>
+    <div id="grain"></div>
+    <script>
+      import "@ui-sdk/web/button"
+      // Keep the document and controls available while the 3D runtime downloads.
+      import "./screen.js"
+      void import("./scene.js")
+    </script>
+  </body>
+</html>

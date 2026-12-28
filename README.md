@@ -137,6 +137,6 @@ Install Chrome for Testing with `bunx playwright install --with-deps --no-shell 
 
 ## Contribute
 
-Run `bun run docs:build` in the checkout to generate the documentation site in `site/dist`. See the [contributor guide](CONTRIBUTING.md) for browser checks and [security policy](SECURITY.md) for private reporting.
+After installing the workspace, run `bun install --cwd site --frozen-lockfile` and `bun run docs:dev` to preview the [documentation site](site/README.md). See the [contributor guide](CONTRIBUTING.md) for browser checks and [security policy](SECURITY.md) for private reporting.
 
 Lapel is available under the [MIT License](LICENSE).

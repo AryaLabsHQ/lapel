@@ -4,9 +4,12 @@ Use the Bun version in `.bun-version`. Start from a clean checkout and keep the 
 
 ```sh
 bun install --frozen-lockfile
+bun install --cwd site --frozen-lockfile
 bun run check
 bun run docs:build
 ```
+
+Run `bun run docs:dev` to preview the [site and guides](site/README.md).
 
 ## Prove the behavior
 
