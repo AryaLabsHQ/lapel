@@ -3,8 +3,10 @@ import type { TargetName } from "../target.ts"
 import type { BrowserStep } from "../testing/protocol.ts"
 import type { ToolbarFixture } from "../testing.ts"
 import { chromeScenario } from "./browser-chrome.ts"
+import { observeChromeErrors } from "./browser-errors.ts"
 import type { NativeDisplay } from "./chrome-native.ts"
 import { launchBrowser } from "./dev/browser.ts"
+import type { BrowserError } from "./failure.ts"
 import { Diagnostic, type TestRef } from "./protocol.ts"
 import type { Catalog } from "./report.ts"
 import { runFixture } from "./test-chrome.ts"
@@ -36,7 +38,7 @@ export interface BrowserSession extends AsyncDisposable {
   runFixture(
     fixture: typeof ToolbarFixture.Type,
     revision: string | null,
-  ): Promise<{ passed: boolean; stale: boolean; attempts: number }>
+  ): Promise<{ passed: boolean; stale: boolean; attempts: number; browserError?: BrowserError }>
 }
 
 export type Menus = typeof Catalog.Type.menus
@@ -81,6 +83,15 @@ export function guardChromeProfile(close: () => Promise<void>, limit = 12_000) {
   }
 }
 
+export function usesSharedProfile(selected: readonly TestRef[]) {
+  if (!selected.some((test) => test.installation)) return true
+  return selected.some(
+    (test) =>
+      !test.installation &&
+      (test.layer === "browser" || test.layer === "chrome" || test.layer === "toolbar"),
+  )
+}
+
 // Install the exact files extracted from the archive. Browser-specific APIs
 // and the input capability stay on this side of the test process boundary.
 export async function openBrowser(
@@ -92,13 +103,7 @@ export async function openBrowser(
 ): Promise<BrowserSession> {
   // A focused installed run must stop before launching Chrome on the host.
   // For mixed suites the installed driver checks isolation independently.
-  const hasInstallation = selected.some((test) => test.installation)
-  const ordinary = selected.some(
-    (test) =>
-      !test.installation &&
-      (test.layer === "browser" || test.layer === "chrome" || test.layer === "toolbar"),
-  )
-  if (hasInstallation && selected.every((test) => test.installation)) {
+  if (selected.length && selected.every((test) => test.installation)) {
     const { requireOffline } = await import("./installed-scenario.ts")
     requireOffline(target)
   }
@@ -142,19 +147,23 @@ export async function openBrowser(
     if (!browser) throw new Error("Chrome closed")
     // Installed-only cases load both packages in their own isolated profile.
     // Never run their worker in the shared profile just to read Chrome's version.
-    let extensionId: string | undefined
-    if (!hasInstallation || ordinary) {
+    let installed:
+      | { id: string; errors: Awaited<ReturnType<typeof observeChromeErrors>> }
+      | undefined
+    if (usesSharedProfile(selected)) {
+      const errors = await observeChromeErrors(profile)
       const session = await browser.newBrowserCDPSession()
       const { id } = await session.send("Extensions.loadUnpacked", { path: unpacked })
       const { extensions } = await session.send("Extensions.getExtensions")
       if (!extensions.some((extension) => extension.enabled && extension.id === id))
         throw new Error("Extension not enabled")
       await session.detach()
-      extensionId = id
+      errors.loaded(id)
+      installed = { id, errors }
     }
-    function installedId() {
-      if (!extensionId) throw new Error("No extension in the shared profile")
-      return extensionId
+    function extension() {
+      if (!installed) throw new Error("No extension in the shared profile")
+      return installed
     }
     const version = browser.version()
     const shared = guardChromeProfile(() => profile.close())
@@ -165,10 +174,16 @@ export async function openBrowser(
       version,
       native: !!display,
       runFixture: (fixture, revision) =>
-        shared(() => runFixture(profile, installedId(), fixture, revision)),
+        shared(() => {
+          const { id, errors } = extension()
+          return runFixture(profile, id, fixture, revision, errors)
+        }),
       async scenario(test, nodes) {
         if (!test?.installation) {
-          const driver = await shared(() => chromeScenario(profile, installedId(), display, menus))
+          const { id, errors } = extension()
+          const driver = errors.guard(
+            await shared(() => chromeScenario(profile, id, display, menus)),
+          )
           return {
             step: (step) => shared(() => driver.step(step)),
             [Symbol.asyncDispose]: () => shared(() => driver[Symbol.asyncDispose]()),

@@ -40,7 +40,13 @@ const localCategories = [
 const isLocalCategory = Schema.is(Schema.Literals(localCategories))
 const edge = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16_384 }))
 export const Viewport = Schema.Struct({ width: edge, height: edge })
+const BrowserError = Schema.Struct({
+  context: Schema.Literals(["page", "popup", "worker"]),
+  kind: Schema.Literals(["exception", "rejection", "console.error", "console.assert"]),
+})
+export type BrowserError = typeof BrowserError.Type
 export const FailureDetail = Schema.Struct({
+  browserError: Schema.optionalKey(BrowserError),
   category: Schema.Literals([
     ...localCategories,
     "browser",
@@ -80,6 +86,7 @@ function localFailure(detail: FailureDetail) {
   return (
     isLocalCategory(detail.category) &&
     (!detail.assertion || detail.category === "assertion") &&
+    !detail.browserError &&
     !detail.missingOutcome &&
     !detail.step &&
     !detail.control &&
@@ -107,6 +114,7 @@ export function browserFailure(
   const locator = "control" in step && "locator" in step.control ? step.control.locator : undefined
   return {
     category: detail?.category ?? "browser",
+    ...(detail?.browserError && { browserError: detail.browserError }),
     step: step.op,
     ...(stepIndex !== undefined && { stepIndex }),
     ...(locator && { locator: "selector" in locator ? "selector" : "role" }),
@@ -161,6 +169,7 @@ export const CaseFailure = Schema.Struct({
     ({
       step,
       stepIndex,
+      browserError,
       locator,
       control,
       measurement,
@@ -170,6 +179,8 @@ export const CaseFailure = Schema.Struct({
       visual,
       missingOutcome,
     }) => {
+      if (browserError && (category !== "browser" || visual || viewport || measurement))
+        return false
       if ((visual || viewport) && (!control || !stepIndex)) return false
       if (
         visual &&
@@ -238,6 +249,11 @@ export function validFailures(receipt: TestReceipt, refs: readonly TestRef[], ta
       const index = failure.case - 1
       const ref = refs[index]
       const scenario = scenarios?.[index]
+      if (
+        failure.browserError &&
+        (target !== "chrome" || (scenario && scenario.status !== "failed"))
+      )
+        return false
       if (
         !scenario &&
         ref?.layer !== "toolbar" &&

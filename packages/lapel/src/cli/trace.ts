@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect"
 import type { BrowserContext } from "playwright"
 import type { TargetName } from "../target.ts"
+import { observeChromeRuntime } from "./chrome-runtime.ts"
 import { requestTrace, sessionStatus } from "./dev/client.ts"
 import { Diagnostic } from "./protocol.ts"
 import {
@@ -79,15 +80,8 @@ export function traceBuffer() {
   return { record, last, clearRuns, contexts: () => [...contexts.values()] }
 }
 
-// Toolbar bubbles are "other" targets and do not appear in Playwright's page
-// list. Read them over the private CDP pipe, including buffered startup events.
-// Check the execution world's real origin, never the script's forgeable URL.
 export async function collectTraces(context: BrowserContext) {
-  const browser = context.browser()
-  if (!browser) throw new Error("Cannot observe the isolated browser")
-  const session = await browser.newBrowserCDPSession()
   const buffer = traceBuffer()
-  const worlds = new Map<string, Map<number, string>>()
   let origin: string | undefined
   const pending: Array<{ world: string; value: unknown; time: number }> = []
   const accept = (world: string, value: unknown, time: number) => {
@@ -95,51 +89,16 @@ export async function collectTraces(context: BrowserContext) {
       if (pending.length < 64) pending.push({ world, value, time })
     } else if (world === origin) buffer.record(value, time)
   }
-  session.on("Target.receivedMessageFromTarget", ({ sessionId, message }) => {
-    const known = worlds.get(sessionId)
-    if (!known) return
-    const { method, params } = JSON.parse(message)
-    switch (method) {
-      case "Runtime.executionContextsCleared":
-        known.clear()
-        break
-      case "Runtime.executionContextDestroyed":
-        known.delete(params.executionContextId)
-        break
-      case "Runtime.executionContextCreated": {
-        const { origin, id } = params.context
-        const match = /^chrome-extension:\/\/[a-p]{32}(?=\/|$)/.exec(origin)
-        if (match) known.set(id, match[0])
-        break
+  await observeChromeRuntime(context, {
+    debug(world, text, time) {
+      if (text.length > 1024 || !text.startsWith(tracePrefix)) return
+      try {
+        accept(world, JSON.parse(text.slice(tracePrefix.length)), time)
+      } catch {
+        // An extension can also log arbitrary debug strings.
       }
-      case "Runtime.consoleAPICalled": {
-        const world = known.get(params.executionContextId)
-        if (!world || params.type !== "debug" || params.args.length !== 1) return
-        const text = params.args[0].value
-        if (typeof text !== "string" || text.length > 1024 || !text.startsWith(tracePrefix)) return
-        try {
-          accept(world, JSON.parse(text.slice(tracePrefix.length)), params.timestamp)
-        } catch {
-          // An extension can also log arbitrary debug strings.
-        }
-      }
-    }
+    },
   })
-  session.on("Target.detachedFromTarget", ({ sessionId }) => worlds.delete(sessionId))
-  session.on("Target.targetCreated", async ({ targetInfo: { type, targetId } }) => {
-    if (!["page", "other", "service_worker", "iframe"].includes(type)) return
-    try {
-      const { sessionId } = await session.send("Target.attachToTarget", { targetId })
-      worlds.set(sessionId, new Map())
-      await session.send("Target.sendMessageToTarget", {
-        sessionId,
-        message: JSON.stringify({ id: 1, method: "Runtime.enable" }),
-      })
-    } catch {
-      // Targets can disappear before attachment, particularly during reload.
-    }
-  })
-  await session.send("Target.setDiscoverTargets", { discover: true })
   return {
     last: buffer.last,
     clearRuns: buffer.clearRuns,

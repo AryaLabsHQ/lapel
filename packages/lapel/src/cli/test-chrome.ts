@@ -1,6 +1,7 @@
 import type { BrowserContext, CDPSession, Page } from "playwright"
 import type { Control } from "../testing/controls.ts"
 import type { ToolbarFixture } from "../testing.ts"
+import { observeChromeErrors } from "./browser-errors.ts"
 import { exercisePopup } from "./test-fixture.ts"
 
 type Fixture = typeof ToolbarFixture.Type
@@ -268,6 +269,19 @@ export async function resetStorage(page: Page, id: string) {
   })
 }
 export async function runFixture(
+  context: BrowserContext,
+  id: string,
+  fixture: Fixture,
+  revision: string | null,
+  observer?: Awaited<ReturnType<typeof observeChromeErrors>>,
+) {
+  if (observer) return observer.fixture(() => exercise(context, id, fixture, revision))
+  await using errors = await observeChromeErrors(context)
+  errors.loaded(id)
+  return await errors.fixture(() => exercise(context, id, fixture, revision))
+}
+
+async function exercise(
   context: BrowserContext,
   id: string,
   fixture: Fixture,
