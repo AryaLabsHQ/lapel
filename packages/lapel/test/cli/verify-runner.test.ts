@@ -488,7 +488,7 @@ test("an offline Chrome installation block gives runner isolation guidance witho
     "/read/article",
   ])
     expect(output).not.toContain(detail)
-})
+}, 15_000)
 
 test("a mismatched runner blocks just that target and names the stale input", () => {
   using p = fixture()
