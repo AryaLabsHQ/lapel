@@ -186,7 +186,10 @@ function scenarioDeclarations(example: (symbol: string) => string | undefined) {
     import * as Chrome from "@lapeljs/core/chrome"
     import * as BrowserTest from "@lapeljs/core/browser/testing"
     import * as Test from "@lapeljs/core/testing"
-    import { Effect, Schema } from "effect"
+    import { Context, Effect, Schema } from "effect"
+    class VisitLog extends Context.Service<VisitLog, {
+      markSeen: (input: string) => Effect.Effect<void>
+    }>()("VisitLog") {}
     import { UiSchema } from "effect/ui"
     const Page = ${example("Browser.ContentScript")}
     const Panel = ${example("Chrome.Popup")}

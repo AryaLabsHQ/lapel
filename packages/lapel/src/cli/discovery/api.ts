@@ -126,6 +126,7 @@ describe(
   'Chrome.Worker("Capture", { entry: "./worker.ts", actions: { GetSource: Action.make({ from: [Panel, Reader], success: Schema.String, error: Schema.String }) } })',
   [
     "Action.make",
+    "Chrome.Worker.action",
     "Chrome.sender",
     "Chrome.Navigation.beforeNavigate",
     "Chrome.Navigation.committed",
@@ -156,6 +157,19 @@ describe(
     "BrowserTest.scenario",
     "BrowserTest.Extension",
   ],
+)
+describe(
+  "@lapeljs/core/chrome",
+  "Chrome.Worker.action",
+  ["worker"],
+  [],
+  "Select a handler from an Effect service supplied by the worker layer. The worker checks the declared caller and payload before selecting the handler.",
+  "Chrome.Worker.action(VisitLog, (log) => log.markSeen, { authorize: (sender) => sender.tab?.incognito === false })",
+  ["Chrome.Worker", "Action.make", "Chrome.sender"],
+  [
+    "Provide the service in the worker layer. Select a function that accepts the declared payload and returns an Effect with the declared success and error types.",
+  ],
+  ["Test.worker", "BrowserTest.workerHost"],
 )
 describe(
   "@lapeljs/core/chrome",

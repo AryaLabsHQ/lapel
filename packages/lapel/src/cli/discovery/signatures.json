@@ -311,6 +311,10 @@
     "source": "src/chrome/entry.ts",
     "signature": "Chrome.Worker<const D extends Definitions = Record<never, never>>(id: string, props: Chrome.WorkerProps<D>): Chrome.WorkerResource<D>"
   },
+  "Chrome.Worker.action": {
+    "source": "src/chrome/worker-actions.ts",
+    "signature": "Chrome.Worker.action<Id, Service, P, S, E, R>(service: Context.Service<Id, Service>, select: (service: Service) => (input: P) => Effect.Effect<S, E, R>, options?: { readonly authorize: (sender: Chrome.Sender, input: NoInfer<P>) => boolean; }): Handler<Empty, P, S, E, Id | R>"
+  },
   "Chrome.compile": {
     "source": "src/compiler.ts",
     "signature": "Chrome.compile(graph: Extension.Graph): Effect.Effect<Plan, PlanError, never>"
