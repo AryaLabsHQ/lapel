@@ -3,6 +3,7 @@ import { Action } from "@lapeljs/core"
 import * as Chrome from "@lapeljs/core/chrome"
 import { BrowserTest as Test } from "@lapeljs/core/testing"
 import { Effect, Schema } from "effect"
+import { effectResult } from "../../src/cli/failure-effect.ts"
 import { BrowserStep } from "../../src/testing/protocol.ts"
 import { type BrowserScenario, runScenario } from "../../src/testing/session.ts"
 
@@ -108,6 +109,32 @@ test("control requests carry data only, including command and query keys", async
     { op: "storage.expectAll", values: {} },
     { op: "storage.expectAbsent", key: "draft" },
   ])
+})
+
+test("a command missing from covers fails before dispatch without printing the control", async () => {
+  const item = Test.scenario("MissingCover", {
+    target: Panel,
+    installation,
+    uses,
+    run: ({ page, popup }) =>
+      Effect.gen(function* () {
+        yield* page.open(fixture)
+        yield* popup.open(Panel)
+        yield* popup.button("Sensitive").click({ command: C.Toggle })
+      }),
+  })
+  const sent: string[] = []
+  const exit = await Effect.runPromiseExit(
+    runScenario(item, (step) =>
+      Effect.sync(() => {
+        sent.push(step.op)
+      }),
+    ),
+  )
+  expect(sent).toEqual(["page.open", "popup.open"])
+  const failure = effectResult(exit, import.meta.url)
+  expect(failure).toMatchObject({ category: "missing-coverage", line: expect.any(Number) })
+  expect(JSON.stringify(failure)).not.toContain("Sensitive")
 })
 
 test("installed controls enforce document scope, ownership and separate layout previews", async () => {

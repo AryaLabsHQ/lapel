@@ -164,7 +164,10 @@ async function report(command: string, entry: string, target: TargetName, arg?: 
   const graph = result.value
   assertInputs(entry, graph, undefined, source.files)
   const tests = await testRefs(entry)
-  const data = inspect(graph, entry, tests, command === "inspect" ? arg : undefined)
+  const data =
+    command === "explain"
+      ? (await import("./explain.ts")).explain(graph, entry, tests, arg ?? "")
+      : inspect(graph, entry, tests, command === "inspect" ? arg : undefined)
   if (sourceRevision(entry) !== source.revision)
     return {
       ok: false,

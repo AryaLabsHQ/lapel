@@ -8,13 +8,14 @@
     "examples/*"
   ],
   "scripts": {
-    "test:dev": "bun packages/lapel/test/cli/dev/browser.ts && bun packages/lapel/test/cli/dev/replan.browser.ts && bun packages/lapel/test/cli/browser.ts && bun packages/lapel/test/cli/tests-browser.ts && bun packages/lapel/test/cli/trace-browser.ts && bun packages/lapel/test/cli/verify-browser.ts && bun tests/benchmark.ts 1",
+    "test:dev": "bun packages/lapel/test/cli/dev/browser.ts && bun packages/lapel/test/cli/dev/replan.browser.ts && bun packages/lapel/test/cli/browser.ts && bun packages/lapel/test/cli/tests-browser.ts && bun packages/lapel/test/cli/browser-errors.browser.ts && bun packages/lapel/test/cli/trace-browser.ts && bun packages/lapel/test/cli/verify-browser.ts && bun tests/benchmark.ts 1",
     "bench:agent": "bun tests/benchmark.ts",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun run lint && bun run test",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "bun test packages examples/markdown-it/test tests/release-guard.test.ts",
+    "test": "bun test packages examples/markdown-it/test tests/release-guard.test.ts tests/package.test.ts site",
+    "docs:build": "bun site/build.ts",
     "build:example": "bun run examples/shortcut/build.ts",
     "test:native": "bun tests/browser/native.ts",
     "test:installed": "bun tests/browser/installed/run.ts",

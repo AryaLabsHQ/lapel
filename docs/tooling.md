@@ -1,6 +1,6 @@
 # Develop a browser extension
 
-Use Bun 1.5.0. From a checkout of this private repository, run
+Use Bun 1.5.0. From a checkout of this repository, run
 
 ```sh
 bun install --frozen-lockfile
@@ -11,6 +11,8 @@ bun run typecheck
 bun lapel inspect
 bun lapel build
 ```
+
+Use `--template popup` or `--template complete` for the [worker-backed Chrome starters](starters.md). The rest of this guide uses the default minimal starter.
 
 The starter toggles an outline around the active page with Ctrl+Shift+Y or Command+Shift+Y on macOS. In `resources.ts`, `Page.Mark` declares the action. The shortcut in `extension.ts` targets it and `page.ts` implements it.
 

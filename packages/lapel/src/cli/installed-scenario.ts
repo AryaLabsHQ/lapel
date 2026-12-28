@@ -1,13 +1,16 @@
 import { existsSync } from "node:fs"
 import { networkInterfaces } from "node:os"
+import type { CDPSession } from "playwright"
 import type { TargetName } from "../target.ts"
 import type { BrowserStep, Installation } from "../testing/protocol.ts"
 import { interact } from "./browser-chrome.ts"
 import type { ScenarioDriver, StepObservation } from "./browser-driver.ts"
+import { observeChromeErrors } from "./browser-errors.ts"
 import { chromeControl } from "./chrome-controls.ts"
 import { controlFailure } from "./control-failure.ts"
 import { launchBrowser } from "./dev/browser.ts"
 import { fixtureNetwork } from "./fixture-network.ts"
+import { type WorkerFixture, workerFixture } from "./fixture-worker.ts"
 import { expectAction } from "./installed-action.ts"
 import { type InstalledPackage, installedPackage } from "./installed-package.ts"
 import { installedPage } from "./installed-page.ts"
@@ -62,8 +65,19 @@ export async function installedScenario(
     await context.route(/^https?:/, (route) => route.abort())
     const network = await fixtureNetwork(context, installation, () => active?.id)
     cleanup.defer(() => network.close())
-    const pkg = await installedPackage(context, unpacked, installation)
+    const errors = await observeChromeErrors(context)
+    let worker: WorkerFixture | undefined
+    const clock = !!test.uses?.includes("clock")
+    const prepare =
+      clock || test.uses?.includes("fault")
+        ? (cdp: CDPSession) => {
+            worker = workerFixture(cdp, { clock })
+            return worker
+          }
+        : undefined
+    const pkg = await installedPackage(context, unpacked, installation, prepare)
     active = pkg
+    errors.loaded(pkg.id)
     const storage = test.uses?.includes("storage")
       ? await storageCheckpoints(context, pkg.id)
       : undefined
@@ -74,7 +88,8 @@ export async function installedScenario(
     const scripts = new Set<string>()
     let started = !pkg.previous
     let cold: "stopped" | "triggered" | undefined
-    page = await installedPage(context, pkg, installation)
+    const online = () => network.online
+    page = await installedPage(context, pkg, installation, online)
 
     function authorize(key: string, caller?: string) {
       const action = resources.get(key)
@@ -85,6 +100,11 @@ export async function installedScenario(
         !action.from?.includes(caller)
       )
         throw new Error("Unexpected installed action caller")
+    }
+
+    function workerStep(step: Parameters<WorkerFixture["step"]>[0]) {
+      if (!worker || pkg.previous) throw new Error("Expected the current instrumented worker")
+      return worker.step(step)
     }
 
     async function interactWithControl(
@@ -156,7 +176,22 @@ export async function installedScenario(
       switch (step.op) {
         case "fixture.expectPending":
         case "fixture.service":
+        case "fixture.disconnect":
+        case "fixture.reconnect":
           return network.step(step)
+        case "fault.dropReply":
+        case "fault.holdReply":
+          if (resources.get(step.action)?.type !== "Chrome.WorkerAction")
+            throw new Error("Unknown worker action")
+          return workerStep(step)
+        case "fault.refuseWrite":
+        case "fault.storageUnavailable":
+        case "fault.expectInjected":
+        case "fault.recover":
+        case "clock.pause":
+        case "clock.advance":
+        case "clock.resume":
+          return workerStep(step)
         case "page.control":
         case "popup.control":
           return interactWithControl(step)
@@ -174,7 +209,7 @@ export async function installedScenario(
           await network.retire()
           await pkg.upgrade()
           await storage?.afterUpgrade()
-          page = await installedPage(context, pkg, installation)
+          page = await installedPage(context, pkg, installation, online)
           return Observation.cdp
         }
         case "extension.expectSameId":
@@ -227,6 +262,7 @@ export async function installedScenario(
           panel = undefined
           return Observation.cdp
         case "storage.seed":
+        case "storage.corrupt":
         case "storage.checkpoint":
         case "storage.expectAll":
         case "storage.expectAbsent":
@@ -241,7 +277,11 @@ export async function installedScenario(
           )
             throw new Error("Unknown storage record")
           const changed = await storage.step(step)
-          if (step.op === "storage.seed" || step.op === "storage.checkpoint")
+          if (
+            step.op === "storage.seed" ||
+            step.op === "storage.corrupt" ||
+            step.op === "storage.checkpoint"
+          )
             return Observation.fixture
           return step.op === "storage.expectUnchanged"
             ? Observation.playwright
@@ -269,15 +309,18 @@ export async function installedScenario(
         }
       }
     }
-    return {
+    return errors.guard({
       async step(step) {
         page?.check()
         const result = await execute(step)
+        // Chrome drops the override for a whole renderer when any debugging
+        // session detaches from it, as opening or closing the popup does.
+        if (network.online !== undefined) await page?.connection(network.online)
         page?.check()
         return result
       },
       [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
-    }
+    })
   } catch (error) {
     await cleanup.disposeAsync()
     if (error instanceof Diagnostic) throw error

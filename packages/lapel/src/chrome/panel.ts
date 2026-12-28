@@ -42,6 +42,8 @@ interface Definition<H extends Host> {
   readonly id: string
   readonly uses: Binding.Uses<H>
   readonly run?: object
+  readonly query?: object
+  readonly invalidates?: readonly string[]
 }
 
 interface Wiring<R, H extends Host> {
@@ -68,6 +70,13 @@ export function commandTable<Id extends string, M extends Schema.Top, R, H exten
   const setup = commands?.[wiring]
   if (setup?.owner !== owner) throw new Error(`${id} requires its own command table`)
   return setup
+}
+
+/** @internal Access the planned command table without instantiating its layer. */
+export function panelDefinition(commands: object, id: string) {
+  if (!(wiring in commands)) return
+  const setup = commands[wiring] as Wiring<unknown, Host>
+  return setup.definitions.find((definition) => definition.id === id)
 }
 
 type Services<
@@ -172,7 +181,7 @@ export function panelMethods<const Id extends string, H extends Host>(
         definitions.some((item) => item.id === setup.id)
       )
         throw new Error(`Duplicate panel service: ${setup.id}`)
-      definitions.push({ id: setup.id, uses: setup.uses })
+      definitions.push({ id: setup.id, uses: setup.uses, query })
       queryLayers.push(setup.layer)
     }
     const services = Object.keys(table).map((name) => {
@@ -207,7 +216,12 @@ export function panelMethods<const Id extends string, H extends Host>(
         const issue = service.make
         service.make = (...args) => Command.afterRefetch(issue(...args), budget.value)
       }
-      definitions.push({ id: key, uses: spec.uses, ...(host === "content" && { run: spec.run }) })
+      definitions.push({
+        id: key,
+        uses: spec.uses,
+        run: spec.run,
+        ...(targets.length && { invalidates: targets.map((target) => target[querySetup].id) }),
+      })
       const build = CommandGrants.use((grants) =>
         Binding.resolve(spec.uses, host).pipe(
           Effect.updateService(Binding.Bindings, (access) =>

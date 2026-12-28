@@ -11,7 +11,7 @@ const isReport = Schema.is(Schema.Struct({ ok: Schema.Boolean }))
 
 // App modules run in a fresh process. Their logs and errors must not enter the machine stream.
 export async function projectReport(
-  command: "inspect" | "check" | "targets",
+  command: "explain" | "inspect" | "check" | "targets",
   entry: string,
   filter?: string,
   target: TargetName = "chrome",
@@ -79,6 +79,10 @@ export function failure(cause: unknown) {
 export function emit(command: string, json: boolean, result: object) {
   const ok = !isReport(result) || result.ok
   if (!ok) process.exitCode = 1
+  if (!json && ok && command === "explain")
+    return Effect.promise(() => import("./explain-text.ts")).pipe(
+      Effect.flatMap(({ describeExplanation }) => Console.log(describeExplanation(result))),
+    )
   return Console.log(JSON.stringify({ ...result, schemaVersion, command, ok }, null, json ? 0 : 2))
 }
 

@@ -110,6 +110,21 @@ const api = Command.make(
     }),
 ).pipe(Command.withDescription("List public APIs or describe a single symbol"))
 
+const doctor = Command.make("doctor", { entry, target, json }, ({ entry, target, json }) =>
+  Effect.promise(() => import("./doctor.ts")).pipe(
+    Effect.flatMap(({ runDoctor }) => runDoctor(resolve(entry), target, json)),
+  ),
+).pipe(
+  Command.withDescription("Check project and browser prerequisites without running the extension"),
+)
+
+const explain = Command.make(
+  "explain",
+  { id: Argument.String("id"), entry, target, json },
+  ({ id, entry, target, json }) =>
+    report("explain", json, () => projectReport("explain", resolve(entry), id, target)),
+).pipe(Command.withDescription("Follow one resource through its implementation and affected tests"))
+
 const inspect = Command.make(
   "inspect",
   { entry, target, id: id.pipe(Flag.optional), json },
@@ -362,6 +377,12 @@ const verify = Command.make(
       Flag.withDescription("Verify all declared browser targets sequentially"),
     ),
     json,
+    smart: Flag.Boolean("smart").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Choose affected tests against --base (default HEAD), falling back to a full run",
+      ),
+    ),
     clean: Flag.Boolean("clean").pipe(
       Flag.withDefault(false),
       Flag.withDescription(
@@ -390,23 +411,25 @@ const verify = Command.make(
       Flag.withDescription("Absolute path to a trusted local adapter for isolated verification"),
     ),
   },
-  ({ entry, target, all, json, clean, changed, base, plan, runner, ...isolation }) => {
+  ({ entry, target, all, json, clean, changed, smart, base, plan, runner, ...isolation }) => {
     const execute = async (signal?: AbortSignal) => {
       const browser = Option.getOrElse(target, () => "chrome" as const)
       const offline = offlineOptions(isolation, browser)
       if (offline && (all || Option.isSome(runner)))
         throw required("--offline without --all or --runner")
       if (
+        (smart && (clean || changed)) ||
         (clean && changed) ||
-        (!all && !clean && !changed && !offline) ||
-        changed !== Option.isSome(base) ||
+        (!all && !clean && !changed && !smart && !offline) ||
+        (!smart && changed !== Option.isSome(base)) ||
         (Option.isSome(base) && !base.value.trim())
       ) {
-        throw required("either --clean or --changed --base <gitref>")
+        throw required("one of --clean, --changed --base <gitref>, or --smart [--base <gitref>]")
       }
       if (Option.isSome(runner) && !isAbsolute(runner.value))
         throw required("an absolute executable path for --runner")
       const options = {
+        smart,
         base: Option.getOrUndefined(base),
         plan,
         ...(Option.isSome(runner) && { runner: runner.value }),
@@ -532,6 +555,8 @@ const cli = Command.make("lapel").pipe(
   Command.withSubcommands([
     create,
     api,
+    doctor,
+    explain,
     inspect,
     check,
     test,
@@ -548,7 +573,10 @@ export function run(args: readonly string[]) {
   const json = args.includes("--json")
   const [name] = args
   const command =
-    name && ["api", "inspect", "check", "test", "dev", "trace", "verify"].includes(name)
+    name &&
+    ["api", "doctor", "explain", "inspect", "check", "test", "dev", "trace", "verify"].includes(
+      name,
+    )
       ? name
       : "lapel"
   const program = Command.runWith(cli, { version, renderErrors: !json })(args)

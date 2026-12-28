@@ -26,10 +26,11 @@ import {
   loadInspection,
   resolveBase,
   saveBaseline,
+  smartPlan,
   type VerificationPlan,
 } from "./change-select.ts"
-import { type Focus, focusPlan } from "./focused.ts"
-import { type OfflineOptions, runOffline } from "./offline.ts"
+import { focusPlan } from "./focused.ts"
+import { runOffline } from "./offline.ts"
 import { assess, receiptGrade, receiptStatus, requirements, type Status } from "./proof.ts"
 import {
   Diagnostic,
@@ -44,6 +45,15 @@ import { groupTests } from "./runner-protocol.ts"
 import { safariNativeSetup } from "./safari/fixture.ts"
 import { runTests, type TestReceipt } from "./tests.ts"
 import { type RunnerInputs, runnerInputs } from "./verify-inputs.ts"
+import {
+  diagnosticReport,
+  evidenceSummary,
+  receiptReport,
+  rerun,
+  selectionInfo,
+  unverified,
+  type VerificationRequest,
+} from "./verify-report.ts"
 
 const nextStep = {
   inputs:
@@ -160,12 +170,8 @@ export async function extract(scratch: string, outdir: string, unpacked: string)
   return { sha256, bytes: bytes.length, files: files.size }
 }
 
-interface VerifyOptions {
+interface VerifyOptions extends VerificationRequest {
   readonly target: TargetName
-  readonly base: string | undefined
-  readonly plan: boolean
-  readonly runner?: string | OfflineOptions
-  readonly focus?: Focus
   readonly signal?: AbortSignal
   readonly inputs?: RunnerInputs
 }
@@ -219,10 +225,8 @@ interface VerifiedReceipt extends TestReceipt {
 const chromeSetup =
   "Run lapel verify --clean --json on isolated Linux with Xvfb, xauth, xdotool, xclip and Playwright Chromium installed."
 
-export async function verify(
-  entry: string,
-  { base, target, plan: planOnly, runner, focus, signal, inputs: shared }: VerifyOptions,
-) {
+export async function verify(entry: string, options: VerifyOptions) {
+  const { base, target, plan: planOnly, runner, focus, signal, inputs: shared, smart } = options
   const offline = typeof runner === "object"
   const nativeSetup = offline
     ? "Check the local Docker engine and the packaged Chrome fixtures, then rerun with --offline."
@@ -251,6 +255,7 @@ export async function verify(
   let artifact: Awaited<ReturnType<typeof extract>> | null = null
   let browser: Pick<BrowserSession, "target" | "version" | "native"> | null = null
   let plan: VerificationPlan | null = null
+  let reason: ReturnType<typeof smartPlan>["reason"] | undefined
   let catalogSha256: string | null = null
   let selection: ReturnType<typeof focusPlan> | undefined
   let required: ReturnType<typeof requirements> = []
@@ -326,10 +331,22 @@ export async function verify(
         message: "The inspected manifest differs from the packaged extension.",
         next: `Use deterministic declarations and check lapel inspect --target ${target} --json.`,
       })
-    plan =
-      base === undefined
-        ? cleanPlan(entry, target, catalog)
-        : changePlan(entry, base, target, catalog)
+    if (smart) {
+      const result = smartPlan(
+        entry,
+        base ?? "HEAD",
+        target,
+        catalog,
+        offline && !!(runner.baselines || runner.previousZip),
+      )
+      plan = result.plan
+      reason = result.reason
+    } else {
+      plan =
+        base === undefined
+          ? cleanPlan(entry, target, catalog)
+          : changePlan(entry, base, target, catalog)
+    }
     if (focus) {
       if (!offline || !inputs || planOnly || target !== "chrome" || base !== undefined)
         throw new Error("Invalid browser selection")
@@ -465,6 +482,7 @@ export async function verify(
           diagnostics.push({
             code: "VerifyScenarioFailed",
             phase,
+            field: layer,
             resource: id,
             message: `The ${layer} scenario group did not pass.`,
             next: offline
@@ -563,10 +581,18 @@ export async function verify(
         "With activeTab alone, a context menu visible on the main page may be missing inside a subframe, including a srcdoc frame.",
       next: "Check the menu in the intended frame and verify its effect there. A main-page result cannot establish frame access.",
     })
+  const command = rerun(entry, target, options, plan?.base?.commit)
+  const affected = smart ? reason === "affected" : base !== undefined
   return {
     ok: status === "passed" || status === "planned" || status === "unaffected",
     status,
-    clean: base === undefined && !focus,
+    clean: base === undefined && !focus && !smart,
+    selection: {
+      ...selectionInfo(options, plan?.base?.commit),
+      scope: !plan ? "pending" : focus ? "focused" : affected ? "affected" : "all",
+      ...(reason && { reason }),
+    },
+    rerun: command,
     ...(focus && { focus, baseline: selection?.baseline ?? null }),
     target,
     revision,
@@ -585,10 +611,14 @@ export async function verify(
         jobId: execution.job.id,
       },
     }),
-    receipts: stale
-      ? receipts.map((receipt) => ({ ...receipt, stale: true, status: "stale" }))
-      : receipts,
+    receipts: receipts.map((receipt) => receiptReport(target, receipt, stale)),
+    evidenceSummary: evidenceSummary(
+      plan,
+      receipts,
+      !stale && checks[target] === "passed" && checks.archive === "passed",
+    ),
+    unverified: unverified(plan, required, evidence, diagnostics, stale),
     evidence: stale ? evidence.map((item) => ({ ...item, status: "stale" })) : evidence,
-    diagnostics,
+    diagnostics: diagnosticReport(target, diagnostics, command),
   }
 }

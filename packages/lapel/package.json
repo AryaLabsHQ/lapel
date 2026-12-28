@@ -20,6 +20,8 @@
     "effect": "^4.2.2"
   },
   "devDependencies": {
+    "@ui-sdk/core": "0.1.0-beta.26",
+    "@ui-sdk/web": "0.1.0-beta.26",
     "effect": "4.2.2"
   },
   "bin": {
@@ -27,6 +29,8 @@
     "create-lapel": "./src/cli/create-lapel.ts"
   },
   "dependencies": {
+    "@babel/parser": "7.29.21",
+    "@babel/types": "7.29.20",
     "@effect/platform-bun": "4.2.2",
     "fflate": "0.8.4",
     "playwright": "1.66.1"
@@ -37,7 +41,7 @@
     "url": "git+https://github.com/AryaLabsHQ/lapel.git",
     "directory": "packages/lapel"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "publishConfig": {
     "access": "public"
   }

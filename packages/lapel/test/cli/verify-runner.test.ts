@@ -102,7 +102,7 @@ function fixture(safari = false) {
           process.execPath,
           cli,
           "verify",
-          ...(args.includes("--changed") ? [] : ["--clean"]),
+          ...(args.includes("--changed") || args.includes("--smart") ? [] : ["--clean"]),
           "--runner",
           path,
           "--json",
@@ -161,6 +161,8 @@ test("--all dispatches each target once and binds its proof to the local package
     expect(report.results[i]).toMatchObject({
       target,
       status: "passed",
+      evidenceSummary: { installed: true, artifactMatched: true, passed: 1, failed: 0, blocked: 0 },
+      unverified: [],
       runner: { platform: "linux", toolchain: job.toolchain },
       receipts: [
         {
@@ -200,6 +202,14 @@ test("a passing supplemental WebKit report leaves Safari triggers and the full m
         target: "safari",
         status: "blocked",
         checks: { safari: "passed", scenarios: "blocked" },
+        evidenceSummary: {
+          installed: true,
+          artifactMatched: true,
+          passed: 0,
+          failed: 0,
+          blocked: 1,
+        },
+        unverified: [{ id: "mark-page", reason: "blocked", required: "keyboard.press" }],
         runner: { platform: "darwin" },
         browser: { version: "27.3", native: false },
         receipts: [{ status: "blocked", grade: "not-run" }],
@@ -269,6 +279,16 @@ test("changing the workspace lockfile invalidates proof even without source drif
   )
   expect(report.status).toBe("stale")
   expect(report.results[0].receipts[0].stale).toBe(true)
+  expect(report.results[0].evidenceSummary).toEqual({
+    installed: false,
+    artifactMatched: false,
+    passed: 0,
+    failed: 0,
+    blocked: 0,
+  })
+  expect(report.results[0].unverified).toEqual([
+    { id: "mark-page", reason: "stale", required: "keyboard.press" },
+  ])
   expect(p.jobs()).toHaveLength(1)
   expect(p.jobs()[0].job.toolchain.lockfileSha256).toBe(Bun.SHA256.hash("{}", "hex"))
 })
@@ -441,6 +461,22 @@ test("an offline Chrome installation block gives runner isolation guidance witho
   })
   const jobs = p.jobs()
   expect(jobs).toMatchObject([{ job: { target: "chrome", selection: [0] } }])
+  const emptyProfile = p.adapter(`
+    const result = JSON.parse(reply)
+    Object.assign(result.receipts[0], {
+      id: "Capture", passed: 0, failed: 1, failedCases: [1],
+      scenarios: [{name:"Upgrade", status:"blocked", code:"LAPEL_INSTALLATION_OFFLINE", failedStep:"session", steps:[]}]
+    })
+    console.log(JSON.stringify(result))
+  `)
+  expect(p.verify(emptyProfile, 1)).toMatchObject({
+    status: "blocked",
+    checks: { chrome: "passed" },
+    evidenceSummary: { installed: false, artifactMatched: true, passed: 0, failed: 0, blocked: 1 },
+    diagnostics: expect.arrayContaining([
+      expect.objectContaining({ code: "LAPEL_INSTALLATION_OFFLINE" }),
+    ]),
+  })
   const output = JSON.stringify({ report, jobs })
   for (const detail of [
     p.cwd,
@@ -597,3 +633,43 @@ test("verify-runner bounds stdin before project access and never echoes invalid 
     })
   }
 })
+
+test("smart runner failures preserve repeatable scope and stable identities across jobs", () => {
+  using p = fixture()
+  const commit = commitFixture(p, "extension.ts", "resources.ts", "page.ts", "lapel.tests.ts")
+  const adapter = p.adapter(`
+    const result = JSON.parse(reply)
+    const receipt = result.receipts[0]
+    Object.assign(receipt, {passed:0, failed:1, failedCases:[1], failures:[{
+      case:1, category:"browser", file:"lapel.tests.ts", step:"keyboard.press", stepIndex:3,
+      rerun:"bun lapel test --target chrome --id mark-page --layer browser --json"
+    }]})
+    const scenario = receipt.scenarios[0]
+    Object.assign(scenario, {status:"failed", failedStep:"keyboard.press", steps:scenario.steps.slice(0,2)})
+    console.log(JSON.stringify(result))
+  `)
+  const first = p.verify(adapter, 1, "--smart")
+  expect(first).toMatchObject({
+    status: "failed",
+    selection: { mode: "smart", base: "HEAD", commit, scope: "all", reason: "unchanged" },
+    evidenceSummary: { passed: 0, failed: 1, blocked: 0 },
+    unverified: [{ id: "mark-page", required: "keyboard.press", reason: "failed" }],
+    diagnostics: [
+      {
+        code: "VerifyScenarioFailed",
+        failureId: expect.stringMatching(/^verify-[a-f0-9]+$/),
+        rerun: first.rerun,
+      },
+    ],
+    receipts: [{ failures: [{ case: 1, failureId: expect.stringMatching(/^verify-[a-f0-9]+$/) }] }],
+  })
+  expect(first.rerun).toBe(
+    `bun lapel verify --target chrome --smart --base ${commit} --runner "\${LAPEL_RUNNER:?}" --json`,
+  )
+  expect(JSON.stringify(first)).not.toContain(adapter)
+  appendFileSync(join(p.path, "page.ts"), "\n// edit")
+  const second = p.verify(adapter, 1, "--smart", "--base", commit)
+  expect(second.revision).not.toBe(first.revision)
+  expect(second.receipts[0].failures[0].failureId).toBe(first.receipts[0].failures[0].failureId)
+  expect(second.diagnostics[0].failureId).toBe(first.diagnostics[0].failureId)
+}, 15000)

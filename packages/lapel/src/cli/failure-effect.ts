@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url"
 import { Exit, Schema } from "effect"
+import { MissingCoverage } from "../testing/controls.ts"
 import { Assertion, type CaseResult, type FailureDetail } from "./failure.ts"
 
 // Effect UI errors can include a complete rendered tree. Classify known
@@ -71,6 +72,10 @@ export function effectResult(
   const error = reason._tag === "Die" ? reason.defect : reason.error
   try {
     if (error instanceof Error) {
+      if (error.cause instanceof MissingCoverage) {
+        const line = sourceLine(error.cause.site, source, true)
+        return { category: "missing-coverage", ...(line && { line }) }
+      }
       const line = sourceLine(error, source, false)
       return { ...classify(error, fallback), ...(line && { line }) }
     }

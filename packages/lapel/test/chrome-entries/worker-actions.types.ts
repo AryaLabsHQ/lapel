@@ -113,3 +113,41 @@ Worker.implement({
   // @ts-expect-error This service is absent from the provided Layer.
   actions: { Add: { uses: {}, run: () => Missing.useSync((n) => n) } },
 })
+
+const actions = {
+  add: (delta: number) => Effect.succeed(delta + 1),
+  text: (delta: string) => Effect.succeed(delta.length),
+  label: (delta: number) => Effect.succeed(String(delta)),
+  fail: (delta: number) => Effect.fail(delta),
+  count: () => Counter,
+}
+class MathService extends Context.Service<MathService, { actions: typeof actions }>()(
+  "Test/Math",
+) {}
+const math = Layer.succeed(MathService, { actions })
+const add = Chrome.Worker.action(MathService, (service) => service.actions.add, {
+  authorize: (sender, input) => !!sender.id && input > 0,
+})
+Worker.implement({ layer: math, actions: { Add: add } })
+// @ts-expect-error The service cannot be acquired without a layer.
+Worker.implement({ actions: { Add: add } })
+// @ts-expect-error An unrelated layer cannot supply the selected service.
+Worker.implement({ layer: Layer.succeed(Counter, 1), actions: { Add: add } })
+const count = Chrome.Worker.action(MathService, (service) => service.actions.count)
+// @ts-expect-error The selected operation also requires Counter.
+Worker.implement({ layer: math, actions: { Add: count } })
+Worker.implement({ layer: Layer.merge(math, Layer.succeed(Counter, 1)), actions: { Add: count } })
+const text = Chrome.Worker.action(MathService, (service) => service.actions.text)
+// @ts-expect-error The method must accept the decoded number.
+Worker.implement({ layer: math, actions: { Add: text } })
+const label = Chrome.Worker.action(MathService, (service) => service.actions.label)
+// @ts-expect-error The success schema requires a number.
+Worker.implement({ layer: math, actions: { Add: label } })
+const fail = Chrome.Worker.action(MathService, (service) => service.actions.fail)
+// @ts-expect-error The typed error must be a string.
+Worker.implement({ layer: math, actions: { Add: fail } })
+// @ts-expect-error The selector must return an Effect operation.
+Chrome.Worker.action(MathService, () => (delta: number) => delta)
+const authorize = async () => true
+// @ts-expect-error Authorization is synchronous.
+Chrome.Worker.action(MathService, (service) => service.actions.add, { authorize })

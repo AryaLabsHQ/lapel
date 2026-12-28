@@ -7,8 +7,9 @@ export { api } from "./discovery/api.ts"
 
 const sorted = (values: Iterable<string>) => [...new Set(values)].sort()
 
-function index(plan: Plan, entry: string) {
-  const { root, metadata, entries } = sources(plan, entry)
+export function resourceIndex(plan: Plan, entry: string) {
+  const source = sources(plan, entry)
+  const { root, metadata, entries } = source
   function transport(edge: Edge) {
     if (edge.operation === "worker-rpc" || edge.operation === "script-rpc") return edge.operation
     if (edge.operation === "invoke" && plan.target.name === "safari") return "script-injection"
@@ -143,13 +144,27 @@ function index(plan: Plan, entry: string) {
       permissions: charged(edge),
     }))
   }
-  return { ids, node, dependencies, callers, root, nestedPath }
+  function resource(id: string, phase: "inspect" | "explain") {
+    if (!ids.includes(id))
+      throw new Diagnostic({
+        phase,
+        code: "UnknownResource",
+        message: "No planned resource or binding has this id.",
+        next: `Run lapel inspect --target ${plan.target.name} --json and choose a nodes[].id.`,
+        expected: ids,
+      })
+    return node(id)
+  }
+  return { ids, node, resource, dependencies, callers, root, nestedPath, source }
 }
 
 export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], id?: string) {
   const target = plan.target.name
   const tests = catalog.filter((test) => appliesTo(test, target))
-  const { ids, node, dependencies, callers, root, nestedPath } = index(plan, entry)
+  const { ids, node, resource, dependencies, callers, root, nestedPath } = resourceIndex(
+    plan,
+    entry,
+  )
   const installed = tests.filter((test) => test.installation || test.covers)
   const nodes = id === undefined || installed.length ? ids.map((key) => node(key)) : []
   if (installed.length) validateResources(nodes, installed, target)
@@ -171,16 +186,7 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
       tests,
     }
   }
-  if (!ids.includes(id)) {
-    throw new Diagnostic({
-      phase: "inspect",
-      code: "UnknownResource",
-      message: "No planned resource or binding has this id.",
-      next: `Run lapel inspect --target ${target} --json and choose a nodes[].id.`,
-      expected: ids,
-    })
-  }
-  const current = node(id)
+  const current = resource(id, "inspect")
   const registered = tests.filter((test) => matchesId(test, id))
   return {
     ...current,

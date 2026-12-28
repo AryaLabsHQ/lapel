@@ -55,6 +55,7 @@ export function expected(
     case "page.expectScript":
     case "page.expectAction":
     case "popup.expectAction":
+    case "fault.expectInjected":
       return installed ? cdp : undefined
     case "page.permission":
     case "fixture.service":
@@ -64,7 +65,18 @@ export function expected(
     case "page.time":
     case "page.fetch":
     case "storage.seed":
+    case "storage.corrupt":
     case "storage.checkpoint":
+    case "fixture.disconnect":
+    case "fixture.reconnect":
+    case "fault.refuseWrite":
+    case "fault.storageUnavailable":
+    case "fault.dropReply":
+    case "fault.holdReply":
+    case "fault.recover":
+    case "clock.pause":
+    case "clock.advance":
+    case "clock.resume":
       return installed ? fixture : undefined
     case "fixture.expectPending":
     case "page.expectActive":

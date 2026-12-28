@@ -8,6 +8,7 @@ import { BrowserStep } from "../testing/protocol.ts"
 import { ToolbarFixture, testLayers } from "../testing.ts"
 import type { BrowserSession, Menus, StepObservation } from "./browser-driver.ts"
 import {
+  BrowserFailure,
   browserFailure,
   CaseFailure,
   CaseResult,
@@ -383,6 +384,7 @@ async function runScenario(
       return { name, status: "failed", steps, failedStep: trigger === -1 ? "trigger" : "assertion" }
     return { name, status: "passed", steps }
   } catch (error) {
+    if (error instanceof BrowserFailure && error.detail.browserError) detail.failure = error.detail
     if (error instanceof Diagnostic) {
       const { code } = error.fields
       // Discovery already succeeded. A child that exited or timed out during
@@ -515,24 +517,35 @@ export async function runFixtures(
   const fixtures = Schema.decodeUnknownSync(Schema.Array(ToolbarFixture))(
     await catalog(entry, selection),
   )
-  const results = []
+  let stale = false
+  let clipboardAttempts: number | null = 0
+  const outcomes: CaseResult[] = []
   for (const fixture of fixtures) {
-    results.push(
-      await run(fixture).catch((error) => {
-        if (error instanceof Diagnostic) throw error
-        return null
-      }),
-    )
+    try {
+      const result = await run(fixture)
+      stale ||= result.stale
+      if (clipboardAttempts !== null) clipboardAttempts += result.attempts
+      outcomes.push(
+        result.browserError
+          ? { category: "browser", browserError: result.browserError }
+          : result.passed
+            ? true
+            : { category: "fixture" },
+      )
+    } catch (error) {
+      if (error instanceof Diagnostic) throw error
+      clipboardAttempts = null
+      outcomes.push(
+        error instanceof BrowserFailure && error.detail.browserError
+          ? error.detail
+          : { category: "fixture" },
+      )
+    }
   }
   return {
-    ...caseReceipt(
-      selection,
-      results.map((result) => (result?.passed === true ? true : { category: "fixture" })),
-    ),
-    stale: results.some((result) => result?.stale),
+    ...caseReceipt(selection, outcomes),
+    stale,
     clipboard,
-    clipboardAttempts: results.includes(null)
-      ? null
-      : results.reduce((sum, result) => sum + (result?.attempts ?? 0), 0),
+    clipboardAttempts,
   }
 }

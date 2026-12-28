@@ -21,6 +21,8 @@ Open line 42 in the registered source file. If the operation came from a separat
 
 Run `rerun` from the extension directory. This repeats the matching resource and layer, including browser groups that declare that resource in `covers`. To repeat the original `--id` selection, use `focus.id` from the report. For a local screenshot at the failing control, add `--capture-failures --artifacts test-results/debug` with a fresh destination. If you used a custom entry, add that entry after `test`. Preserve any [installed test prerequisites](installed.md), including `LAPEL_PREVIOUS_ZIP` for an upgrade. A blocked scenario needs its runner or session setup resolved before a retry. Check a stale receipt against the current revision before acting on it.
 
+A `missing-coverage` failure means a control named a command that the scenario omitted from `covers`. Add the command reference to the scenario’s `covers` array and rerun. Lapel rejects the request before dispatching the input.
+
 A case that completes all its steps can still fail an assertion. Check `missingOutcome` for the first resource that lacks proof. For a [command](journeys.md), look for a named input followed by a changed result.
 
 For `duplicate-screenshot`, choose a new name across the entire run. For `screenshot-limit`, check the [image limits](visual.md#compare-later-runs). A comparison mismatch keeps the actual dimensions and pixel counts on the failed scenario’s last step under `visual`.

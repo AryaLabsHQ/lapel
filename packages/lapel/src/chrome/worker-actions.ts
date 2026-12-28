@@ -36,6 +36,27 @@ type Handler<U extends Uses, P, S, E, R> = {
   readonly authorize?: (sender: Sender, input: P) => boolean
   readonly run: (api: API<U>, input: P) => Effect.Effect<S, E, R>
 }
+
+// Discovery can identify a binding without starting the layer or calling the selector.
+export const serviceActions = new WeakMap<
+  object,
+  { readonly service: Context.Key<unknown, unknown>; readonly select: object }
+>()
+
+/** Select an Effect operation from the worker layer after caller and payload checks. */
+export function serviceAction<Id, Service, P, S, E, R>(
+  service: Context.Service<Id, Service>,
+  select: (service: Service) => (input: P) => Effect.Effect<S, E, R>,
+  options?: { readonly authorize: (sender: Sender, input: NoInfer<P>) => boolean },
+): Handler<Empty, P, S, E, Id | R> {
+  const authorize = options?.authorize
+  if (options !== undefined && typeof authorize !== "function")
+    throw new Error("Worker.action options require an authorize function")
+  const run = (_api: API<Empty>, input: P) => service.use((value) => select(value)(input))
+  serviceActions.set(run, { service, select })
+  return { uses: {}, run, ...(authorize && { authorize }) }
+}
+
 type Actions<D, U extends { [K in keyof D]: Uses }, R> = {
   readonly [K in keyof U]: K extends keyof D
     ? D[K] extends Action.Spec<infer P, infer S, infer E>

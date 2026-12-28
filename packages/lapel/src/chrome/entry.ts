@@ -3,7 +3,7 @@ import type { Definitions } from "../action.ts"
 import { isWorkerPermission, type WorkerPermission } from "../capability.ts"
 import { make, PlanError, Registry, validId } from "../resource.ts"
 import { validHostPattern } from "./matches.ts"
-import { workerMethods } from "./worker-actions.ts"
+import { serviceAction, workerMethods } from "./worker-actions.ts"
 
 export { type Startup, StartupImplementation } from "./host.ts"
 
@@ -96,3 +96,5 @@ export function Worker<const D extends Definitions = Record<never, never>>(
   )
   return workerMethods(worker, props.actions)
 }
+
+Worker.action = serviceAction

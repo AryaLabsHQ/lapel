@@ -10,6 +10,7 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 import { agentProject, commitFixture } from "../../../../tests/agent-project.ts"
+import { loadInspection, saveBaseline } from "../../src/cli/change-select.ts"
 
 const cli = join(import.meta.dir, "../../src/cli/lapel.ts")
 function run(cwd: string, status: number, ...args: string[]) {
@@ -24,6 +25,7 @@ test("verify help explains browser defaults, selection and planning", () => {
   expect(result.exitCode).toBe(0)
   const help = Bun.stripANSI(result.stdout.toString())
   expect(help).toMatch(/--target .*defaults to Chrome/)
+  expect(help).toMatch(/--smart .*affected tests/)
   expect(help).toMatch(/--clean .*all registered tests/)
   expect(help).toMatch(/--changed .*changes since --base/)
   expect(help).toMatch(/--base .*Git ref or commit/)
@@ -34,6 +36,8 @@ test("verification modes require an explicit, unambiguous scope", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "verify-options-"))
   for (const flags of [
     ["--changed"],
+    ["--smart", "--clean"],
+    ["--smart", "--changed", "--base", "HEAD"],
     ["--plan"],
     ["--clean", "--base", "HEAD"],
     ["--clean", "--changed", "--base", "HEAD"],
@@ -65,6 +69,7 @@ test("planning exposes missing native proof without building, running scenarios 
     status: "planned",
     ok: true,
     clean: true,
+    selection: { mode: "clean", base: null, scope: "all" },
     planOnly: true,
     target: "chrome",
     artifact: null,
@@ -97,6 +102,11 @@ test("removing one scenario on an unseen base retains the menu obligation", () =
     '.filter(item => item.name !== "CopySelection")',
   )
   const result = changed(temp.path)
+  expect(result.selection).toMatchObject({
+    mode: "changed",
+    base: "HEAD",
+    commit: result.plan.base.commit,
+  })
   expect(result.plan.base.graph).toBe("unknown")
   expect(result.plan.changed).toEqual(["test/Browser.cases.ts"])
   const id = "copy-selection-as-markdown"
@@ -167,4 +177,98 @@ test("an unsupported Git link reports its path and an actionable alternative", (
       { code: "VerifyBasePath", source: "alias.ts", next: expect.stringContaining("--clean") },
     ],
   })
+  expect(run(temp.path, 0, "--smart", "--plan")).toMatchObject({
+    selection: { scope: "all", reason: "unsupported-path" },
+    plan: { base: null },
+    required: [{ id: "mark-page", required: "keyboard.press" }],
+  })
 })
+
+test("smart plans use a pinned local graph and select changed groups offline without launching Docker", async () => {
+  using project = agentProject()
+  const entry = join(project.path, "extension.ts")
+  const commit = commitFixture(project, ".", ":(exclude)node_modules")
+  const catalog = await loadInspection(entry, "chrome")
+  saveBaseline(entry, "chrome", catalog)
+  appendFileSync(join(project.path, "test/Panel.cases.ts"), "\n// review popup behavior")
+  const plan = run(project.path, 0, "--smart", "--offline", "--plan")
+  expect(plan).toMatchObject({
+    status: "planned",
+    clean: false,
+    selection: { mode: "smart", base: "HEAD", commit, scope: "affected", reason: "affected" },
+    plan: { base: { graph: "known", commit }, changed: ["test/Panel.cases.ts"] },
+    rerun: `bun lapel verify --target chrome --smart --base ${commit} --plan --offline --json`,
+    evidenceSummary: { installed: false, artifactMatched: false, passed: 0, failed: 0, blocked: 0 },
+    browser: null,
+    receipts: [],
+    evidence: [],
+  })
+  expect(plan.plan.affected.tests.length).toBeLessThan(catalog.tests.length)
+  expect(plan.plan.affected.tests).toContainEqual(
+    expect.objectContaining({ id: "Panel/CopyPage", layer: "play" }),
+  )
+  expect(plan.unverified).toContainEqual(
+    expect.objectContaining({ id: "Panel", reason: "not-run" }),
+  )
+  const full = run(
+    project.path,
+    0,
+    "--smart",
+    "--base",
+    commit,
+    "--plan",
+    "--offline",
+    "--artifacts",
+    "PRIVATE_OUTPUT",
+    "--baselines",
+    "PRIVATE_INPUT",
+    "--capture-failures",
+  )
+  expect(full.selection).toMatchObject({
+    mode: "smart",
+    base: commit,
+    scope: "all",
+    reason: "external-inputs",
+  })
+  expect(full.plan.affected.tests).toEqual(catalog.tests)
+  expect(full.rerun).toContain("--capture-failures")
+  expect(full.rerun).toContain("LAPEL_ARTIFACTS")
+  expect(JSON.stringify(full)).not.toContain("PRIVATE_")
+  appendFileSync(join(project.path, "src/Panel.css"), "\n/* style */")
+  const styles = run(project.path, 0, "--smart", "--plan")
+  expect(styles.selection).toMatchObject({ scope: "all", reason: "styles" })
+  expect(styles.plan.affected.tests).toEqual(catalog.tests)
+}, 15000)
+
+test("smart plans never turn an unchanged baseline, missing Git or an untracked addition into an empty pass", () => {
+  using project = agentProject()
+  const commit = commitFixture(project, ".", ":(exclude)node_modules")
+  const all = run(project.path, 0, "--all", "--smart", "--plan")
+  expect(all.selection).toEqual({ mode: "smart", base: "HEAD", commit })
+  for (const result of all.results) {
+    expect(result.selection).toMatchObject({
+      mode: "smart",
+      base: "HEAD",
+      commit,
+      scope: "all",
+      reason: "unchanged",
+    })
+    expect(result.plan.changed).toEqual([])
+    expect(result.plan.affected.tests.length).toBeGreaterThan(0)
+    expect(result.receipts).toEqual([])
+  }
+  const absent = run(project.path, 0, "--smart", "--base", "missing-local-branch", "--plan")
+  expect(absent.selection).toMatchObject({
+    mode: "smart",
+    base: "missing-local-branch",
+    commit: null,
+    scope: "all",
+    reason: "unavailable-base",
+  })
+  expect(absent.plan.base).toBeNull()
+  writeFileSync(join(project.path, "new-module.ts"), "export {}")
+  const added = run(project.path, 0, "--smart", "--plan")
+  expect(added.plan.changed).toEqual(["new-module.ts"])
+  expect(added.selection).toMatchObject({ mode: "smart", scope: "all", reason: "unknown-graph" })
+  expect(added.plan.affected.tests).toEqual(absent.plan.affected.tests)
+}, 15000)

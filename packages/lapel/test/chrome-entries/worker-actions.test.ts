@@ -200,6 +200,92 @@ test("register first, share one scoped layer across actions and events and disca
   }
 })
 
+test("service actions dispatch only authorized, decoded requests against the current layer", async () => {
+  const { onMessage } = platform()
+  const Tally = Chrome.Worker("Tally", {
+    entry: "./worker-plan-entry.ts",
+    actions: {
+      Add: Action.make({
+        from: [Panel],
+        payload: Schema.NumberFromString,
+        success: Schema.Number,
+        error: Schema.Literal("Negative"),
+      }),
+      Read: Action.make({ from: [Panel], success: Schema.Number }),
+    },
+  })
+  class Counter extends Context.Service<
+    Counter,
+    {
+      readonly add: (delta: number) => Effect.Effect<number, "Negative">
+      readonly read: () => Effect.Effect<number>
+    }
+  >()("Test/Tally") {}
+  // @ts-expect-error An untyped caller must not silently lose the authorization check.
+  expect(() => Chrome.Worker.action(Counter, (counter) => counter.add, {})).toThrow("authorize")
+  const history: string[] = []
+  const worker = Tally.implement({
+    uses: { prefix },
+    layer: ({ prefix }) =>
+      Layer.effect(
+        Counter,
+        Effect.gen(function* () {
+          let value = 0
+          history.push(prefix)
+          yield* Effect.addFinalizer(() => Effect.sync(() => history.push("stop")))
+          return Counter.of({
+            add: (delta) =>
+              delta < 0 ? Effect.fail("Negative") : Effect.sync(() => (value += delta)),
+            read: () => Effect.sync(() => value),
+          })
+        }),
+      ),
+    actions: {
+      Add: Chrome.Worker.action(
+        Counter,
+        (counter) => {
+          history.push("selected")
+          return counter.add
+        },
+        { authorize: (sender, delta) => !sender.tab?.incognito && delta !== 0 },
+      ),
+      Read: Chrome.Worker.action(Counter, (counter) => counter.read),
+    },
+  })
+  const plan = await Effect.runPromise(inspect(Effect.all([Tally, Panel]), worker))
+  expect(history).toEqual([])
+  const entries = plan.worker?.entries
+  if (!entries) throw new Error("Expected a worker plan")
+  expect(entries).toContainEqual({ id: "Tally/start", kind: "start", bindings: ["Prefix"] })
+  for (let wake = 0; wake < 2; wake++) {
+    history.length = 0
+    const scope = Scope.makeUnsafe()
+    start(worker.setup(entries), scope)
+    const send = onMessage.active.values().next().value
+    if (!send) throw new Error("Missing message listener")
+    const replies: Reply[] = []
+    const request = (action: string, payload: unknown, sender: Chrome.Sender = popup) =>
+      send({ _tag: "lapel/Worker", action, payload }, sender, (reply) => replies.push(reply))
+    expect(request(Tally.Add.id, "2", { ...popup, id: "other" })).toBeUndefined()
+    expect(request(Tally.Add.id, "2", { ...popup, frameId: 1 })).toBeUndefined()
+    expect(request(Tally.Add.id, "2", { ...popup, tab: { incognito: true } })).toBeUndefined()
+    expect(request(Tally.Add.id, 2)).toBeUndefined()
+    expect(request(Tally.Add.id, "0")).toBeUndefined()
+    expect(history).toEqual(["seen"])
+    expect(request(Tally.Add.id, "2")).toBe(true)
+    expect(request(Tally.Add.id, "-1")).toBe(true)
+    expect(request(Tally.Read.id, null)).toBe(true)
+    expect(replies).toEqual([
+      { _tag: "Success", value: 2 },
+      { _tag: "Failure", error: "Negative" },
+      { _tag: "Success", value: 2 },
+    ])
+    await Effect.runPromise(Scope.close(scope, Exit.void))
+    expect(history).toEqual(["seen", "selected", "selected", "stop"])
+    expect(onMessage.active.size).toBe(0)
+  }
+})
+
 test("suspended layer setup removes listeners immediately", () => {
   const { onRemoved } = platform()
   const Plain = Chrome.Worker("Plain", { entry: "./worker.ts" })

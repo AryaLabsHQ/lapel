@@ -75,17 +75,25 @@ One explicit worker shares the service worker with Lapel’s shortcut and menu l
 
 ```ts worker.ts
 import * as Chrome from "@lapeljs/core/chrome"
-import { Effect } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { guide, History, Reader, Visits } from "./resources.ts"
 
+class VisitLog extends Context.Service<
+  VisitLog,
+  { readonly markSeen: () => Effect.Effect<void, "SaveFailed"> }
+>()("Guide/VisitLog") {}
+
 export default Visits.implement({
-  actions: {
-    Seen: {
-      uses: { save: History.write },
-      authorize: (sender) => sender.tab?.incognito === false,
-      run: ({ save }) =>
+  uses: { save: History.write },
+  layer: ({ save }) =>
+    Layer.succeed(VisitLog, {
+      markSeen: () =>
         save({ guideOpened: true }).pipe(Effect.mapError(() => "SaveFailed" as const)),
-    },
+    }),
+  actions: {
+    Seen: Chrome.Worker.action(VisitLog, (log) => log.markSeen, {
+      authorize: (sender) => sender.tab?.incognito === false,
+    }),
     Status: {
       uses: { read: History.read },
       run: ({ read }) =>
@@ -114,6 +122,14 @@ export default Visits.implement({
 Each worker action needs a nonempty `from` list of distinct, registered popup or automatic script declarations. Import the same objects at every call site. Lapel checks the caller during planning. On receipt it checks the extension ID and Chrome’s sender metadata against the configured popup URL or a matching top frame. Chrome identifies a frame, so two scripts sharing that frame and matching URL are indistinguishable to the receiver.
 
 Use the synchronous `authorize(sender, input)` predicate to narrow access after payload decoding. Rejected requests never reach `run`. Bind `Chrome.sender` in an action’s `uses` for further checks inside the Effect. Chrome can withhold `sender.tab.url`. If a current route or account is required, verify it before acting and decline when evidence is missing. Never trust a caller ID supplied in a payload.
+
+### Bind an Effect service
+
+`Seen` uses `Chrome.Worker.action` to select a function from the worker’s `VisitLog` service. Lapel calls the selector only after the request passes the caller, payload and authorization checks. Omit the third argument when the declared `from` policy is sufficient.
+
+For an action with a payload, the selected function receives the decoded value. Its Effect must match the action’s success and error schemas. Supply the service and any additional services its Effect requires through the worker’s `layer`. Declare the layer’s browser bindings in the worker’s top-level `uses`. For direct access to an action’s own bindings, use `{ uses, run }` as in `Status`.
+
+### Send an action to a document
 
 Only a worker can address an automatic action. Pass `tabId` and exactly one of `documentId` or `frameId`. Use the document ID when a replacement page must never receive the action. A frame can survive a navigation. Lapel sends once to an existing reader and never injects a missing one. A lost reply can mean the action already ran.
 

@@ -1,6 +1,7 @@
 import { Equal, Schema } from "effect"
 import { validId } from "../resource.ts"
 import { ActionId, Control, PageControl } from "./controls.ts"
+import { faultSteps } from "./fault-protocol.ts"
 import {
   fixturePageFields,
   fixtureResponse,
@@ -14,7 +15,9 @@ export { ControlKind } from "./controls.ts"
 export const BrowserService = Schema.Literals([
   "background",
   "clipboard",
+  "clock",
   "extension",
+  "fault",
   "fixture",
   "keyboard",
   "menu",
@@ -78,6 +81,7 @@ const Fields = Schema.Record(
 // One request per operation. Only the driver observes actual values and checks assertions.
 const steps = [
   ...fixtureSteps,
+  ...faultSteps,
   Schema.Struct({ op: Schema.Literal("extension.installPrevious") }),
   Schema.Struct({ op: Schema.Literal("extension.upgrade") }),
   Schema.Struct({ op: Schema.Literal("extension.expectSameId") }),

@@ -85,7 +85,7 @@ The driver intercepts worker fetches in memory, including loopback. It opens no 
 
 Use `yield* doc.viewport({ width: 320, height: 480 })` or `yield* doc.media({ colorScheme: "dark" })` on a live document. Viewport and media settings stay with the tab. Configure [popup previews](visual.md) separately.
 
-Set `time` to Unix milliseconds on the fixture for a fixed starting date. Use `yield* doc.time(1700000000000)` to change it. This affects `Date` in the top-level page's main JavaScript world until full navigation. Timers, performance measurements, isolated content scripts, popup documents and the worker keep real time. An assertion about delayed worker delivery still needs an actual observation interval.
+Set `time` to Unix milliseconds on the fixture for a fixed starting date. Use `yield* doc.time(1700000000000)` to change it. This affects `Date` in the top-level page's main JavaScript world until full navigation. Timers, performance measurements, isolated content scripts, popup documents and the worker keep real time. To control delayed worker delivery, use the [worker clock](#control-worker-time).
 
 ## Restart a worker during a request
 
@@ -104,6 +104,77 @@ yield* network.service({ ...status, json: { ready: true } })
 `expectPending` waits up to four seconds for Chrome to hold a fetch from the installed extension's worker on that exact method and URL. A request from a popup or fixture page cannot satisfy it. The receipt records the observation without the route or body. Keep termination immediately after this check. An application timeout can cancel a request between steps.
 
 Replacing a route aborts its held requests and applies the replacement to future requests. Termination, upgrade and teardown release held requests too. The stall rule itself persists across a restart or upgrade until replaced. Check the extension's own recovery separately, for example by observing a saved queue after the worker wakes. A forced stop and wake alone establish neither successful delivery nor a retry.
+
+## Inject a fault
+
+Request `faults: Fixture.Faults` to make the installed worker's storage or replies fail on cue. This case checks that a popup recovers when Chrome refuses one write. `Draft` is a `Chrome.Storage` declaration and `Commands.Save` is the popup command that writes it.
+
+```ts
+const status = popup.locator("#status")
+const save = popup.button("Save")
+const refusal = yield* faults.refuseNextWrite(Draft)
+yield* status.expectText("Draft")
+yield* save.click({ command: Commands.Save })
+yield* refusal.expectInjected()
+yield* status.expectText("Not saved")
+yield* save.click({ command: Commands.Save })
+yield* status.expectText("Saved")
+yield* storage.expect(Draft, "Brewing tea")
+```
+
+| Call                               | Effect on the worker                                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `faults.refuseNextWrite(Draft)`    | Rejects the next `chrome.storage.local.set` that includes this key. Nothing in that call is written. Pass a string for a raw key, such as a `Storage.record` field. |
+| `faults.storageUnavailable()`      | Rejects every local storage read, write and removal until recovery.                                                                                                 |
+| `faults.dropNextReply(Notes.Save)` | Runs the next accepted request for the action and discards its reply. The caller keeps waiting.                                                                     |
+| `faults.holdNextReply(Notes.Save)` | Runs the next accepted request for the action and delays its reply until `recover()`.                                                                               |
+
+Each call returns a fault. **Confirm every fault once with `expectInjected()`.** It waits up to four seconds for the worker to hit the fault. A case with an unconfirmed fault fails, even if every other check passes. Two faults for the same key or action apply to two successive calls.
+
+Use `recover()` to end an outage, deliver a held reply or disarm a fault that has not fired. Recovery also happens when the fault's Effect scope closes, including after your own Effect fails inside `Effect.scoped`. If a driver step fails, the case ends and Lapel discards the whole Chrome profile.
+
+After a dropped reply, check storage before deciding what the extension may do next. The action already ran. A retry could repeat its side effects.
+
+To damage saved data, call `storage.corrupt(Draft)` or `storage.corrupt(Settings, "theme")` for a record field. Lapel replaces an existing value with JSON that its declared schema rejects. A missing key fails the step. Recovery belongs to the extension, so there is nothing to undo. Use `storage.seed` for a specific malformed value.
+
+### Know what a fault covers
+
+Lapel installs these controls in the running worker through Chrome's debugger. The unpacked files, the manifest and the ZIP stay unchanged. The worker starts normally once, then restarts with the controls in place before your first step or right after an upgrade. Its startup code therefore runs twice. Faults that have not fired, outages and the worker clock carry over to later restarts and apply before the worker's own code runs.
+
+- Faults reach the worker only. Storage calls made directly by a popup or content script are unaffected.
+- Storage faults cover promise calls to `chrome.storage.local`. Calls with a callback and other storage areas pass through.
+- Reply faults cover Lapel worker actions. The request must pass the action's own validation. `popup.expectAction` counts as a request too.
+- A restart closes the channel of a held reply. The caller sees a transport error and `recover()` fails.
+- Injected errors are synthetic. They do not reproduce Chrome's quota messages or damage to its database files.
+- An extension that logs an injected failure with `console.error`, or leaves its rejection unhandled, [fails the case](browser-errors.md).
+
+Receipts list fault steps as fixture actions and `fault.expectInjected` as a browser observation, without keys, actions or values. For before-and-after evidence of a command, read the control after arming the fault and before the click.
+
+## Control worker time
+
+Request `clock: Fixture.Clock` to test a retry or a delayed save without waiting for it.
+
+```ts
+yield* clock.pause()
+yield* popup.expectAction(Notes.SaveLater, { payload: "Brewing tea", success: undefined })
+yield* clock.advance("29 seconds")
+yield* storage.expect(Draft, "Old draft")
+yield* clock.advance("1 second")
+yield* storage.expect(Draft, "Brewing tea")
+yield* clock.resume()
+```
+
+`pause` stops `setTimeout`, `setInterval`, `Date` and `performance.now` in the worker. This includes Effect sleeps, schedules and timeouts. `advance` runs each due timer in order, for up to one day per call. It fails if the timers take more than about four seconds to run. `resume` continues from the advanced time, and so does closing the scope that paused the clock.
+
+Zero-delay timers keep running so the worker can handle messages. If a timer waits for storage or a request before scheduling another, check that result and then advance again. `chrome.alarms`, `AbortSignal.timeout` and Chrome's own worker lifetime keep real time. The popup and content scripts do too. `doc.time` still controls only the fixture page's `Date`.
+
+## Lose the connection
+
+`yield* network.disconnect()` refuses every declared worker service and page response, and releases held requests with an error. `yield* network.reconnect()` restores the same routes. Both change `navigator.onLine` in the worker, popup and fixture page. Closing the scope of `disconnect` also reconnects.
+
+Chrome drops a restored connection for a moment whenever the popup opens or closes. The driver puts it back before the step finishes, so the extension can receive an `offline` event followed by `online`. Popup code that reads `navigator.onLine` while it loads always sees false. Listen for `online` to test a reconnected popup.
+
+The [offline runner](offline.md) has only a loopback interface, so Chrome starts with `navigator.onLine` set to false. Call `reconnect` first if the extension needs to see a change from online to offline. Fixture documents still open while disconnected.
 
 ## Revoke a page permission
 

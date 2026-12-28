@@ -1,11 +1,27 @@
 # Verify extension behavior
 
-From a trusted project, plan the checks for an edit, run them, then check the production package including all registered scenarios.
+From a trusted project, plan the checks for an edit, then run them against a fresh production package.
+
+```sh
+bun lapel verify --smart --plan --json
+bun lapel verify --smart --json
+```
+
+**Before releasing, run `bun lapel verify --all --clean --json`** with the required browser environments. For installed Chrome scenarios, use `bun lapel verify --clean --offline --json` with the required fixtures. A smart run helps during development. Even when it selects every test, keep the explicit full run as your release check.
+
+## Choose checks for an edit
+
+`--smart` compares the current project, including untracked sources, with local `HEAD`. To include changes you’ve already committed, pass `--smart --base origin/main` or another local commit. Lapel uses both resource graphs to follow edits to callers, registered tests and browser scenarios that cover them. It keeps entire groups together by owner and layer. It never runs standalone Bun tests. Run those separately.
+
+Read `selection.mode` for the requested strategy, `selection.base` for the requested ref and `selection.commit` for the resolved commit when available. Each browser reports its own `selection.scope` and, for smart runs, `selection.reason`. For example, a popup test edit can select only the affected groups. A stylesheet edit selects all groups because it can change several views. The Git delta remains in `plan.changed` when available.
+
+Lapel selects the full suite when the base or graph is unavailable, the Git inventory is unsupported, nothing changed or no affected tests could be identified. It also widens the selection for permission changes, affected storage or automatic scripts, removed resources and external offline inputs such as previous ZIPs or screenshot baselines. Smart selection changes only which checks run. The same package, driver, isolation and evidence requirements apply.
+
+For a strict Git comparison, use `--changed`. A missing base blocks this mode, and an unchanged project selects no cases.
 
 ```sh
 bun lapel verify --changed --base origin/main --plan --json
 bun lapel verify --changed --base origin/main --json
-bun lapel verify --clean --json
 ```
 
 Use a local Git ref or commit that exists in this checkout. For work on top of a local commit, `--base HEAD` includes edits and untracked project sources. Run from the entry directory or pass the definition after `verify`. A Chrome or Firefox development session can stay open. Stop Safari development before verifying Safari. See [browser scenarios](browser-tests.md) for native input requirements and the Docker command for Markdown It.
@@ -91,6 +107,16 @@ For Safari, `VerifySafariFrameMenu` in a plan or result lists affected context m
 For example, adding a keyboard command that calls an existing action creates a new obligation. A successful popup check still leaves the keyboard command unverified. Look for its ID in `plan.coverage.unverifiedTriggers` and `required`. Register a [shortcut scenario](browser-tests.md) that uses the new command and checks the resulting change. A registration can close a planning gap. Only an observed result can close the execution gap.
 
 Each entry under `receipts` records a test group. Its `proof` links the run to the target, browser version, source revision, catalog digest, ZIP digest and Git base. Read individual scenario steps to distinguish an OS key from browser automation or a simulated interaction. The `evidence` array records which required trigger and subsequent outcome matched. A popup can have working toolbar evidence alongside individual commands that still lack browser registrations. Check `plan.coverage.missingBrowser` before claiming command coverage.
+
+The legacy `clean` flag describes the requested verification mode. It says nothing about the Git working tree. For a quick summary, read these fields on the single-target report or each entry in `results`.
+
+- `evidenceSummary.artifactMatched` indicates a verified archive and a browser session with matching package inputs. `installed` indicates that the browser loaded the extension. When Chrome starts an empty shared profile, Lapel requires a successful installed scenario before reporting installation.
+- `evidenceSummary.passed`, `failed` and `blocked` count cases across layers. A simulated pass counts here. Check the receipt grade and observed steps for native input. Plans and stale results carry no credit.
+- `unverified` lists unresolved browser obligations and registration gaps by resource and reason. Check `diagnostics` for recovery steps. An empty list before planning completes gives no evidence.
+
+Use the report’s `rerun` from the extension directory to repeat the selection. It pins a resolved base by commit, preserves the target and includes `--plan` when supplied. The command uses required shell variables for private paths. Set them to the same inputs and choose a fresh `LAPEL_ARTIFACTS` directory for screenshots. Review the command and the previous attempt before acting. Lapel never automatically replays a failed action.
+
+Failure diagnostics and case details include a stable `failureId`. A case is identified by target, resource, layer and scenario name or one-based case number. Reordering unnamed cases changes their identity. Use the case’s own `rerun` for a focused test of its owner and layer.
 
 Read the scenario name alongside the resource ID. If a case fails, check [`receipts[].failures`](diagnostics.md) for the failing step and a focused rerun command. Two cases can cover the same action. If an upgrade fails and a fresh installation passes, the group fails and the report keeps both results. For direct worker calls, `reply` distinguishes a successful value from a declared failure. An expected failure can pass a case without demonstrating a successful operation.
 

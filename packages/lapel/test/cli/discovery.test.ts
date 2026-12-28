@@ -160,6 +160,12 @@ test("api connects popup actions, offline fixtures and installed controls", () =
     })
   expect(api("Storage.persistent")).toEqual(api("Browser.Storage.persistent"))
   expect(api("Fixture.compose")).toEqual(api("Test.Fixture.compose"))
+  for (const service of ["Faults", "Clock"]) {
+    expect(api(`Fixture.${service}`)).toEqual(api(`Test.Fixture.${service}`))
+    expect(api(`Fixture.${service}`)).toMatchObject({
+      related: expect.arrayContaining([`BrowserTest.${service}`]),
+    })
+  }
   expect(api("Fixture.Network")).toEqual(api("Test.Fixture.Network"))
   expect(api("Test.Fixture.compose")).toMatchObject({
     related: expect.arrayContaining(["BrowserTest.Network", "BrowserTest.Popup"]),
@@ -186,7 +192,10 @@ function scenarioDeclarations(example: (symbol: string) => string | undefined) {
     import * as Chrome from "@lapeljs/core/chrome"
     import * as BrowserTest from "@lapeljs/core/browser/testing"
     import * as Test from "@lapeljs/core/testing"
-    import { Effect, Schema } from "effect"
+    import { Context, Effect, Schema } from "effect"
+    class VisitLog extends Context.Service<VisitLog, {
+      markSeen: (input: string) => Effect.Effect<void>
+    }>()("VisitLog") {}
     import { UiSchema } from "effect/ui"
     const Page = ${example("Browser.ContentScript")}
     const Panel = ${example("Chrome.Popup")}

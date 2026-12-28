@@ -1,40 +1,57 @@
 # Lapel
 
-Build Manifest V3 extensions for desktop Chrome, Firefox and Safari with Effect and Bun. Declare the actions a popup, shortcut or menu can invoke. Lapel generates the manifest, background code and isolated scripts for the selected browser.
+Build browser extensions with Effect.
 
-On Chrome, [connect a popup and an automatic content script to a service worker](docs/chrome.md). The reading guide checks who can call each action and sends updates to an existing document. [Test an upgrade offline](docs/installed.md) to check whether the saved flag survives and a new page wakes the worker.
+A keyboard shortcut, a popup button and a context menu can all call the same typed action on a page. Declare the action once, give its handler the browser APIs it needs and let Lapel generate the Manifest V3 extension. You can trace a permission back to the code that requested it and test the packaged extension in a disposable browser.
 
-For a Chrome popup that stays open, [refresh worker state after a write](docs/panel-state.md) and [restore preferences on a cold start](docs/persistent-state.md). To verify the packaged extension, [compose a fixture](docs/fixtures.md), [exercise a command](docs/journeys.md) and [compare its appearance](docs/visual.md) in [offline Chrome](docs/offline.md). A [failure report](docs/diagnostics.md) points to the step to rerun.
+Lapel targets desktop Chrome, desktop Firefox and Safari on macOS. Check the [browser support matrix](docs/capabilities.md) before choosing a starter. Explicit service workers and automatic content scripts require Chrome.
 
 ## Start a project
 
-Use Bun 1.5.0. The starter pins `@lapeljs/core` and Effect and enables TypeScript’s `strict` and `exactOptionalPropertyTypes` options.
+Use Bun 1.5.0 and a new or empty directory.
 
 ```sh
 bunx --package @lapeljs/core create-lapel page-outline
 cd page-outline
 bun install
+bun run typecheck
 bun lapel inspect
 bun lapel build
 ```
 
-The starter targets Chrome by default. See [the local setup](docs/tooling.md) to work from a checkout and [Choose a browser](docs/tooling.md#choose-a-browser) to add targets. Chrome and Firefox support [live development](docs/dev.md) and [installed-extension tests](docs/browser-tests.md). On macOS, [SafariDriver](docs/dev.md#safari) can install and reload an extension in Safari 27 or later. Toolbar and native input tests remain blocked in that session.
+In `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select `page-outline/dist/`. Open an ordinary HTTPS page. Press **Ctrl+Shift+Y** (**Command+Shift+Y** on macOS) to toggle a green outline. If the shortcut is taken, reassign it in `chrome://extensions/shortcuts`.
+
+Follow `mark-page` in `extension.ts` to `Page.Mark` in `resources.ts`. Its handler in `page.ts` asks for `Browser.document` and changes the outline in an Effect. Run `bun lapel explain mark-page --json` to see why the shortcut needs `activeTab` and `scripting`.
+
+The default [starter](docs/starters.md) is `minimal`. For a working Chrome popup, try Tempo with `bunx --package @lapeljs/core create-lapel tempo --template popup`. Set a reading pace, close the popup and reopen it to check that the worker saved your choice. Choose `--template complete` to add a reading-time overlay on matching pages and an offline fixture.
 
 ## Check an edit
 
-Use the [agent guide](docs/agent.md) to find a resource, see which tests and permissions an edit affects, and follow a command across the popup and page. From the extension directory run
+Run these commands in a trusted extension directory. Lapel imports project code with your process privileges.
 
 ```sh
 bun lapel api Browser.ContentScript --json
-bun lapel inspect --json
+bun lapel doctor --json
 bun lapel check --changed --json
 ```
 
-The first check establishes a baseline. Run it again after editing. With [development mode](docs/dev.md) running, Lapel can reuse the latest accepted test plan. Finish with [clean verification](docs/verification.md) in a separate browser profile.
+Run `bun lapel check --changed --json` again after editing to see affected resources, permissions and tests. In a Git checkout, [verify the change](docs/verification.md) with `bun lapel verify --smart --base HEAD --json`. Use [offline Chrome](docs/offline.md) for Tempo’s installed scenarios. Review which cases ran and which browser interactions still need evidence. Use [clean verification](docs/verification.md#verify-every-declared-target) for every browser you intend to ship.
+
+For an agent working in an existing extension, start with the [Lapel skill](skills/lapel/SKILL.md) and [agent guide](docs/agent.md). Both use the API catalog in the project's installed package.
+
+## Guides
+
+- [Choose targets and package an extension](docs/tooling.md), [check your environment](docs/doctor.md) and [reload on save](docs/dev.md).
+- [Share an action across a popup and a menu](docs/runtime.md), [explain its dependencies](docs/explain.md) and [trace a call](docs/trace.md).
+- [Bind a Chrome worker action to an Effect service](docs/chrome.md#bind-an-effect-service), [refresh an open popup](docs/panel-state.md) and [restore saved preferences](docs/persistent-state.md).
+- [Test shortcuts and menus](docs/browser-tests.md) or [check an upgrade](docs/installed.md) in [offline Chrome](docs/offline.md). [Compose a fixture](docs/fixtures.md), [verify a command's outcome](docs/journeys.md) and [compare screenshots](docs/visual.md).
+- [Read a failure report](docs/diagnostics.md) and [diagnose browser errors](docs/browser-errors.md).
+
+See the [0.x API policy](docs/capabilities.md#api-policy-before-10) before upgrading. The examples below run from a source checkout.
 
 ## Try the shortcut
 
-Use Bun 1.5.0 from `.bun-version`. From the repository root run
+This example adds a counter to the starter’s shortcut. From the repository root run
 
 ```sh
 bun install --frozen-lockfile
@@ -117,3 +134,9 @@ Install Chrome for Testing with `bunx playwright install --with-deps --no-shell 
 - `test:native` exercises the [Markdown It scenarios](examples/markdown-it/test/Browser.cases.ts) in Chrome with an isolated system clipboard.
 - `test:installed` exercises [installed scenarios](docs/installed.md) in offline Chrome. It checks upgrades, script execution, storage, action replies, cold worker startup, command outcomes and screenshots.
 - `test:firefox` runs those scenarios on Firefox 153 and on a newer pinned release. It also checks live reload, popup traces and [verification across declared targets](docs/verification.md#verify-every-declared-target).
+
+## Contribute
+
+Run `bun run docs:build` in the checkout to generate the documentation site in `site/dist`. See the [contributor guide](CONTRIBUTING.md) for browser checks and [security policy](SECURITY.md) for private reporting.
+
+Lapel is available under the [MIT License](LICENSE).

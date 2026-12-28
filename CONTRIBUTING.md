@@ -1,0 +1,23 @@
+# Contributing to Lapel
+
+Use the Bun version in `.bun-version`. Start from a clean checkout and keep the lockfile frozen unless the change needs a dependency update.
+
+```sh
+bun install --frozen-lockfile
+bun run check
+bun run docs:build
+```
+
+## Prove the behavior
+
+Put a small regression case beside the contract it exercises. For public TypeScript changes, include an example that should typecheck and a negative example. Keep browser code free of Bun and filesystem imports. Explain new permissions through the binding that requires them.
+
+Install the pinned browser with `bunx playwright install chromium` and run `bun run test:browser`. Use isolated profiles and fixture pages. For interaction or lifecycle changes, also run the relevant `test:runtime`, `test:installed` or `test:dev` script. The [Check workflow](.github/workflows/check.yml) supplies a disposable Linux display for native input. Never send test shortcuts to your desktop. See [browser support](docs/capabilities.md) for the limits of each target.
+
+A passing plan proves selection. A passing browser test needs a running browser. Include the specific command, target and outcome in the pull request. Share sanitized fixtures and screenshots only. Read [SECURITY.md](SECURITY.md) before reporting sensitive issues.
+
+## Send a change
+
+Use a conventional title such as `fix(cli): report missing Chrome installations`. Describe the behavior a contributor can reproduce and how the change affects existing extensions. Add a [Tegami note](docs/releases.md) for changes to the npm package. The release workflow manages versions, changelogs and the publish lock.
+
+Contributions are distributed under the [MIT License](LICENSE).
