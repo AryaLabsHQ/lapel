@@ -74,7 +74,7 @@ test("warm inspection serves the accepted revision only and invalidates cached v
   } finally {
     close()
   }
-}, 30000)
+})
 
 test("only canonical requests attach and an ambiguous check is never repeated", async () => {
   using tmp = fixture()

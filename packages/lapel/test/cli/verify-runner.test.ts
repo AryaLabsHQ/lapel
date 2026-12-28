@@ -173,7 +173,7 @@ test("--all dispatches each target once and binds its proof to the local package
       evidence: [{ id: "mark-page", status: "passed", outcome: "page.expectAttached" }],
     })
   }
-}, 15_000)
+})
 
 test("a passing supplemental WebKit report leaves Safari triggers and the full matrix blocked", () => {
   using p = fixture(true)
@@ -225,7 +225,7 @@ test("a passing supplemental WebKit report leaves Safari triggers and the full m
     ],
   })
   expect(JSON.stringify(report)).not.toContain("WKWebExtensionController")
-}, 15_000)
+})
 
 test("only the coordinator needs a Git base for a changed job", () => {
   using p = fixture()
@@ -348,7 +348,7 @@ test("a previous successful reply cannot be reused even for identical source and
   const [first, second] = p.jobs()
   expect(second.job.id).not.toBe(first.job.id)
   expect(second.job).toEqual({ ...first.job, id: second.job.id })
-}, 15_000)
+})
 
 test("a source edit during a later job invalidates earlier proof across the whole matrix", () => {
   using p = fixture()
@@ -373,7 +373,7 @@ test("a source edit during a later job invalidates earlier proof across the whol
       { target: "firefox", ok: false, status: "stale" },
     ],
   })
-}, 15_000)
+})
 
 test("a relative executable is rejected and an absent executable blocks verification", () => {
   using p = fixture()
@@ -518,7 +518,7 @@ test("a mismatched runner blocks just that target and names the stale input", ()
     ],
   })
   expect(p.jobs()).toHaveLength(2)
-}, 15_000)
+})
 
 test("oversized output gives a live adapter time to release its runner", () => {
   using p = fixture()
@@ -672,4 +672,4 @@ test("smart runner failures preserve repeatable scope and stable identities acro
   expect(second.revision).not.toBe(first.revision)
   expect(second.receipts[0].failures[0].failureId).toBe(first.receipts[0].failures[0].failureId)
   expect(second.diagnostics[0].failureId).toBe(first.diagnostics[0].failureId)
-}, 15000)
+})

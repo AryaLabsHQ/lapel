@@ -1,50 +1,74 @@
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { guides, validate } from "./guides.ts"
-import { article, guideIndex, home, layout, rawPath } from "./layout.ts"
-import { apiPages, catalog, cliPage } from "./reference.ts"
+import { rmSync } from "node:fs"
+import { join, normalize } from "node:path"
+import { descriptions } from "./descriptions.ts"
+import { guides, sections, validate } from "./guides.ts"
+import { apiPages, catalog, cliPage, type Page } from "./reference.ts"
 
-export function build() {
-  const docs = guides()
-  const api = catalog()
-  const pages = [guideIndex(docs), ...docs, ...apiPages(api), cliPage()]
-  const files = new Map<string, string | Uint8Array>()
-  for (const asset of ["style.css", "lapel.svg", "tempo-popup.png", "tempo-essay.png"]) {
-    files.set(`/${asset}`, readFileSync(join(import.meta.dir, asset)))
+const meta = (value: { title?: string; pages: string[] }) =>
+  `export default ${JSON.stringify(value, null, 2)}\n`
+
+const routeOf = (file: string) =>
+  `/${file.replace(/\.md$/, "").replace(/\([^)]*\)\//g, "")}`.replace(/\/index$/, "")
+
+function source({ path, file, title, markdown }: Page) {
+  const fields = {
+    title,
+    description: descriptions[path] ?? title,
+    ...(routeOf(file) !== path && { slug: path.slice(1) }),
   }
-  files.set("/index.html", home())
-  files.set(
-    "/404.html",
-    layout(
-      "Page not found",
-      '<main id="main" class="wrap"><h1>Page not found</h1><p>Try the <a href="/docs/">guide index</a> or the <a href="/api/">API reference</a>.</p></main>',
-    ),
+  // JSON strings are valid YAML and keep package names and colons quoted.
+  const frontmatter = Object.entries(fields).map(
+    ([key, value]) => `${key}: ${JSON.stringify(value)}`,
   )
-  files.set("/api.json", JSON.stringify(api, null, 2))
-  files.set(
-    "/llms.txt",
-    [
-      "# Lapel",
-      "> Build Manifest V3 extensions for desktop Chrome, Firefox and Safari with Bun and Effect.",
-      "## Documentation",
-      pages.map(({ title, path }) => `- [${title}](${rawPath(path)})`).join("\n"),
-      "## Reference data",
-      "- [API catalog](/api.json)\n- [All documentation](/llms-full.txt)",
-    ].join("\n\n"),
-  )
-  files.set("/llms-full.txt", pages.map((page) => page.markdown).join("\n\n---\n\n"))
-  for (const page of pages) {
-    if (files.has(rawPath(page.path))) throw new Error(`Duplicate page ${page.path}`)
-    files.set(rawPath(page.path), page.markdown)
-    files.set(`${page.path}index.html`, article(page, pages))
-  }
-  validate(files)
-  return files
+  return ["---", ...frontmatter, "---", "", markdown.trim(), ""].join("\n")
 }
 
+/** The documentation pages and Blume's source files, keyed by their path under site/. */
+export function build() {
+  const api = catalog()
+  const reference = apiPages(api)
+  const pages = [...guides(), ...reference, cliPage()]
+  validate(pages, ["/api.json"])
+  const files = new Map(pages.map((page) => [`content/${page.file}`, source(page)]))
+  const chapters = sections()
+  files.set("content/meta.ts", meta({ pages: ["docs", "api", "cli"] }))
+  files.set("content/docs/meta.ts", meta({ pages: ["index", ...chapters.map(({ key }) => key)] }))
+  for (const { key, title, names } of chapters) {
+    files.set(`content/docs/(${key})/meta.ts`, meta({ title, pages: names }))
+  }
+  files.set(
+    "content/api/meta.ts",
+    meta({ pages: reference.map(({ file }) => file.slice("api/".length, -".md".length)) }),
+  )
+  files.set("public/api.json", JSON.stringify(api, null, 2))
+  return { pages, files }
+}
+
+const manifest = "content/.generated.json"
+
+/** Write the files and remove earlier output that is no longer generated. Other files stay. */
+export async function write(files: ReadonlyMap<string, string>, directory: string) {
+  const record = Bun.file(join(directory, manifest))
+  const previous: unknown = (await record.exists()) ? await record.json() : []
+  if (!Array.isArray(previous) || !previous.every(isContentFile)) {
+    throw new Error(`Unexpected entries in ${record.name}. Delete that file and generate again.`)
+  }
+  for (const name of previous) {
+    if (!files.has(name)) rmSync(join(directory, name), { force: true })
+  }
+  const owned = [...files.keys()].filter(isContentFile)
+  // Record ownership first so an interrupted run can still be cleaned up.
+  await Bun.write(record, JSON.stringify(owned, null, 2))
+  for (const [name, contents] of files) await Bun.write(join(directory, name), contents)
+}
+
+const isContentFile = (name: unknown): name is string =>
+  typeof name === "string" &&
+  /^content\/(?:.+\.md|(?:.+\/)?meta\.ts)$/.test(name) &&
+  normalize(name) === name
+
 if (import.meta.main) {
-  const files = build()
-  const output = join(import.meta.dir, "dist")
-  for (const [name, contents] of files) await Bun.write(join(output, name), contents)
-  console.log(`Built and validated ${files.size} files in site/dist`)
+  const { files } = build()
+  await write(files, import.meta.dir)
+  console.log(`Generated and validated ${files.size} files for Blume`)
 }

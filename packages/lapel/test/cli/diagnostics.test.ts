@@ -211,4 +211,4 @@ test("text commands explain a failed import while machine reports redact the cau
         : { ok: false, code: "LAPEL_ENTRY_LOAD", source: "page.ts", resource: "Page" },
     )
   }
-}, 20_000)
+})

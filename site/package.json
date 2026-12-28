@@ -1,0 +1,23 @@
+{
+  "name": "lapel-site",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "scripts": {
+    "generate": "bun build.ts",
+    "dev": "bun run generate && blume dev",
+    "build": "bun run generate && blume build",
+    "stills": "bun stills.ts",
+    "validate": "bun verify.ts && blume validate --strict && blume audit --strict"
+  },
+  "dependencies": {
+    "@ui-sdk/web": "0.1.0-beta.26",
+    "blume": "2.2.1",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "astro": "7.3.8",
+    "vite": "8.3.4",
+    "wrangler": "4.127.1"
+  }
+}

@@ -121,7 +121,7 @@ test("the local binaries create a project and package the inspected plan", async
   writeFileSync(zip, "edited")
   expect(run(project, [cli, "zip"], 1)).toContain("Refusing to overwrite")
   expect(readFileSync(zip, "utf8")).toBe("edited")
-}, 20000)
+})
 
 test("diagnoses missing definitions and invalid plans without emitting output", () => {
   using temp = mkdtempDisposableSync(join(root, ".lapel-project-"))
@@ -214,7 +214,7 @@ test("a Firefox ZIP follows the selected manifest and leaves Chrome output alone
   expect(JSON.parse(readFileSync(firefoxManifest, "utf8"))).toEqual(planned.manifest)
   expect(JSON.parse(readFileSync(chromeManifest, "utf8"))).toEqual(chrome.manifest)
   expect(inspect(...firefox).revision).toBe(planned.revision)
-}, 20000)
+})
 
 test("Firefox trace uses a separate session without loading the extension", () => {
   using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
@@ -408,7 +408,7 @@ test("Safari has independent output, cache, registrations and a matching product
       browser: null,
     })),
   })
-}, 20000)
+})
 
 test("Safari rejects headless dev before startup and needs a live trace session", () => {
   using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
@@ -434,37 +434,33 @@ test("Safari rejects headless dev before startup and needs a live trace session"
   expect(existsSync(join(project, ".lapel"))).toBe(false)
 })
 
-test.if(process.platform !== "darwin")(
-  "Safari reports blocked installation outside macOS",
-  () => {
-    using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
-    const project = temp.path
-    declareSafari(project)
-    const result = JSON.parse(run(project, [cli, "verify", "--all", "--json"], 1))
-    expect(result).toMatchObject({
-      status: "blocked",
-      ok: false,
-      targets: ["safari"],
-      results: [
-        {
-          target: "safari",
-          status: "blocked",
-          ok: false,
-          browser: null,
-          receipts: [],
-          evidence: [],
-          checks: {
-            typecheck: "passed",
-            build: "passed",
-            archive: "passed",
-            catalog: "passed",
-            safari: "blocked",
-            scenarios: "not-run",
-          },
-          diagnostics: [{ code: "LAPEL_DRIVER_UNAVAILABLE", target: "safari", phase: "safari" }],
+test.if(process.platform !== "darwin")("Safari reports blocked installation outside macOS", () => {
+  using temp = mkdtempDisposableSync(join(root, ".lapel-target-"))
+  const project = temp.path
+  declareSafari(project)
+  const result = JSON.parse(run(project, [cli, "verify", "--all", "--json"], 1))
+  expect(result).toMatchObject({
+    status: "blocked",
+    ok: false,
+    targets: ["safari"],
+    results: [
+      {
+        target: "safari",
+        status: "blocked",
+        ok: false,
+        browser: null,
+        receipts: [],
+        evidence: [],
+        checks: {
+          typecheck: "passed",
+          build: "passed",
+          archive: "passed",
+          catalog: "passed",
+          safari: "blocked",
+          scenarios: "not-run",
         },
-      ],
-    })
-  },
-  20000,
-)
+        diagnostics: [{ code: "LAPEL_DRIVER_UNAVAILABLE", target: "safari", phase: "safari" }],
+      },
+    ],
+  })
+})

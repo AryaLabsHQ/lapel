@@ -10,21 +10,30 @@ export function catalog() {
 }
 
 export type Page = {
+  /** Public route without a trailing slash, the form Blume uses for canonical URLs. */
   path: string
-  source?: string
+  /** Path under site/content/. */
+  file: string
   title: string
+  /** Page body. Blume renders the title as the level-one heading. */
   markdown: string
-  section: string
 }
 
 const fence = (source: string, language = "ts") =>
   [`\`\`\`${language}`, source.trim(), "```"].join("\n")
 
+/** The catalog and CLI help are plain text. Code spans keep smart punctuation off their literals. */
+const prose = (text: string) =>
+  text.replace(
+    /`[^`]*`|--[a-z][\w-]*|[\w-]*<[a-z][\w-]*>|"[^"]*"|[\w.]+\(\.{3}\)(?:\.\w+\(\))*/g,
+    (literal) => (literal.startsWith("`") ? literal : `\`${literal}\``),
+  )
+
 export function apiPages({ symbols, version, effectVersion }: ReturnType<typeof catalog>) {
   const modules = Map.groupBy(symbols, (entry) => entry.module)
   const pages: Page[] = []
   const links = new Map<string, string>()
-  const path = (module: string) => `/api/${module.split("/").slice(1).join("/")}/`
+  const path = (module: string) => `/api/${module.split("/").slice(1).join("/")}`
   // Use the renderer's own duplicate-heading rules for names like Clipboard and clipboard.
   for (const [module, entries] of modules) {
     Bun.markdown.render(
@@ -47,16 +56,15 @@ export function apiPages({ symbols, version, effectVersion }: ReturnType<typeof 
       .join(", ")
   }
   const index = [
-    "# API reference",
     `This checkout uses Lapel ${version} and Effect ${effectVersion}. Look up a symbol from your installed version with \`bun lapel api Browser.ContentScript --json\`. The [JSON catalog](/api.json) includes source locations, permission costs and testing tools.`,
   ]
   for (const [module, entries] of modules) {
-    const content = [`# ${module}`]
+    const content: string[] = []
     index.push(`## ${module}`, linked(entries.map(({ symbol }) => symbol)))
     for (const entry of entries) {
       content.push(
         `## ${entry.symbol}`,
-        entry.description,
+        prose(entry.description),
         fence(entry.signature),
         `**Runs in** ${entry.hosts.join(", ")}  \n**Permissions** ${entry.permissions.join(", ") || "None listed"}  \n**Source** \`${entry.source}\``,
       )
@@ -64,22 +72,26 @@ export function apiPages({ symbols, version, effectVersion }: ReturnType<typeof 
       if (entry.methods) content.push("### Methods", fence(entry.methods.join("\n")))
       content.push("### Example", fence(entry.example))
       if (entry.commonErrors.length) {
-        content.push("### Common errors", entry.commonErrors.map((line) => `- ${line}`).join("\n"))
+        content.push(
+          "### Common errors",
+          entry.commonErrors.map((line) => `- ${prose(line)}`).join("\n"),
+        )
       }
       if (entry.testTools.length) content.push(`**Test with** ${linked(entry.testTools)}`)
       if (entry.related.length) content.push(`**Related** ${linked(entry.related)}`)
     }
     pages.push({
       path: path(module),
+      // A flat folder lists the modules side by side instead of nesting one-page groups.
+      file: `api/${module.split("/").slice(1).join("-")}.md`,
       title: module,
-      section: "API",
       markdown: content.join("\n\n"),
     })
   }
   pages.unshift({
-    path: "/api/",
+    path: "/api",
+    file: "api/index.md",
     title: "API reference",
-    section: "API",
     markdown: index.join("\n\n"),
   })
   return pages
@@ -100,7 +112,7 @@ function options(lines: string) {
     .split("\n")
     .map((line) => {
       const [option, description] = line.trim().split(/\s{2,}/, 2)
-      return `- \`${option}\`${description ? ` ${description}` : ""}`
+      return `- \`${option}\`${description ? ` ${prose(description)}` : ""}`
     })
     .join("\n")
 }
@@ -110,7 +122,6 @@ export function cliPage(): Page {
   const [globals, commands] = output.split("SUBCOMMANDS\n")
   if (!globals || !commands) throw new Error("Missing list of Lapel subcommands")
   const content = [
-    "# CLI reference",
     "Run `bun lapel` inside a trusted project. Use `bun lapel <command> --help` for the options available in the installed version.",
   ]
   for (const row of commands.trimEnd().split("\n")) {
@@ -130,5 +141,10 @@ export function cliPage(): Page {
   const common = globals.split("GLOBAL FLAGS")[1]
   if (!common) throw new Error("Missing global flags")
   content.push("## Global flags", options(common))
-  return { path: "/cli/", title: "CLI reference", section: "CLI", markdown: content.join("\n\n") }
+  return {
+    path: "/cli",
+    file: "cli/index.md",
+    title: "CLI reference",
+    markdown: content.join("\n\n"),
+  }
 }

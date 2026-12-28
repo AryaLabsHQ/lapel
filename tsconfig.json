@@ -18,5 +18,15 @@
     "skipLibCheck": true
   },
   "include": ["packages", "examples", "tests", "scripts", "site"],
-  "exclude": ["**/dist", "**/dist-firefox", "**/dist-safari", "**/.lapel", "**/node_modules"]
+  "exclude": [
+    "**/dist",
+    "**/dist-firefox",
+    "**/dist-safari",
+    "**/.lapel",
+    "**/node_modules",
+    "site/.blume",
+    "site/.blume-verify",
+    "site/.astro",
+    "site/content"
+  ]
 }

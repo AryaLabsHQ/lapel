@@ -238,7 +238,7 @@ test("smart plans use a pinned local graph and select changed groups offline wit
   const styles = run(project.path, 0, "--smart", "--plan")
   expect(styles.selection).toMatchObject({ scope: "all", reason: "styles" })
   expect(styles.plan.affected.tests).toEqual(catalog.tests)
-}, 15000)
+})
 
 test("smart plans never turn an unchanged baseline, missing Git or an untracked addition into an empty pass", () => {
   using project = agentProject()
@@ -271,4 +271,4 @@ test("smart plans never turn an unchanged baseline, missing Git or an untracked 
   expect(added.plan.changed).toEqual(["new-module.ts"])
   expect(added.selection).toMatchObject({ mode: "smart", scope: "all", reason: "unknown-graph" })
   expect(added.plan.affected.tests).toEqual(absent.plan.affected.tests)
-}, 15000)
+})

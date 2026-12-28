@@ -52,5 +52,5 @@ for (const [mode, worker, file, target] of [
       child.kill("SIGKILL")
       await child.exited
     }
-  }, 10_000)
+  })
 }

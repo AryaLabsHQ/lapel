@@ -193,7 +193,7 @@ test("inspection follows popup, worker and automatic actions across their own ho
     permissions: ["webNavigation"],
     missingLayers: expect.arrayContaining(["worker"]),
   })
-}, 20_000)
+})
 
 test("invalid callers and missing event grants point to the worker API", async () => {
   using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
@@ -221,7 +221,7 @@ test("invalid callers and missing event grants point to the worker API", async (
     resource: "Capture/Visit",
     next,
   })
-}, 20_000)
+})
 
 test("handler edits reach operation consumers without claiming their tests ran", async () => {
   using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
@@ -263,7 +263,7 @@ test("handler edits reach operation consumers without claiming their tests ran",
       ]),
     },
   })
-}, 20_000)
+})
 
 test("an inline authorization policy can depend on a sibling handler", async () => {
   using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
@@ -284,7 +284,7 @@ test("an inline authorization policy can depend on a sibling handler", async () 
     changed: ["pause.ts"],
     affected: { ids: expect.arrayContaining(["Capture/Status", "Panel/Refresh", "Capture/Pause"]) },
   })
-}, 20_000)
+})
 
 test("a covered operation links exact browser cases and selects full owner groups only at that layer", async () => {
   using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
@@ -362,7 +362,7 @@ test("a covered operation links exact browser cases and selects full owner group
     ok: false,
     code: "LAPEL_INSTALLATION_TARGET",
   })
-}, 20_000)
+})
 
 test("a coverage edit tracks old and new operations without spreading to unrelated tests", async () => {
   using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
@@ -454,7 +454,7 @@ test("a coverage edit tracks old and new operations without spreading to unrelat
     affected: { ids: ["Capture", "Capture/Status"], tests: group },
     coverage: { unverifiedActions: ["Capture/Status"] },
   })
-}, 20_000)
+})
 
 test("isolated handler edits reach tests importing the host without selecting all its entries", async () => {
   using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
@@ -515,7 +515,7 @@ test("isolated handler edits reach tests importing the host without selecting al
   const plan = selectChanges(entry, "chrome", await loadInspection(entry, "chrome"), base)
   expect(plan).toMatchObject(delta)
   expect(plan.affected.ids).not.toContain("Capture/Visit")
-}, 20_000)
+})
 
 test("a local ContentUI binding can capture a sibling overlay command", async () => {
   using dir = mkdtempDisposableSync(join(import.meta.dir, ".operations-"))
@@ -583,7 +583,7 @@ test("a local ContentUI binding can capture a sibling overlay command", async ()
     changed: ["save.ts"],
     affected: { ids: expect.arrayContaining(["Notes/Show", "Notes/Save"]) },
   })
-}, 20_000)
+})
 
 for (const nested of [false, true]) {
   test(`a ${nested ? "nested" : "direct"} binding can capture a sibling handler`, async () => {
@@ -644,5 +644,5 @@ for (const nested of [false, true]) {
         ]),
       },
     })
-  }, 20_000)
+  })
 }

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Lapel">
+  <defs>
+    <linearGradient id="lapel-aqua" x1="0" y1="0" x2=".22" y2="1">
+      <stop stop-color="#053e65"/>
+      <stop offset=".3" stop-color="#08a8d1"/>
+      <stop offset=".64" stop-color="#0de7fa"/>
+      <stop offset="1" stop-color="#085378"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#lapel-aqua)" d="M2 2h10l10 28H12L2 2Z M14 2h16L23 24 18 10h6L14 2Z"/>
+  <path fill="white" opacity=".59" d="M3 3h8.4l4 10-8 2ZM16.5 3h12l-3 6h-1Z"/>
+</svg>

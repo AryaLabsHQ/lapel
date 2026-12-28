@@ -10,3 +10,10 @@ dist-safari/
 .DS_Store
 coverage/
 test-results/
+
+site/.blume/
+site/.blume-verify/
+site/.astro/
+site/.wrangler/
+site/content/
+site/public/api.json
