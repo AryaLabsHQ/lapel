@@ -6,19 +6,56 @@ import { type BrowserSession, openBrowser } from "../../src/cli/browser-driver.t
 import { sourceRevision } from "../../src/cli/revision.ts"
 import { runTests, testRefs } from "../../src/cli/tests.ts"
 
+// The first ones save in the click's own task or as the page closes. The others are too late.
+export const keptTasks = ["promises", "stopped", "mirror", "leaving-mirror"]
+export const lostTasks = ["timer", "wait", "reply", "message", "channel", "ask", "late-mirror"]
+const tasks = [...keptTasks, ...lostTasks]
+const taskHandlers = (save: string) => `
+    const keep = ${save}
+    const mirror = (id) => localStorage.setItem("kept", id)
+    let leaving
+    addEventListener("pagehide", () => {
+      if (leaving) mirror(leaving)
+    })
+    const tasks = {
+      promises: async () => { for (let i = 0; i < 20; i++) await undefined; keep("promises") },
+      stopped: async (event) => { event.stopImmediatePropagation(); for (let i = 0; i < 20; i++) await undefined; keep("stopped") },
+      mirror: () => mirror("mirror"),
+      "leaving-mirror": () => { leaving = "leaving-mirror" },
+      timer: () => setTimeout(() => keep("timer")),
+      wait: async () => { await fetch("manifest.json"); keep("wait") },
+      reply: async () => { await chrome.storage.local.get(); keep("reply") },
+      message: async () => { keep(await chrome.runtime.sendMessage("message")) },
+      channel: () => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => keep("channel"); port2.postMessage(0) },
+      ask: () => setTimeout(() => chrome.runtime.sendMessage({ pinned: "ask", theme: "ask" })),
+      "late-mirror": () => setTimeout(() => mirror("late-mirror")),
+    }
+    for (const [id, run] of Object.entries(tasks)) $(id).addEventListener("click", run)`
+
+const manifest = {
+  manifest_version: 3,
+  name: "Lifecycle",
+  version: "1",
+  permissions: ["storage"],
+  action: { default_popup: "popup.html" },
+  chrome_url_overrides: { newtab: "newtab.html" },
+  content_scripts: [
+    { matches: ["*://*.fixture.test/*"], js: ["content.js"], run_at: "document_idle" },
+  ],
+}
+
+// Answers a page, or saves what the page sends.
+const worker = {
+  "manifest.json": JSON.stringify({ ...manifest, background: { service_worker: "worker.js" } }),
+  "worker.js": `chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (typeof message === "string") reply(message)
+    else chrome.storage.local.set(message)
+  })`,
+}
+
 export const files = {
   "extension.ts": "",
-  "manifest.json": JSON.stringify({
-    manifest_version: 3,
-    name: "Lifecycle",
-    version: "1",
-    permissions: ["storage"],
-    action: { default_popup: "popup.html" },
-    chrome_url_overrides: { newtab: "newtab.html" },
-    content_scripts: [
-      { matches: ["*://*.fixture.test/*"], js: ["content.js"], run_at: "document_idle" },
-    ],
-  }),
+  "manifest.json": JSON.stringify(manifest),
   // The page's address says how often this document's script ran.
   "content.js": `
     const seen = document.createElement("lapel-seen")
@@ -40,7 +77,8 @@ export const files = {
     <label><input type="checkbox" id="wide"> Wide</label>
     <a href="https://example.test/help">Help</a>
     <p id="answer"></p> <p id="theme">light</p> <p id="scheme"></p> <p id="label"></p>
-    <p id="keys"></p>
+    <p id="keys"></p> <p id="kept"></p>
+    <p>${tasks.map((task) => `<button id="${task}">${task}</button>`).join(" ")}</p>
     <div id="alert" role="alert" hidden></div>
     <script src="newtab.js"></script>`,
   "newtab.js": `
@@ -71,6 +109,8 @@ export const files = {
     addEventListener("pagehide", () => { try { localStorage.setItem("left", "yes") } catch {} })
     $("dark").addEventListener("click", () => { $("theme").textContent = "dark"; save("local", { theme: "dark" }); save("sync", { theme: "dark" }) })
     $("late").addEventListener("click", async () => { await fetch("manifest.json"); await new Promise((r) => setTimeout(r)); save("local", { theme: "late" }) })
+    $("kept").textContent = localStorage.getItem("kept") ?? "nothing"
+    ${taskHandlers('(id) => save("local", { theme: id })')}
     $("wide").addEventListener("change", (event) => save("local", { wide: event.target.checked }))
     $("name").addEventListener("click", () => { $("answer").textContent = String(prompt("Name")) })
     $("sure").addEventListener("click", () => { $("answer").textContent = String(confirm("Sure?")) })
@@ -85,7 +125,8 @@ export const files = {
   `,
   "popup.html": `<!doctype html><title>Popup</title><style>body{width:320px}</style>
     <button id="pin">Pin</button> <button id="stop">Stop</button> <button id="stopnow">Stop now</button>
-    <button id="timer">Timer</button> <button id="wait">Wait</button> <button id="self">Self</button>
+    <button id="self">Self</button> <button id="dodge">Dodge</button> <button id="throws">Throws</button>
+    <p id="kept"></p> ${tasks.map((task) => `<button id="${task}">${task}</button>`).join(" ")}
     <label><input type="checkbox" id="check"> Check</label>
     <form id="form"><button id="submit">Submit</button></form>
     <span id="host"></span>
@@ -99,8 +140,10 @@ export const files = {
     $("pin").addEventListener("click", () => save("pin"))
     $("stop").addEventListener("click", (event) => { event.stopPropagation(); save("stop") })
     $("stopnow").addEventListener("click", (event) => { event.stopImmediatePropagation(); save("stopnow") })
-    $("timer").addEventListener("click", () => setTimeout(() => save("timer")))
-    $("wait").addEventListener("click", async () => { await fetch("manifest.json"); save("wait") })
+    $("kept").textContent = localStorage.getItem("kept") ?? "nothing"
+    ${taskHandlers("save")}
+    $("throws").addEventListener("click", () => { save("throws"); throw new Error("broken") })
+    $("dodge").addEventListener("mousedown", () => $("dodge").remove())
     $("self").addEventListener("click", () => { save("self").then(() => window.close()) })
     $("check").addEventListener("change", () => save("check"))
     $("form").addEventListener("submit", (event) => { event.preventDefault(); save("submit") })
@@ -162,19 +205,24 @@ export async function group(
   name: string,
   cases: string,
   expected: Readonly<Record<string, Outcome>>,
-  /** Give the browser the extension's folder through a link, or a folder with no extension. */
-  folder?: "linked" | "empty",
+  /**
+   * Give the browser the extension's folder through a link, or a folder with no extension.
+   * The extension has no worker unless this asks for one.
+   */
+  variant?: "linked" | "empty" | "worker",
 ) {
   mkdirSync(join(root, ".lapel"), { recursive: true })
   using scratch = mkdtempDisposableSync(join(root, ".lapel", `lifecycle-${name}-`))
-  for (const [file, body] of Object.entries(files)) writeFileSync(join(scratch.path, file), body)
+  const built = { ...files, ...(variant === "worker" && worker) }
+  for (const [file, body] of Object.entries(built)) writeFileSync(join(scratch.path, file), body)
   writeFileSync(join(scratch.path, "lapel.tests.ts"), `${header}\nexport default [${cases}]\n`)
   const entry = join(scratch.path, "extension.ts")
   const started = performance.now()
   const tests = await testRefs(entry)
-  const unpacked = folder ? join(scratch.path, folder) : scratch.path
-  if (folder === "linked") symlinkSync(scratch.path, unpacked)
-  if (folder === "empty") mkdirSync(unpacked)
+  const unpacked =
+    variant === "linked" || variant === "empty" ? join(scratch.path, variant) : scratch.path
+  if (variant === "linked") symlinkSync(scratch.path, unpacked)
+  if (variant === "empty") mkdirSync(unpacked)
   await using browser = await openBrowser("chrome", unpacked, false, [], tests)
   const session = explained(browser, (test) => expected[test] === "passed")
   const revision = sourceRevision(entry)

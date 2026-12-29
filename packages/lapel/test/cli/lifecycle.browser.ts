@@ -2,11 +2,62 @@ import assert from "node:assert/strict"
 import { mkdtempDisposableSync, readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { group } from "./lifecycle-project.ts"
+import { group, keptTasks, lostTasks } from "./lifecycle-project.ts"
 
 // Profiles of this run only, so that another run cannot look like a leak.
 using temporary = mkdtempDisposableSync(join(tmpdir(), "lapel-lifecycle-"))
 process.env.TMPDIR = temporary.path
+
+interface Surface {
+  readonly name: string
+  readonly target: string
+  readonly start: string
+  readonly open: string
+  readonly page: string
+  readonly key: string
+}
+
+/** What a page saves in the click's own task or as it closes is kept. Later work is lost. */
+async function closing({ name, target, start, open, page, key }: Surface) {
+  const scenario = (id: string, body: string) => `
+      scenario("${id}", ${target}, { page: pages, popup: popups, newTab: tabs, storage: Storage }, function* ({ page, popup, newTab, storage }) {
+        ${start}
+        ${body}
+      })`
+  const close = (id: string) => `
+        ${open}
+        yield* ${page}.click("#${id}", { close: true })`
+  const saved = (id: string) =>
+    id.endsWith("mirror")
+      ? `
+        ${open}
+        yield* ${page}.expectText("#kept", "${id}")
+        yield* ${page}.close()`
+      : `
+        yield* storage.expectRaw("${key}", [], "${id}")`
+  await group(
+    name,
+    [
+      scenario("kept", keptTasks.map((id) => close(id) + saved(id)).join("")),
+      ...lostTasks.map((id) =>
+        scenario(
+          id,
+          `${close(id)}
+        yield* Effect.sleep(200)
+        yield* storage.expectAll({})
+        ${open}
+        yield* ${page}.expectText("#kept", "nothing")
+        // The same work is saved when the page stays open.
+        yield* ${page}.click("#${id}")
+        yield* Effect.sleep(200)
+        yield* ${page}.close()${saved(id)}`,
+        ),
+      ),
+    ].join(","),
+    Object.fromEntries(["kept", ...lostTasks].map((id) => [id, "passed"])),
+    "worker",
+  )
+}
 
 // Every group has its own extension folder, browser and profile, so they run side by side.
 const only = process.argv[2]
@@ -141,6 +192,7 @@ const groups: Record<string, () => Promise<void>> = {
         clean: "passed",
         "same-task": "passed",
       },
+      "worker",
     )
     // Looking at the page is no input, so the stored value is still new since the click.
     assert.partialDeepStrictEqual(steps.checks?.at(-1), { changed: true })
@@ -263,22 +315,15 @@ const groups: Record<string, () => Promise<void>> = {
       }),`,
         )
         .join("\n")}
-      ${["timer", "wait"]
-        .map(
-          (id) => `scenario("loses-${id}", Panel, uses, function* ({ page, popup, storage }) {
+      scenario("dodge", Panel, uses, function* ({ page, popup }) {
         ${fixture}
-        yield* popup.click("#${id}", { close: true })
-        yield* Effect.sleep(200)
-        yield* storage.expectAbsent("pinned")
-        // The page works when it stays open, and later clicks do not close it.
-        yield* popup.open(Panel)
-        yield* popup.click("#${id}")
-        yield* popup.expectText("#status", "saved")
-        yield* storage.expectRaw("pinned", [], "${id}")
-        yield* popup.close()
-      }),`,
-        )
-        .join("\n")}
+        yield* popup.click("#dodge", { close: true })
+      }),
+      scenario("throws", Panel, uses, function* ({ page, popup }) {
+        ${fixture}
+        yield* popup.click("#throws", { close: true })
+        yield* page.open({ html: "<p>Fixture</p>" })
+      }),
       // A named click is real input on the first match, wherever it is.
       scenario("named", Panel, uses, function* ({ page, popup }) {
         ${fixture}
@@ -327,8 +372,8 @@ const groups: Record<string, () => Promise<void>> = {
       })`.replace(/\buses\b/g, "{ page: pages, popup: popups, storage: Storage }"),
       {
         ...Object.fromEntries(saved.map((id) => [`keeps-${id}`, "passed"])),
-        "loses-timer": "passed",
-        "loses-wait": "passed",
+        dodge: { operation: "popup.click", reason: "The page did not close after the click." },
+        throws: "popup.click",
         named: "passed",
         covered: "popup.click",
         settings: "passed",
@@ -348,6 +393,26 @@ const groups: Record<string, () => Promise<void>> = {
       { mechanism: "cdp", changed: true },
     )
   },
+
+  closingPopup: () =>
+    closing({
+      name: "closing-popup",
+      target: "Panel",
+      start: 'yield* page.open({ html: "<p>Fixture</p>" })',
+      open: "yield* popup.open(Panel)",
+      page: "popup",
+      key: "pinned",
+    }),
+
+  closingTab: () =>
+    closing({
+      name: "closing-tab",
+      target: "Tab",
+      start: "let tab",
+      open: "tab = yield* newTab.open(Tab)",
+      page: "tab",
+      key: "theme",
+    }),
 
   async pages() {
     const steps = await group(

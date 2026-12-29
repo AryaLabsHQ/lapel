@@ -33,11 +33,14 @@ export function pageTarget(page: Page, session: CDPSession): ChromeTarget {
   }
 }
 
-export async function observe(predicate: () => Promise<boolean>) {
+export async function observe(
+  predicate: () => Promise<boolean>,
+  late = new Error("Browser expectation timed out"),
+) {
   const deadline = performance.now() + 4000
   do {
     if (await predicate()) return
     await Bun.sleep(30)
   } while (performance.now() < deadline)
-  throw new Error("Browser expectation timed out")
+  throw late
 }

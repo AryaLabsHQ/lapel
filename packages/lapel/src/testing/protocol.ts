@@ -286,6 +286,7 @@ export const Refusal = Schema.Literals([
   "No dialog used the earlier answer.",
   "A fault was never confirmed. After the write or reply it affects, call its expectInjected().",
   "Name the popup command that opens the shortcut settings.",
+  "The page did not close after the click.",
   "Main-world scripts have no trace hooks, so page.expectScript cannot observe them.",
 ])
 export type Refusal = typeof Refusal.Type

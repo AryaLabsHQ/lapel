@@ -16,7 +16,9 @@ import type { VisualReceipt } from "./visual-protocol.ts"
 /**
  * `changed` reports a clipboard text, stored value or browser page that satisfies the check
  * now and did not just before the latest input. A driver that did not look leaves it out.
- * `closed` means the page closed itself in the task that handled the click.
+ * `closed` means the driver closed the page in the task that handled the click, and that
+ * nothing the page did after that task could be saved. Only its closing handlers still could.
+ * The driver controls this close. It says nothing about how fast Chrome closes a page itself.
  */
 export type StepObservation =
   | { readonly mode: "native"; readonly mechanism: "x11"; readonly changed?: boolean }
