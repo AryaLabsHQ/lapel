@@ -246,6 +246,8 @@ export async function installedPage(
             time === undefined ? undefined : await page.addInitScript(fixtureTime, time)
           const cached = await goBack(page)
           if (cached === served) throw new Error("Fixture document unavailable")
+          // The cached document needed no request, and may make its declared ones again.
+          served = true
           // A restored document may already hold what an earlier input changed.
           pristine = !cached
           if (step.fromCache && !cached)

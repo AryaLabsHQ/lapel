@@ -140,6 +140,52 @@ test("history retires a handle on commit and on an ambiguous navigation failure"
   expect(sent).toEqual(["page.open", "page.history", "page.expectActive", "page.history"])
 })
 
+test("going back restores the origin that the earlier page's operations are checked against", async () => {
+  const grant = { name: "notifications", state: "granted" } as const
+  const next = { kind: "pushState", url: `${origin}/next` } as const
+  const item = Test.scenario("Back", {
+    target,
+    installation,
+    uses,
+    run: ({ page }) =>
+      Effect.gen(function* () {
+        const first = yield* page.open(article)
+        const local = { url: `${loopback}/example`, html: "Local" }
+        const second = yield* page.navigate(local)
+        // Only the current page can go back.
+        expect((yield* Effect.flip(first.back())).reason).toBe("StaleDocument")
+        yield* second.back()
+        yield* first.fetch(route.url)
+        yield* first.permission(grant)
+        expect((yield* Effect.flip(first.fetch(`${loopback}/rpc`))).reason).toBe("InvalidStep")
+        expect((yield* Effect.flip(second.fetch(route.url))).reason).toBe("StaleDocument")
+        const moved = yield* first.history(next)
+        yield* moved.fetch(route.url)
+        // The same holds for a page that changed its own history.
+        const third = yield* page.navigate(local)
+        expect((yield* Effect.flip(third.permission(grant))).reason).toBe("InvalidStep")
+        yield* third.back()
+        yield* moved.fetch(route.url)
+        yield* moved.history({ ...next, url: `${origin}/last` })
+      }),
+  })
+  const sent: string[] = []
+  await Effect.runPromise(runScenario(item, (step) => Effect.sync(() => void sent.push(step.op))))
+  expect(sent).toEqual([
+    "page.open",
+    "page.navigate",
+    "page.back",
+    "page.fetch",
+    "page.permission",
+    "page.history",
+    "page.fetch",
+    "page.navigate",
+    "page.back",
+    "page.fetch",
+    "page.history",
+  ])
+})
+
 test("only declared worker routes and HTTPS page permissions reach the driver", async () => {
   const post = { method: service.method, url: service.url }
   const grant = { name: "notifications", state: "granted" } as const

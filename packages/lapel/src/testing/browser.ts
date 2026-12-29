@@ -152,7 +152,6 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
   let paused = false
   let online: boolean | undefined
   let document: symbol | undefined
-  let origin: string | undefined
   let popup: Panel | undefined
   let preview = false
   let phase: "pending" | "previous" | "upgraded" | "current" = installation?.previous
@@ -163,7 +162,11 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
   const tabs = new Set<number>()
   let nextTab = 0
   // Earlier documents stay behind the current one, so going back restores their handle.
-  let pages: { readonly handle: symbol; readonly moved: boolean }[] = []
+  let pages: {
+    readonly handle: symbol
+    readonly origin: string | undefined
+    readonly moved: boolean
+  }[] = []
   let opened = 0
   let named = false
   // The popup closed itself in the click that asked for it.
@@ -228,11 +231,11 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       case "page.history":
       case "page.fetch":
         if (!document) return "Open a fixture page with page.open first."
-        if (new URL(step.url).origin !== origin) return unavailable
+        if (new URL(step.url).origin !== pages.at(-1)?.origin) return unavailable
         return when(step.op === "page.fetch" || !popup, "Close the popup first.")
       case "page.permission":
         if (popup) return "Close the popup first."
-        return when(!!document && !!origin?.startsWith("https://"))
+        return when(!!document && !!pages.at(-1)?.origin?.startsWith("https://"))
       case "page.viewport":
       case "page.media":
       case "page.time":
@@ -473,8 +476,8 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
     return send(step).pipe(
       Effect.map(() => {
         scripts.clear()
-        origin = step.url && new URL(step.url).origin
-        pages = [...pages, { handle: Symbol(), moved: false }]
+        const origin = step.url && new URL(step.url).origin
+        pages = [...pages, { handle: Symbol(), origin, moved: false }]
         return activate()
       }),
     )
@@ -492,7 +495,8 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       history: (input) =>
         send({ ...input, op: "page.history" }, current).pipe(
           Effect.map(() => {
-            pages = [...pages.slice(0, -1), { handle: Symbol(), moved: true }]
+            const origin = pages.at(-1)?.origin
+            pages = [...pages.slice(0, -1), { handle: Symbol(), origin, moved: true }]
             return activate()
           }),
         ),
@@ -527,7 +531,7 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
        * Set fromCache to fail unless Chrome restored it from its back/forward cache.
        */
       back: ({ fromCache }: { readonly fromCache?: boolean } = {}) =>
-        send({ op: "page.back", ...(fromCache && { fromCache }) }).pipe(
+        send({ op: "page.back", ...(fromCache && { fromCache }) }, current).pipe(
           Effect.tap(
             Effect.sync(() => {
               pages = pages.slice(0, -1)

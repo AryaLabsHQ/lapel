@@ -16,6 +16,7 @@ assert(existsSync("/.dockerenv"))
 assert.deepEqual(Object.keys(networkInterfaces()), ["lo"])
 
 const origin = "https://site.fixture.test"
+const elsewhere = "https://elsewhere.fixture.test"
 const nodes: typeof Catalog.Type.nodes = [
   { id: "NewTab", type: "Chrome.NewTab", uses: [], permissions: [] },
   { id: "Panel", type: "Browser.Popup", uses: [{ id: "Panel/Shortcuts" }], permissions: [] },
@@ -40,7 +41,7 @@ async function installed(name: string, uses: string[], steps: Step[], previous?:
     covers: ["Panel/Shortcuts"],
     installation: {
       network: "offline",
-      origins: [origin],
+      origins: [origin, elsewhere],
       ...(previous && { previous: { sha256: previous } }),
     },
   }
@@ -136,6 +137,32 @@ async function documents() {
       },
     ],
   )
+}
+
+/** A page that Chrome brings back, from its cache or not, still serves its own origin. */
+async function origins() {
+  const data = `${origin}/data`
+  const first = { ...page, responses: [{ url: data, json: { tea: true } }] }
+  const second = { op: "page.navigate", url: `${elsewhere}/`, html: "<h1>Elsewhere</h1>" } as const
+  for (const uses of [["page", "browser"], ["page"]]) {
+    const cached = uses.includes("browser")
+    const back = { op: "page.back", ...(cached && { fromCache: true as const }) } as const
+    const seen = await installed(cached ? "cached origins" : "loaded origins", uses, [
+      first,
+      second,
+      back,
+      { op: "page.fetch", url: data },
+      { op: "page.permission", permission: { name: "notifications", state: "granted" } },
+      { op: "page.history", kind: "pushState", url: `${origin}/moved` },
+      { op: "page.fetch", url: data },
+      second,
+      back,
+      { op: "page.fetch", url: data },
+      { op: "page.history", kind: "back", url: `${origin}/` },
+      { op: "page.expectText", selector: "h1", text: "Fixture" },
+    ])
+    assert.partialDeepStrictEqual(seen("page.back"), [{ cached }, { cached }])
+  }
 }
 
 async function popup() {
@@ -254,7 +281,7 @@ async function upgrade() {
   )
 }
 
-const cases = [documents, popup, newTab, upgrade]
+const cases = [documents, origins, popup, newTab, upgrade]
 // The upgrade is the only case that reads the process environment.
 const results = await Promise.allSettled(cases.map((run) => run()))
 const failed = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []))
