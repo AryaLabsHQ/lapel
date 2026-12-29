@@ -26,7 +26,6 @@ export const Settings = Browser.Storage.record("Settings", {
 export const NewTab = Chrome.NewTab("NewTab", {
   title: "New Tab",
   entry: "./new-tab.ts",
-  styles: ["./new-tab.css"],
   description: "A note on every new tab",
   html: { lang: "en", class: "dark" },
 })
@@ -34,7 +33,7 @@ export const NewTab = Chrome.NewTab("NewTab", {
 
 `html` sets the language and class of the root element before any script runs. Use the class to avoid a flash of the wrong theme. `lang` defaults to `en`.
 
-A stylesheet can load a packaged font with `url("/fonts/note.woff2")` when `public/fonts/note.woff2` exists. A missing file fails the build.
+To style the page, create `new-tab.css` and add `styles: ["./new-tab.css"]`. The stylesheet can load a packaged font with `url("/fonts/note.woff2")` when `public/fonts/note.woff2` exists. A missing file fails the build.
 
 ```ts extension.ts
 import { Extension } from "@lapeljs/core"
