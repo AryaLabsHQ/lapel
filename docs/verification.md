@@ -67,6 +67,10 @@ yield* clipboard.expectText("# Trail", { contains: true })
 
 If the page restores a draft when it opens, declare `automatic: true` on the restore command. Cover that command in a case that checks the restored text before the first input. A click later in the scenario could otherwise hide a broken restore.
 
+Subscriptions already count as automatic. Include the subscription in `covers`, seed a value the page would never show by default, then open the popup and check the displayed value. Finding the settings panel alone cannot prove it read storage. If an overlay also reads settings during preparation, change a setting again while the overlay stays open and check the new value.
+
+When a popup starts a picker on the active page, check that the picker is absent **after opening the popup** and before clicking. Check its presence again after the click. This distinguishes a change caused by the click from one caused by opening the popup. For a button that opens keyboard settings, use `yield* popup.expectShortcutSettings()` after its named click.
+
 Use `bun lapel verify --strict --json` when a gap should fail the run. Look for the resource ID, reason and focused rerun in the report. Check automatic commands separately from interactions. For pages that write to storage, exercise the [close and refusal paths](browser-tests.md#test-an-edit-at-the-end-of-a-page). A saved indicator alone cannot prove that a value survived closing the page.
 
 To see which checks you can run on the current machine, use `bun lapel verify --local --json`. When the report says `partial`, read `skipped` and run the missing cases in the environment each one requires.

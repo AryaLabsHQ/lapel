@@ -94,6 +94,14 @@ yield* reopened.expectText(".ProseMirror", "Plan")
 
 For a second case, keep two tabs open and edit the same document. Check the conflict controls, choose a resolution, then press `Mod+z` in the editor and verify the restored content. To exercise a browser restart, declare `BrowserTest.Browser` in `uses` and call `yield* browser.restart()`. Reopen the page with a fresh handle.
 
+For a Chrome popup, request a close in the same task as the click. This catches saves delayed until a later task. Reopen the popup and check the saved value.
+
+```ts
+yield* popup.click("#dark", { command: Commands.Save, close: true })
+yield* popup.open(Panel)
+yield* popup.expectText("#theme", "Dark")
+```
+
 In Chrome, test a refused write separately. After opening the popup, install the refusal before the click. Verify the failure reached the page, check the visible error, then lift the refusal and exercise the user's retry.
 
 ```ts
