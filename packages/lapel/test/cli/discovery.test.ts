@@ -364,6 +364,7 @@ test("installed TypeScript signatures and examples agree with the public API", a
   ]
   using temp = mkdtempDisposableSync(resolve(import.meta.dir, "../../../../.lapel-api-"))
   const file = join(temp.path, "consumer.ts")
+  writeFileSync(join(temp.path, "backup.ts"), "export const makeBackup = () => []\n")
   writeFileSync(
     file,
     `

@@ -33,6 +33,7 @@ export const Capability = Object.freeze({
   chromeosShortcut: "chromeosShortcut",
   serviceWorker: "serviceWorker",
   eventPage: "eventPage",
+  computeWorker: "computeWorker",
 } as const)
 
 export type Capability = keyof typeof Capability
@@ -49,6 +50,7 @@ const support = {
     chromeosShortcut: true,
     serviceWorker: true,
     eventPage: false,
+    computeWorker: true,
   },
   firefox: {
     ...permissions,
@@ -57,6 +59,7 @@ const support = {
     chromeosShortcut: false,
     serviceWorker: false,
     eventPage: true,
+    computeWorker: true,
   },
   safari: {
     ...permissions,
@@ -64,6 +67,8 @@ const support = {
     chromeosShortcut: false,
     serviceWorker: false,
     eventPage: true,
+    // Unverified in an installed Safari extension.
+    computeWorker: false,
   },
 } satisfies Record<TargetName, Support>
 
@@ -94,7 +99,8 @@ export function supports(
 ): boolean {
   if (!isCapability(capability) || !support[target.name]?.[capability]) return false
   if (!host) return true
-  if (capability === "openShortcuts") return host === "popup" || host === "newtab"
+  if (capability === "openShortcuts" || capability === "computeWorker")
+    return host === "popup" || host === "newtab"
   return !isPermission(capability) || hosts[capability].includes(host)
 }
 

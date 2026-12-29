@@ -4,6 +4,7 @@ import type { Capability, Permission, WorkerPermission } from "./capability.ts"
 import type { Edge, MenuPlan } from "./plan.ts"
 import type {
   CommandRegistration,
+  ComputeRegistration,
   NewTabRegistration,
   PopupRegistration,
   ScriptRegistration,
@@ -71,6 +72,7 @@ export const createRegistry = (namespace: string, target: Target = chromeTarget(
   menus: new Map<string, MenuPlan>(),
   commands: new Map<string, CommandRegistration>(),
   scripts: new Map<string, ScriptRegistration>(),
+  compute: new Map<string, ComputeRegistration>(),
   permissions: new Map<Permission | WorkerPermission, Set<string>>(),
   edges: new Map<string, Edge>(),
 })

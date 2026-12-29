@@ -28,6 +28,7 @@ export function installPopup(
       host,
       allowed: new Set(bindings),
       tab,
+      scope: yield* Effect.scope,
     })
     yield* mount(root)
     return yield* Effect.never

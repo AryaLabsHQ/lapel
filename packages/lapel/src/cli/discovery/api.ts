@@ -612,6 +612,38 @@ describe(
 )
 describe(
   browser,
+  "Browser.ComputeWorker",
+  ["popup", "newtab"],
+  [],
+  "Run CPU-heavy local work in a dedicated worker with typed actions. Default-export Highlighter.implement({ highlight: ({ code }) => Effect.sync(() => spans(code)) }) from its entry and bind Highlighter.highlight in a popup or new tab. The first call starts the worker and closing the page stops it. It needs no permission. This is not the extension’s service worker.",
+  'Browser.ComputeWorker("Highlighter", { entry: "./src/highlighter.ts", actions: { highlight: Action.make({ payload: Schema.Struct({ code: Schema.String }), success: Schema.Array(Schema.Int) }) } })',
+  ["Action.make", "Browser.lazy", "Chrome.NewTab", "Browser.Popup", "Browser.whenSupported"],
+  [
+    "Chrome and Firefox only. Guard an action with Browser.whenSupported(Browser.Capability.computeWorker, Highlighter.highlight) when the extension also targets Safari.",
+    "A content script can’t start one, because it runs on the website’s origin.",
+    "Handlers receive only the decoded payload. Pass the data they need, since they have no document, storage or bindings.",
+    "A crash fails the calls in progress with TransportError and Lapel never repeats them. Interruption can’t stop synchronous code that has already started.",
+  ],
+  ["BrowserTest.action", "BrowserTest.popup", "BrowserTest.newTab"],
+)
+describe(
+  browser,
+  "Browser.lazy",
+  ["popup", "newtab"],
+  [],
+  "Load a feature’s module when an Effect first needs it. Set lazyModules: true on the popup or new tab to package its dynamic imports as separate files. Pass the command’s resolved bindings to the module. Use Component.lazy from effect/ui for a view.",
+  'Browser.lazy("Backup", () => import("./backup.ts"))',
+  ["Browser.Popup", "Chrome.Popup", "Chrome.NewTab", "Panel.commands", "Browser.ComputeWorker"],
+  [
+    "Without lazyModules: true, the module stays in the page’s startup script.",
+    "A static import of the same module fails the build with LAPEL_LAZY_MODULE. Type-only imports are fine.",
+    "Import a local or installed module. A remote URL fails the build.",
+    "Safari builds keep every module in the page’s script.",
+  ],
+  ["BrowserTest.popup", "BrowserTest.newTab"],
+)
+describe(
+  browser,
   "Browser.Storage",
   allHosts,
   ["storage"],

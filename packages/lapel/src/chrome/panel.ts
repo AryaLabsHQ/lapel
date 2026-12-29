@@ -417,6 +417,8 @@ export interface PopupProps {
   readonly title: string
   readonly entry: string
   readonly styles?: readonly string[]
+  /** Put modules that the page imports dynamically in files of their own. */
+  readonly lazyModules?: boolean
 }
 
 /** Declare a toolbar popup. Its entry default-exports the result of panel.implement. */
@@ -435,6 +437,7 @@ export function Popup<const Id extends string>(id: Id, props: PopupProps) {
         title: props.title,
         entry: props.entry,
         styles: props.styles ?? [],
+        ...(props.lazyModules && { lazyModules: true }),
         declaration: panel,
         bindings: [],
       })
