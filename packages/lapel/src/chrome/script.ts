@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import * as Action from "../action.ts"
-import type { AutomaticScript, ScriptRegistration } from "../registration.ts"
+import type { AutomaticScript, ScriptActivation, ScriptRegistration } from "../registration.ts"
 import { make, PlanError, Registry, type Resource, validId } from "../resource.ts"
 import { type Automatic, automaticMethods, type WithActions } from "./automatic.ts"
 import { type MainWorld, mainWorldMethods } from "./main-world.ts"
@@ -18,6 +18,11 @@ export type AutomaticContentScriptProps<D extends Action.Definitions = never> = 
   readonly entry: string
   readonly injection: "automatic"
   readonly world: "isolated"
+  /**
+   * A small entry that decides when `entry` runs. "inline" ships both in one file. "worker" keeps
+   * them apart and needs a worker that already holds scripting and a host grant for every match.
+   */
+  readonly activation?: ScriptActivation
 } & ([D] extends [never] ? { readonly actions?: never } : { readonly actions: D })
 
 /** The page's own world has no extension APIs. Its scripts take no bindings and declare no actions. */
@@ -26,6 +31,8 @@ export type MainContentScriptProps = Placement & {
   readonly injection: "automatic"
   readonly world: "main"
   readonly actions?: never
+  /** The page could start or replace a deferred script in its own world. */
+  readonly activation?: never
 }
 
 type AutomaticProps =
@@ -51,7 +58,7 @@ function scriptResource(id: string, props: ScriptLocation | AutomaticProps) {
               capability: "automatic",
             },
           })
-        const { matches, runAt, broadAccess, world } = props
+        const { matches, runAt, broadAccess, world, activation } = props
         if (
           !validId(id) ||
           typeof props.entry !== "string" ||
@@ -67,6 +74,19 @@ function scriptResource(id: string, props: ScriptLocation | AutomaticProps) {
             details: { code: "LAPEL_CONTENT_CONTRACT", resource: id },
           })
         }
+        const isolated: boolean = world === "isolated"
+        if (
+          activation !== undefined &&
+          (!isolated ||
+            !activation ||
+            typeof activation.entry !== "string" ||
+            !activation.entry.trim() ||
+            (activation.load !== "inline" && activation.load !== "worker"))
+        )
+          return yield* new PlanError({
+            message: `Invalid activation for ${id}. Expected a local entry and load "inline" or "worker". Only isolated scripts can wait for an activation.`,
+            details: { code: "LAPEL_ACTIVATION", resource: id, field: "activation" },
+          })
         automatic = {
           matches: [...matches].sort(),
           runAt,
@@ -78,6 +98,9 @@ function scriptResource(id: string, props: ScriptLocation | AutomaticProps) {
       }
       const script: ScriptRegistration = {
         ...(automatic && { automatic }),
+        ...(automatic &&
+          props.injection === "automatic" &&
+          props.activation && { activation: props.activation }),
         id,
         file: `content/${id}.js`,
         entry: props.entry,

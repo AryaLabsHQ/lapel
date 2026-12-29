@@ -2,11 +2,13 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Data, Effect, Schema } from "effect"
 import type { Host } from "../binding.ts"
+import { handoffKey } from "../browser/activation.ts"
 import { supports } from "../capability.ts"
 import { Revision } from "../cli/trace-protocol.ts"
 import { sessionDefines } from "../chrome/page-sessions.ts"
 import type { Definition } from "../extension.ts"
 import {
+  type ActivationPlan,
   type NewTabPlan,
   type Plan,
   PlanError,
@@ -27,6 +29,19 @@ export class BuildError extends Data.TaggedError("BuildError")<{
   readonly cause: unknown
 }> {}
 
+// Free names in generated bundles. Bun keeps them unbound and out of its own locals.
+const fullScript = "__LAPEL_FULL_SCRIPT__"
+const handoff = "__LAPEL_HANDOFF__"
+
+function activationEntry(id: string, { entry, load }: ActivationPlan) {
+  const inline = load === "inline"
+  return `
+    import { ${inline ? "startActivation" : "requestScript, startActivation"} } from "../browser/activation.ts"
+    import activation from ${JSON.stringify(fileURLToPath(entry))}
+    startActivation(activation, ${inline ? fullScript : `requestScript(${JSON.stringify(id)})`})
+  `
+}
+
 function contentEntry(script: ScriptPlan, direct: readonly string[]) {
   if (script.automatic?.world === "main")
     return `
@@ -35,6 +50,7 @@ function contentEntry(script: ScriptPlan, direct: readonly string[]) {
       startMain(content.setup)
     `
   if (script.automatic) {
+    const start = script.activation ? "startActivated" : "startContent"
     const setup = `content.setup${script.entries ? `(${JSON.stringify(script.entries)})` : ""}`
     return `
       ${
@@ -46,9 +62,9 @@ function contentEntry(script: ScriptPlan, direct: readonly string[]) {
       `
           : ""
       }
-      import { startContent } from "../browser/startup.ts"
+      import { ${start} } from "../browser/${script.activation ? "activation" : "startup"}.ts"
       import content from ${JSON.stringify(fileURLToPath(script.entry))}
-      startContent(${script.shadow ? `Effect.provideService(${setup}, ShadowRenderer, renderer)` : setup})
+      ${start}(${script.shadow ? `Effect.provideService(${setup}, ShadowRenderer, renderer)` : setup}${script.activation ? `, ${handoff}` : ""})
     `
   }
   const endpoints = script.actions.map(({ exportName, id, bindings }) => {
@@ -75,10 +91,10 @@ interface Bundle {
   readonly file: string
   readonly source: string
   readonly host: Host
-  /** Guard an isolated script against reinjection into the same document. */
-  readonly guard?: string
-  /** The page shares this script's globals, so it carries no development hooks. */
-  readonly shared?: true
+  /** Code around the bundle, which Bun leaves as written. */
+  readonly wrap?: { readonly banner: string; readonly footer: string }
+  /** Leave out the development hooks: the page shares these globals, or only an activation runs here. */
+  readonly bare?: true
   /** A dedicated worker, which has neither extension APIs nor development hooks. */
   readonly compute?: true
   /** The id of a page that loads modules later, in files of their own where `split` is set. */
@@ -103,14 +119,24 @@ interface Output {
   readonly nonce: string | undefined
 }
 
+/** An inline activation puts two bundles in one file. Report that file once. */
+function addInputs(bundles: BundleInputs[] | undefined, { file, inputs }: BundleInputs) {
+  const index = bundles?.findIndex((bundle) => bundle.file === file) ?? -1
+  const existing = bundles?.[index]
+  if (!bundles || !existing) return bundles?.push({ file, inputs })
+  const total: Record<string, number> = { ...existing.inputs }
+  for (const [input, bytes] of Object.entries(inputs)) total[input] = (total[input] ?? 0) + bytes
+  bundles[index] = { file, inputs: total }
+}
+
 async function bundle(
   output: Output,
   {
     file,
     source: contents,
     host,
-    guard,
-    shared,
+    wrap,
+    bare,
     compute,
     lazy,
     startup,
@@ -121,7 +147,7 @@ async function bundle(
   }: Bundle,
 ) {
   const { files, inputs, bundles, target, nonce } = output
-  const revision = shared || compute || startup ? undefined : output.revision
+  const revision = bare || compute || startup ? undefined : output.revision
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
   const page = !startup && (host === "popup" || host === "newtab")
@@ -175,11 +201,7 @@ async function bundle(
     // Even module service workers cannot use top-level await. Bundling
     // startup as an IIFE makes Bun reject it anywhere in the import graph.
     format: page ? "esm" : "iife",
-    ...(guard !== undefined && {
-      // Reinjection must guard even the imported modules' initializers.
-      banner: `{const key = Symbol.for(${JSON.stringify(`lapel:loaded:${guard}`)}); if (!globalThis[key]) {`,
-      footer: "globalThis[key] = true; }}",
-    }),
+    ...wrap,
   })
   const chunks = result.outputs.filter(({ kind }) => kind === "chunk")
   // The page's stylesheet already includes the styles that its lazy modules import.
@@ -215,18 +237,76 @@ async function bundle(
   for (const { path, text } of scripts)
     files.set(path === local(artifact.path) ? file : rename(path), rename(text))
   if (css) files.set(style, await css.text())
-  if (bundles)
-    for (const [path, { inputs: used }] of Object.entries(outputs)) {
-      if (!files.has(named(path))) continue
-      bundles.push({
-        file: named(path),
-        // Bun reports inputs relative to the working directory.
-        inputs: Object.fromEntries(
-          Object.entries(used).map(([input, { bytesInOutput }]) => [resolve(input), bytesInOutput]),
-        ),
+  const parts = Object.entries(outputs)
+    .map(([path, { inputs: used }]) => ({
+      file: named(path),
+      // Bun reports inputs relative to the working directory.
+      inputs: Object.fromEntries(
+        Object.entries(used).map(([input, { bytesInOutput }]) => [resolve(input), bytesInOutput]),
+      ),
+    }))
+    .filter((part) => files.has(part.file))
+  for (const part of parts) addInputs(bundles, part)
+  return { parts, preloads: preloads.map(named).sort() }
+}
+
+/** Guard an isolated script against reinjection, including its imported modules' initializers. */
+const guard = (id: string) => ({
+  banner: `{const key = Symbol.for(${JSON.stringify(`lapel:loaded:${id}`)}); if (!globalThis[key]) {`,
+  footer: "globalThis[key] = true; }}",
+})
+
+const declarationModule = fileURLToPath(new URL("../resource.ts", import.meta.url))
+
+/**
+ * Bundle an activation and the full script it can start. Neither shares modules with the other, so
+ * nothing in the full script runs early. V8 only pre-parses a function that has not been called.
+ */
+async function deferredScript(output: Output, script: ScriptPlan, activation: ActivationPlan) {
+  const { id, file } = script
+  const full = {
+    file: activation.file ?? file,
+    host: "content" as const,
+    source: contentEntry(script, []),
+    bindings: (script.entries ?? []).flatMap((entry) => entry.bindings),
+  }
+  const early = {
+    file,
+    host: "content" as const,
+    source: activationEntry(id, activation),
+    bindings: [],
+    bare: true as const,
+  }
+  const run = `(${handoff}) => {`
+  const { banner, footer } = guard(id)
+  const bundleEarly = async (deferred = "") => {
+    const { parts } = await bundle(output, {
+      ...early,
+      wrap: { banner: banner + deferred, footer },
+    })
+    // A declaration brings in Schema and the browser APIs, which defeats a small entry.
+    if (parts.some(({ inputs }) => inputs[declarationModule]))
+      throw new PlanError({
+        message: `The activation for ${id} imports a resource declaration or @lapeljs/core/chrome. Import only @lapeljs/core/chrome/activation, use "import type" for types and pass values through start.`,
+        details: { code: "LAPEL_ACTIVATION", resource: id, field: "activation" },
       })
-    }
-  return preloads.map(named).sort()
+  }
+  if (activation.load === "worker") {
+    const key = JSON.stringify(handoffKey(id))
+    // Take the handoff once. Without one the document declined or already runs this script. The
+    // activation cannot catch a failure here, so end its listeners before the error leaves.
+    await bundle(output, {
+      ...full,
+      wrap: {
+        banner: `{const key = Symbol.for(${key}), handoff = globalThis[key]; if (handoff) {delete globalThis[key]; try {(${run}`,
+        footer: "})(handoff)} catch (error) {handoff.close(); throw error}}}",
+      },
+    })
+    await bundleEarly()
+    return
+  }
+  await bundle(output, { ...full, wrap: { banner: `const ${fullScript} = ${run}`, footer: "};" } })
+  await bundleEarly(output.files.get(file))
 }
 
 /** Bun names outputs relative to the output directory. */
@@ -247,7 +327,7 @@ async function extensionPage(
     name === "popup" && graph.bindings.some((edge) => edge.operation === "document-rpc")
   const css = styles?.map((style) => `import ${JSON.stringify(fileURLToPath(style))}`).join("\n")
   const setup = native ? "setupPanel(panel)" : "panel.setup"
-  const preloads = await bundle(output, {
+  const { preloads } = await bundle(output, {
     file: `${name}.js`,
     host: name,
     ...(lazyModules && { lazy: { page: id, split: splits[output.target] } }),
@@ -319,10 +399,28 @@ async function compile(graph: Plan, options: Omit<Output, "files" | "target">) {
       start(worker.setup${graph.worker.entries ? `(${JSON.stringify(graph.worker.entries)})` : ""})
     `
       : ""
+    const deferred = graph.scripts.flatMap(({ id, automatic, activation }) =>
+      automatic && activation?.file
+        ? [
+            {
+              id,
+              file: activation.file,
+              matches: automatic.matches,
+              broadAccess: automatic.broadAccess,
+            },
+          ]
+        : [],
+    )
+    const injection = deferred.length
+      ? `
+      import { installInjection } from "../chrome/injection.ts"
+      installInjection(${JSON.stringify(deferred)})
+    `
+      : ""
     await bundle(output, {
       file: workerFile,
       host: "worker",
-      source: routes + worker,
+      source: routes + injection + worker,
       bindings: (graph.worker?.entries ?? []).flatMap((entry) => entry.bindings),
     })
   }
@@ -340,13 +438,17 @@ async function compile(graph: Plan, options: Omit<Output, "files" | "target">) {
       const key = JSON.stringify(directKey(script.id))
       files.set(invocation, `globalThis[Symbol.for(${key})](${JSON.stringify(id)})\n`)
     }
+    if (script.activation) {
+      await deferredScript(output, script, script.activation)
+      continue
+    }
     await bundle(output, {
       file: script.file,
       host: "content",
       source: contentEntry(script, direct),
       bindings: [...script.actions, ...(script.entries ?? [])].flatMap((entry) => entry.bindings),
       // Chrome injects a main-world file once. A guard there would add a page-visible global.
-      ...(script.automatic?.world === "main" ? { shared: true } : { guard: script.id }),
+      ...(script.automatic?.world === "main" ? { bare: true } : { wrap: guard(script.id) }),
     })
   }
   for (const { entry, file } of graph.compute ?? [])

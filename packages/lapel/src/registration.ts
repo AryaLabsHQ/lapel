@@ -21,8 +21,16 @@ export interface AutomaticScript {
   readonly runAt: "document_start" | "document_end" | "document_idle"
 }
 
+/** A small entry that decides when the rest of an automatic script runs. */
+export interface ScriptActivation {
+  readonly entry: string
+  /** Keep the full script in the same file, or have the worker inject it on demand. */
+  readonly load: "inline" | "worker"
+}
+
 export interface ScriptRegistration {
   readonly automatic?: AutomaticScript
+  readonly activation?: ScriptActivation
   readonly id: string
   readonly file: string
   readonly entry: string

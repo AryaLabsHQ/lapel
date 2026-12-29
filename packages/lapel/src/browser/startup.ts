@@ -27,6 +27,8 @@ export class ContentLifetime extends Context.Service<
   {
     readonly active: () => boolean
     readonly close: () => void
+    /** What the script's activation passed to start. */
+    readonly activation?: { readonly value: unknown }
   }
 >()("lapel/ContentLifetime") {}
 
@@ -45,7 +47,10 @@ export function startContent(setup: Startup): void {
 }
 
 /** Test scripts follow the same page lifecycle as a compiled entry. */
-export function contentSetup(setup: Startup, scope: Scope.Closeable): Startup {
+export function contentSetup(
+  setup: Effect.Effect<void, never, Scope.Scope | ContentLifetime>,
+  scope: Scope.Closeable,
+): Startup {
   const stop = () => {
     Effect.runFork(Scope.close(scope, Exit.void))
   }

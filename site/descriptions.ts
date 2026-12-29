@@ -66,6 +66,8 @@ export const descriptions: Record<string, string> = {
     "Write scenarios that drive an extension in a real browser. Inspect the page, control the popup and check the result of each action.",
   "/api/core/chrome":
     "Build a Chrome extension with automatic content scripts, background workers and popups that can watch worker state.",
+  "/api/core/chrome/activation":
+    "Start an isolated Chrome content script on its first relevant page or shortcut. Keep listeners in order and close the activation when the page can’t use it.",
   "/api/core/firefox":
     "Give a desktop Firefox extension a stable identifier and turn its resources into a build plan for the Firefox target.",
   "/api/core/safari":

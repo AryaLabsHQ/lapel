@@ -188,7 +188,13 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
     return {
       ...plan,
       target,
-      scripts: plan.scripts.map((script) => ({ ...script, entry: localPath(root, script.entry) })),
+      scripts: plan.scripts.map((script) => ({
+        ...script,
+        entry: localPath(root, script.entry),
+        ...(script.activation && {
+          activation: { ...script.activation, entry: localPath(root, script.activation.entry) },
+        }),
+      })),
       ...(worker && { worker: { ...worker, entry: localPath(root, worker.entry) } }),
       ...(compute && {
         compute: compute.map((item) => ({ ...item, entry: localPath(root, item.entry) })),

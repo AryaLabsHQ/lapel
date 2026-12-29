@@ -274,6 +274,7 @@ describe(
     "Chrome.Worker",
     "Chrome.context",
     "Chrome.Overlay",
+    "Activation.make",
     "Browser.navigation",
     "Chrome.Navigation.historyChanged",
     "Action.make",
@@ -297,6 +298,7 @@ describe(
   [
     "Chrome.ContentScript",
     "Chrome.context",
+    "Activation.make",
     "Browser.navigation",
     "Browser.document",
     "Chrome.Worker",
@@ -323,6 +325,33 @@ describe(
     "An unavailable private browsing flag counts as private. A revoked automatic script closes its scope.",
   ],
   ["BrowserTest.scriptHost"],
+)
+describe(
+  "@lapeljs/core/chrome/activation",
+  "Activation.make",
+  content,
+  [],
+  "Decide when an automatic isolated script or overlay runs. Default-export the activation from its own small entry and name that entry in the script’s activation field. Call start to run the full script in this document, or close when the page can never use it.",
+  "Activation.make(({ close, start }) => Effect.sync(() => (/json/i.test(document.contentType) ? start() : close())))",
+  ["Chrome.ContentScript", "Chrome.Overlay", "Chrome.activated", "Chrome.context"],
+  [
+    "Import @lapeljs/core/chrome/activation directly. The build rejects an activation that imports a resource declaration or @lapeljs/core/chrome.",
+    "Setup is synchronous. Register listeners inside it, check event.isTrusted and active() in each one and remove them with a finalizer.",
+    "Only the first start counts. Closing is final and also closes a running full script.",
+    "Set load to inline to need no permission. A worker load needs a Chrome.Worker with scripting and a host for every match, and starts the full script asynchronously.",
+  ],
+  ["BrowserTest.scriptHost", "BrowserTest.activated"],
+)
+describe(
+  "@lapeljs/core/chrome",
+  "Chrome.activated",
+  content,
+  [],
+  "Read what the script’s activation passed to start. The two entries can have separate copies of a module, so pass shared state through start.",
+  "Reader.implement({ uses: { keys: Chrome.activated(Keys) }, run: ({ keys }) => Effect.sync(() => { keys.follow(() => refreshPage()) }).pipe(Effect.as({ Refresh: () => Effect.void })) })",
+  ["Activation.make", "Chrome.ContentScript", "Chrome.Overlay", "Chrome.context"],
+  ["Pass the activation that this script declares. Planning rejects any other."],
+  ["BrowserTest.scriptHost", "BrowserTest.activated"],
 )
 describe(
   "@lapeljs/core/firefox",
@@ -872,6 +901,16 @@ describe(
 )
 describe(
   harness,
+  "BrowserTest.activated",
+  ["test"],
+  [],
+  "Supply what an overlay’s activation passes to start. The activation itself does not run.",
+  "BrowserTest.activated(Keys, { follow: () => {} })",
+  ["Chrome.activated", "Activation.make", "BrowserTest.overlay", "BrowserTest.scriptHost"],
+  ["Use BrowserTest.scriptHost to run the activation and then the full script."],
+)
+describe(
+  harness,
   "BrowserTest.documentRecovery",
   ["test"],
   [],
@@ -935,10 +974,12 @@ describe(
     "Chrome.Overlay",
     "Chrome.context",
     "Browser.navigation",
+    "Activation.make",
     "BrowserTest.workerHost",
   ],
   [
     "Use the matching automatic script declaration and implementation. Supply a document and a Chrome runtime for the fixture.",
+    "Pass the script’s activation as the third argument when it declares one. The full script then waits for start.",
   ],
 )
 describe(

@@ -370,6 +370,7 @@ test("installed TypeScript signatures and examples agree with the public API", a
     `
     ${scenarioDeclarations(example)}
     import { Binding, Extension } from "@lapeljs/core"
+    import * as Activation from "@lapeljs/core/chrome/activation"
     import * as Firefox from "@lapeljs/core/firefox"
     import * as Safari from "@lapeljs/core/safari"
     import implementation from "../examples/markdown-it/src/Panel.ts"
@@ -415,6 +416,7 @@ test("installed TypeScript signatures and examples agree with the public API", a
     const Preferences = ${example("Browser.Storage.record")}
     declare const newTabEntry: Parameters<typeof BrowserTest.newTab>[0]
     declare const overlayEntry: Parameters<typeof BrowserTest.overlay>[0]
+    declare const Keys: Activation.Activation<{ readonly follow: (next: () => void) => void }>
     declare function snapshotPage(destination: string): void
     declare function pauseReader(destination: string): void
     declare function refreshPage(url?: string): void

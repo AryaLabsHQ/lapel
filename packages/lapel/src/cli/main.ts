@@ -65,12 +65,15 @@ function diagnostic(cause: unknown) {
 function describe(graph: Plan, root: string) {
   const gestures = graph.bindings.filter((edge) => edge.requiresUserGesture)
   const hosts = Object.entries(graph.worker?.hosts ?? {})
-  const automatic = graph.scripts.flatMap(({ id, automatic }) => {
+  const automatic = graph.scripts.flatMap(({ id, automatic, activation }) => {
     if (!automatic) return []
     const { runAt, matches, world, broadAccess } = automatic
     return [
       `  ${id}  ${runAt}  ${matches.join(", ")}${world ? `  ${world} world` : ""}`,
       ...(broadAccess === undefined ? [] : [`    broad access  ${broadAccess}`]),
+      ...(activation
+        ? [`    activation  ${localPath(root, activation.entry)}  ${activation.load}`]
+        : []),
     ]
   })
   const { newTab, popup } = graph

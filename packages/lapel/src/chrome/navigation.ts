@@ -2,6 +2,7 @@ import { Effect, Queue, type Scope, Stream } from "effect"
 import * as Binding from "../binding.ts"
 import { api } from "../browser/platform.ts"
 import { hasRuntime } from "../browser/startup.ts"
+import type { Activation } from "./activation.ts"
 
 export interface ContentContext {
   /** Check inside callbacks and after awaits. A revoked runtime closes the automatic script. */
@@ -19,6 +20,26 @@ export const context = Binding.handle<"content", ContentContext>(() => ({
     return { active, incognito: !active() || api().extension?.inIncognitoContext !== false }
   },
 }))
+
+const values = new WeakMap<object, Binding.Handle<"content", unknown>>()
+
+/** What this script's activation passed to `start`. Available only in the script that declares it. */
+export function activated<A>(activation: Activation<A>): Binding.Handle<"content", A> {
+  const handle =
+    values.get(activation) ??
+    Binding.handle<"content", unknown>(() => ({
+      id: "Activation",
+      hosts: ["content"],
+      activation,
+      get: ({ content }) => {
+        if (!content?.activation) throw new Error("This script started without its activation")
+        return content.activation.value
+      },
+    }))
+  values.set(activation, handle)
+  // Planning matched the handle to the activation whose start supplied the value.
+  return handle as Binding.Handle<"content", A>
+}
 
 /** The part of the Navigation API used here. TypeScript 5.9's DOM library does not declare it. */
 interface Navigate extends Event {

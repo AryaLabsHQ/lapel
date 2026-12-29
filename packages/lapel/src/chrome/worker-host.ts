@@ -1,27 +1,43 @@
 import { Effect, Scope } from "effect"
+import { activationSetup, startActivated } from "../browser/activation.ts"
 import { contentSetup, start } from "../browser/startup.ts"
 import { planEntries } from "../plan.ts"
 import type { ScriptRegistration } from "../registration.ts"
 import { createRegistry, PlanError, Registry, type Resource } from "../resource.ts"
+import type { Activation } from "./activation.ts"
 import { invokeWorker, type WorkerExchange } from "./channel.ts"
 import { type HostImplementation, ShadowRenderer } from "./host.ts"
 import * as renderer from "./shadow-renderer.ts"
 import { type Method, methods } from "./worker-actions.ts"
 
-/** Mount an automatic entry against a fixture document, including revocation and teardown. */
-export function scriptHost(
+/**
+ * Mount an automatic entry against a fixture document, including revocation and teardown. Pass the
+ * script's activation to run it first. The full entry then waits for `start`, as an inline load does.
+ */
+export function scriptHost<A = never>(
   resource: Resource<ScriptRegistration>,
   implementation: HostImplementation,
+  activation?: Activation<A>,
 ) {
   const setup = Effect.gen(function* () {
     const graph = createRegistry("ScriptTest")
     const script = yield* Effect.provideService(resource, Registry, graph)
     if (!script.automatic || resource !== implementation.owner)
       return yield* new PlanError({ message: "Expected the automatic script's own implementation" })
+    if (!script.activation !== !activation)
+      return yield* new PlanError({
+        message: activation
+          ? `${script.id} declares no activation`
+          : `Pass the activation that ${script.id} declares`,
+      })
+    if (activation) graph.activations.set(script.id, activation)
     const entries = yield* planEntries(graph, script, implementation, script.entry, new Map())
     const lifetime = yield* Scope.fork(yield* Effect.scope)
     const setup = Effect.provideService(implementation.setup(entries), ShadowRenderer, renderer)
-    start(contentSetup(setup, lifetime), lifetime)
+    const run = activation
+      ? activationSetup(activation, (handoff) => startActivated(setup, handoff), lifetime)
+      : contentSetup(setup, lifetime)
+    start(run, lifetime)
   })
   return { setup }
 }

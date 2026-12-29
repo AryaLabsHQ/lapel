@@ -1,5 +1,6 @@
 import { Action } from "@lapeljs/core"
 import * as Chrome from "@lapeljs/core/chrome"
+import * as Activation from "@lapeljs/core/chrome/activation"
 import { Effect } from "effect"
 import { resolve } from "../../src/binding.ts"
 import { Reader } from "./automatic-reader.ts"
@@ -60,3 +61,26 @@ page.commands.toString()
 Chrome.ContentScript("Actions", { ...automatic, world: "main", actions: { Read: Action.make() } })
 // @ts-expect-error An overlay renders in the isolated world.
 Chrome.Overlay("Overlay", { ...automatic, world: "main" })
+
+const activation = { entry: "./start.ts", load: "inline" } as const
+// @ts-expect-error The page could start a deferred script in its own world.
+Chrome.ContentScript("Page", { ...automatic, world: "main", activation })
+// @ts-expect-error An on-demand script already waits for its first action.
+Chrome.ContentScript("OnDemand", { entry: "./reader.ts", activation })
+const titled = Activation.make<string>(({ close, start }) =>
+  Effect.sync(() => {
+    start(document.title)
+    // @ts-expect-error The full script expects a string.
+    start(1)
+    // @ts-expect-error A script that reads a value cannot start without one.
+    start()
+    close()
+  }),
+)
+Activation.make(({ start }) => Effect.sync(() => start()))
+// @ts-expect-error Setup handles its own failures.
+Activation.make(() => Effect.fail("no page"))
+script.implement({
+  uses: { title: Chrome.activated(titled) },
+  run: ({ title }) => Effect.sync(() => title.toUpperCase()),
+})

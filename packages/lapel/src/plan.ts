@@ -2,6 +2,7 @@ import { Cause, Effect, Exit } from "effect"
 import { Table } from "./action.ts"
 import * as Binding from "./binding.ts"
 import { isWorkerPermission } from "./capability.ts"
+import { Activation } from "./chrome/activation.ts"
 import {
   type EntryPlan,
   HostImplementation,
@@ -10,6 +11,7 @@ import {
   StartupImplementation,
 } from "./chrome/host.ts"
 import type { StartupPlan } from "./browser/prepare.ts"
+import { hostsCover } from "./chrome/matches.ts"
 import { MountImplementation, PanelImplementation } from "./chrome/panel.ts"
 import { ComputeImplementation } from "./compute.ts"
 import { planStartup } from "./chrome/preparation.ts"
@@ -21,6 +23,7 @@ import {
   declarations,
   type NewTabRegistration,
   type PopupRegistration,
+  type ScriptActivation,
   type ScriptRegistration,
   type WorkerRegistration,
 } from "./registration.ts"
@@ -63,10 +66,16 @@ export interface ActionPlan {
   readonly bindings: readonly string[]
 }
 
+export interface ActivationPlan extends ScriptActivation {
+  /** The full script's own file when the worker injects it. No page can load it. */
+  readonly file?: string
+}
+
 export interface ScriptPlan {
   readonly shadow?: true
   readonly entries?: readonly EntryPlan[]
   readonly automatic?: NonNullable<ScriptRegistration["automatic"]>
+  readonly activation?: ActivationPlan
   readonly id: string
   readonly entry: string
   readonly file: string
@@ -397,6 +406,46 @@ export function* planEntries(
   return result.sort(byId)
 }
 
+const activationPlan = /* @__PURE__ */ Effect.fn("Lapel.activation")(function* (
+  graph: Registry["Service"],
+  { id, activation }: ScriptRegistration,
+  source?: string,
+) {
+  if (!activation) return
+  const { load } = activation
+  const entry = yield* resolveEntry(activation.entry, source)
+  const loaded = yield* loadEntry({ id, entry })
+  if (!(loaded.default instanceof Activation))
+    return yield* new PlanError({
+      message: `${entry} must default-export Activation.make from @lapeljs/core/chrome/activation`,
+      details: { code: "LAPEL_ACTIVATION", source: entry, resource: id, field: "activation" },
+    })
+  graph.activations.set(id, loaded.default)
+  return { entry, load, ...(load === "worker" && { file: `content/${id}.full.js` }) }
+})
+
+/** The worker only injects where the extension already has access. Never widen a grant for it. */
+function* checkInjection(graph: Registry["Service"], scripts: readonly ScriptPlan[]) {
+  for (const { id, activation, automatic } of scripts) {
+    if (activation?.load !== "worker" || !automatic) continue
+    const { worker, permissions } = graph
+    const invalid = (message: string, field: string) =>
+      new PlanError({
+        message: `${id} cannot load through a worker: ${message}. Use load "inline" to need no permission.`,
+        details: { code: "LAPEL_ACTIVATION", resource: id, field },
+      })
+    if (!worker) return yield* invalid("include a Chrome.Worker in the extension", "activation")
+    const reasons = permissions.get("scripting")
+    if (!reasons)
+      return yield* invalid(`grant scripting with a reason on ${worker.id}`, "permissions")
+    const hosts = Object.keys(worker.hosts)
+    const missing = automatic.matches.filter((pattern) => !hostsCover(hosts, pattern))
+    if (missing.length)
+      return yield* invalid(`hosts on ${worker.id} do not cover ${missing.join(", ")}`, "hosts")
+    reasons.add(`${worker.id} → inject → ${id}`)
+  }
+}
+
 const scriptPlan = (
   graph: Registry["Service"],
   invoked: ReadonlySet<string>,
@@ -408,21 +457,22 @@ const scriptPlan = (
     const loaded = yield* loadEntry({ id: script.id, entry })
     const table = loaded.default
     if (script.automatic) {
+      const activation = yield* activationPlan(graph, script, source)
+      const planned = {
+        id: script.id,
+        entry,
+        file: script.file,
+        automatic: script.automatic,
+        ...(activation && { activation }),
+        actions: [],
+      }
       if (table instanceof HostImplementation) {
         const entries = yield* planEntries(graph, script, table, entry, handlers)
-        return {
-          id: script.id,
-          entry,
-          file: script.file,
-          automatic: script.automatic,
-          actions: [],
-          entries,
-          ...(table.shadow && { shadow: true as const }),
-        }
+        return { ...planned, entries, ...(table.shadow && { shadow: true as const }) }
       }
       const problem = startupProblem(table, script, entry)
       if (problem) return yield* problem
-      return { id: script.id, entry, file: script.file, automatic: script.automatic, actions: [] }
+      return planned
     }
     if ("implement" in script.declaration && !(table instanceof Table)) {
       return yield* new PlanError({
@@ -630,6 +680,7 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
       })
   }
   scripts.sort(byId)
+  yield* checkInjection(graph, scripts)
   if (new Set(scripts.map((s) => s.file.toLowerCase())).size < scripts.length) {
     return yield* new PlanError({
       message: "Content script filenames must be unique ignoring case",

@@ -255,6 +255,89 @@ Planning fails without a reason, and a reason without a broad pattern is an erro
 
 `<all_urls>` includes local files. Chrome runs a script there only after the user turns on **Allow access to file URLs** for the extension.
 
+## Start an automatic script on demand
+
+An extension that reads JSON responses can skip most pages. A keyboard tool can listen from the start of the document and wait for the first shortcut before starting its interface. On Chrome, add `activation` to an automatic isolated content script or overlay.
+
+```ts
+export const Viewer = Chrome.Overlay("Viewer", {
+  entry: "./viewer.ts",
+  activation: { entry: "./detect.ts", load: "inline" },
+  injection: "automatic",
+  world: "isolated",
+  matches: ["<all_urls>"],
+  broadAccess: "Any address can answer with JSON",
+  runAt: "document_idle",
+})
+```
+
+The activation in `detect.ts` decides from the page alone.
+
+```ts
+import * as Activation from "@lapeljs/core/chrome/activation"
+import { Effect } from "effect"
+
+export default Activation.make(({ close, start }) =>
+  Effect.sync(() => {
+    if (/^(application|text)\/.*json/i.test(document.contentType)) start()
+    else close()
+  }),
+)
+```
+
+Call `close()` when the page can never use the script. This releases its listeners and prevents a later start. Leave the activation open if it still needs to listen for a shortcut.
+
+With `load: "inline"`, Chrome reads the whole file. Lapel waits to run the full script until the activation calls `start`. No new permission is needed. Import the activation helper directly and keep the dependencies small. The build rejects an activation that imports a resource declaration. Pass values through `start` because the two entries can have separate copies of a module.
+
+To own a shortcut, listen in the activation and forward each event. This is `keys.ts`.
+
+```ts
+import * as Activation from "@lapeljs/core/chrome/activation"
+import { Effect } from "effect"
+
+export interface Keys {
+  readonly follow: (next: (event: KeyboardEvent) => void) => void
+}
+
+export default Activation.make<Keys>(({ active, start }) =>
+  Effect.gen(function* () {
+    let handler: ((event: KeyboardEvent) => void) | undefined
+    const controller = new AbortController()
+    yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()))
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.isTrusted || !active()) return
+      if (event.type === "keydown" && event.altKey)
+        start({
+          follow: (next) => {
+            handler = next
+          },
+        })
+      // An inline load has run the full script by now, so it sees the key that started it.
+      handler?.(event)
+    }
+    for (const type of ["keydown", "keyup"] as const)
+      window.addEventListener(type, onKey, { capture: true, signal: controller.signal })
+  }),
+)
+```
+
+The full script reads the value with `Chrome.activated`.
+
+```ts
+import Keys from "./keys.ts"
+
+export default Lens.implement({
+  uses: { keys: Chrome.activated(Keys) },
+  run: ({ keys }) => Effect.sync(() => keys.follow(handleShortcut)),
+})
+```
+
+Keep the listener that needs priority in the activation. It keeps its place ahead of listeners the page adds later. Forward the first event too. Only the first call to `start` takes effect. The activation and the script share a lifetime. Always check `active()` and the event’s origin before handling input. Actions on the full script are unavailable until it starts.
+
+Use `load: "worker"` when a Chrome service worker already has scripting permission and host access for every match. This keeps the full script in a separate file. Starting it is asynchronous, so buffer input that arrives during the handoff. Lapel checks existing access at build time. A failed injection ends the session without retrying.
+
+In a test, pass the activation to `BrowserTest.scriptHost(Lens, lens, keys)` to run both entries. For an overlay fixture, supply the value with `BrowserTest.activated(Keys, value)`.
+
 ## Run in the page’s world
 
 A script with `world: "main"` shares globals with the page. Use it to read or patch something only the page’s own JavaScript can reach. Default-export one scoped Effect.
