@@ -52,11 +52,12 @@ assert.deepEqual(
   [["content/Lens.js"], ["content/Reader.js"], ["content/Viewer.js"]],
 )
 
-// An ordinary page runs the checks and none of the full scripts' modules.
+// An ordinary page closes the viewer at once. It runs the checks and none of the full scripts' modules.
 const page = await context.newPage()
 await page.goto("https://fixture.test/read/article")
-await page.locator("html[data-detected]").waitFor()
-assert.deepEqual(await marks(page), { clicks: "listening", detected: "1" })
+await page.locator('html[data-viewer="closed"]').waitFor()
+const ordinary = { clicks: "listening", detected: "1", viewer: "closed" }
+assert.deepEqual(await marks(page), ordinary)
 
 // A page cannot start the script with a synthetic event.
 await page.evaluate(() =>
@@ -64,8 +65,7 @@ await page.evaluate(() =>
 )
 await page.keyboard.press("KeyA")
 assert.deepEqual(await marks(page), {
-  clicks: "listening",
-  detected: "1",
+  ...ordinary,
   pageKeys: "KeyG KeyA",
 })
 
@@ -74,8 +74,7 @@ await page.keyboard.press("Alt+KeyG")
 await page.keyboard.press("Alt+KeyG")
 const pressed = "keydown:KeyG keyup:KeyG keyup:AltLeft"
 assert.deepEqual(await marks(page), {
-  clicks: "listening",
-  detected: "1",
+  ...ordinary,
   pageKeys: "KeyG KeyA",
   lens: "open",
   lensModule: "1",
@@ -138,7 +137,9 @@ assert.equal((await marks(page)).readerModule, undefined)
 await page.goto("https://fixture.test/data.json")
 await page.locator("json-viewer").getByText('Viewing {"answer":42} 0').click()
 await page.locator("json-viewer").getByText('Viewing {"answer":42} 1').waitFor()
-assert.equal((await marks(page)).viewerModule, "1")
+const viewing = await marks(page)
+assert.equal(viewing.viewerModule, "1")
+assert.equal(viewing.viewer, undefined)
 
 // A revoked extension releases the retained listener, so the page gets its keys back.
 await page.goto("https://fixture.test/")

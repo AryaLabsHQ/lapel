@@ -130,6 +130,55 @@ test("check and verification distinguish worker hosts from script matches and tr
   expect(next.nodes.find((node) => node.id === "Reader")?.automatic?.matches).toEqual([site])
 })
 
+test("inspection reports an activation, and editing it affects only its script", async () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "entries-"))
+  const entry = project(temp.path)
+  const resources = join(temp.path, "resources.ts")
+  const declare = (load: string) =>
+    writeFileSync(
+      resources,
+      readFileSync(resources, "utf8").replace(
+        /entry: "\.\/reader\.ts",.*/,
+        `entry: "./reader.ts", activation: { entry: "./start.ts", load: "${load}" }, injection: "automatic", world: "isolated",`,
+      ),
+    )
+  declare("inline")
+  const start = join(temp.path, "start.ts")
+  writeFileSync(
+    start,
+    `
+    import * as Activation from "@lapeljs/core/chrome/activation"
+    import { Effect } from "effect"
+    export default Activation.make(({ start }) => Effect.sync(start))
+  `,
+  )
+  const activation = { entry: "start.ts", load: "inline" }
+  expect(await projectReport("inspect", entry)).toMatchObject({
+    ok: true,
+    scripts: [{ entry: "reader.ts", activation }],
+  })
+  expect(await projectReport("inspect", entry, "Reader")).toMatchObject({ activation })
+  // The first check records the revision that the next one compares against.
+  expect(await projectReport("check", entry, "changed")).toMatchObject({ ok: true })
+  appendFileSync(start, "\n// edited\n")
+  expect(await projectReport("check", entry, "changed")).toMatchObject({
+    changed: ["start.ts"],
+    affected: { ids: ["Reader"] },
+  })
+
+  // The worker has no scripting permission, so the extension cannot inject for itself.
+  declare("worker")
+  const refused = await projectReport("inspect", entry)
+  expect(refused).toMatchObject({
+    ok: false,
+    code: "LAPEL_ACTIVATION",
+    resource: "Reader",
+    field: "permissions",
+    next: "bun lapel api Activation.make --json",
+  })
+  expect(JSON.stringify(refused)).not.toContain(temp.path)
+})
+
 test("worker host grants preserve the popup trigger and separate unverified startup effects", async () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "entries-"))
   const entry = project(temp.path)

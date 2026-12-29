@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test"
 import * as Test from "@lapeljs/core/browser/testing"
 import * as Chrome from "@lapeljs/core/chrome"
+import * as Activation from "@lapeljs/core/chrome/activation"
 import * as Firefox from "@lapeljs/core/firefox"
-import { Deferred, Effect, Fiber, type Scope } from "effect"
+import { Deferred, Effect, Fiber, Schema, type Scope } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Locator } from "effect/ui/testing"
 import viewer, {
   Background,
@@ -87,6 +90,44 @@ test("refused storage writes reach the command, and are accepted again", () =>
       yield* app.play.click("Expand")
       expect(app.play.root.model()?.status).toBe("stored")
       expect((yield* app.storage.readCollection(ExpansionStore)).size).toBe(1)
+    }),
+  ))
+
+test("an activation's value reaches prepare without running the activation", () =>
+  run(
+    Effect.gen(function* () {
+      const detect = Activation.make<string>(() => Effect.die("The fixture starts the full script"))
+      const Detected = Chrome.Overlay("Detected", {
+        entry: "./viewer.ts",
+        activation: { entry: "./detect.ts", load: "inline" },
+        injection: "automatic",
+        world: "isolated",
+        matches: ["https://example.test/*"],
+        runAt: "document_idle",
+      })
+      const Message = UiSchema.TaggedEnum({ Clicked: {} })
+      const Label = Html.component({
+        name: "Label",
+        props: Schema.Struct({ text: Schema.String }),
+        model: Schema.Struct({}),
+        message: Message,
+      }).make({
+        init: ($) => $.set({}),
+        update: { Clicked: ($) => $.model },
+        view: (h) => h.output(h.props.text),
+      })
+      const detected = Detected.implement({
+        mount,
+        commands: Detected.commands(Message),
+        component: Label,
+        uses: { found: Chrome.activated(detect) },
+        prepare: ({ found }) => Effect.succeed(found === "html" ? null : { text: found }),
+      })
+      const app = yield* Test.overlay(detected, { bindings: [Test.activated(detect, "json")] })
+      expect(yield* app.mounted).toBe(true)
+      yield* app.play.expect(status).toHaveText("json")
+      const other = yield* Test.overlay(detected, { bindings: [Test.activated(detect, "html")] })
+      expect(yield* other.mounted).toBe(false)
     }),
   ))
 

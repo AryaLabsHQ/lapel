@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+  hostsCover,
   matchesPage,
   validHostPattern,
   validMatches,
@@ -191,4 +192,24 @@ test.each([
     urls.map((url) => [url, matchesPage([pattern], new URL(url))])
   expect(verdicts(inside)).toEqual(inside.map((url) => [url, true]))
   expect(verdicts(outside)).toEqual(outside.map((url) => [url, false]))
+})
+
+test.each([
+  ["https://example.test/*", ["https://example.test/*"], true],
+  // Chrome ignores the path of a host permission.
+  ["https://example.test/docs/*", ["https://example.test/other/*"], true],
+  ["https://app.example.test/*", ["https://*.example.test/*"], true],
+  ["https://*.app.example.test/*", ["https://*.example.test/*"], true],
+  ["https://example.test/*", ["https://*.example.test/*"], true],
+  ["*://example.test/*", ["http://example.test/*", "https://example.test/*"], true],
+  ["*://example.test/*", ["https://example.test/*"], false],
+  ["https://example.test/*", ["*://example.test/*"], true],
+  ["http://example.test/*", ["https://example.test/*"], false],
+  ["https://*.example.test/*", ["https://example.test/*"], false],
+  ["https://notexample.test/*", ["https://*.example.test/*"], false],
+  ["https://example.test/*", ["https://app.example.test/*"], false],
+  ["https://example.test/*", [], false],
+  ["<all_urls>", ["*://*.example.test/*"], false],
+])("host permissions reach %s through %j: %p", (pattern, hosts, covered) => {
+  expect(hostsCover(hosts, pattern)).toBe(covered)
 })

@@ -3,6 +3,10 @@
     "source": "src/action.ts",
     "signature": "Action.make<P = void, S = void, E = never>(schemas: Schemas<P, S, E>): { [definition]: Schemas<P, S, E>; }"
   },
+  "Activation.make": {
+    "source": "src/chrome/activation.ts",
+    "signature": "Activation.make<A = void>(run: Run<A>): Activation.Activation<A>"
+  },
   "Binding.make": {
     "source": "src/binding.ts",
     "signature": "Binding.make<const U extends Uses<never>, Args extends readonly unknown[], A, E>(id: string, spec: { readonly uses: U; readonly run: (resolved: Resolved<U, Allowed<U>>, ...args: Args) => Effect.Effect<A, E>; }): Handle<Allowed<U>, (...args: Args) => Effect.Effect<A, E>>"
@@ -279,6 +283,10 @@
     "source": "src/chrome/testing.ts",
     "signature": "BrowserTest.action<P, S, E, From extends readonly Resource<unknown>[] | undefined = undefined>(reference: Pick<Contract<P, S, E>, \"id\" | \"rpc\"> & Handle<\"popup\", unknown> & { readonly from?: From; }, handler: Handler<P, S, E, From extends undefined ? \"document\" | \"inject\" | \"send\" : \"send\">): BrowserTest.Fixture"
   },
+  "BrowserTest.activated": {
+    "source": "src/chrome/testing.ts",
+    "signature": "BrowserTest.activated<A>(activation: Activation.Activation<A>, value: NoInfer<A>): BrowserTest.Fixture"
+  },
   "BrowserTest.clipboard": {
     "source": "src/chrome/testing.ts",
     "signature": "BrowserTest.clipboard(options?: { readonly failWrites?: Browser.ClipboardError[\"reason\"]; }): BrowserTest.Fixture"
@@ -309,7 +317,7 @@
   },
   "BrowserTest.scriptHost": {
     "source": "src/chrome/worker-host.ts",
-    "signature": "BrowserTest.scriptHost(resource: Resource<ScriptRegistration>, implementation: HostImplementation): { setup: Effect.Effect<undefined, PlanError, Scope>; }"
+    "signature": "BrowserTest.scriptHost<A = never>(resource: Resource<ScriptRegistration>, implementation: HostImplementation, activation?: Activation.Activation<A>): { setup: Effect.Effect<undefined, PlanError, Scope>; }"
   },
   "BrowserTest.shortcut": {
     "source": "src/chrome/testing.ts",
@@ -390,6 +398,10 @@
   "Chrome.Worker.action": {
     "source": "src/chrome/worker-actions.ts",
     "signature": "Chrome.Worker.action<Id, Service, P, S, E, R>(service: Context.Service<Id, Service>, select: (service: Service) => (input: P) => Effect.Effect<S, E, R>, options?: { readonly authorize: (sender: Chrome.Sender, input: NoInfer<P>) => boolean; }): Handler<Empty, P, S, E, Id | R>"
+  },
+  "Chrome.activated": {
+    "source": "src/chrome/navigation.ts",
+    "signature": "Chrome.activated<A>(activation: Activation.Activation<A>): Handle<\"content\", A>"
   },
   "Chrome.compile": {
     "source": "src/compiler.ts",

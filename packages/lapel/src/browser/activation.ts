@@ -40,6 +40,7 @@ export function activationSetup<A>(
     }
     yield* run({
       active,
+      close,
       incognito: !active() || api().extension?.inIncognitoContext !== false,
       start: (value) => {
         if (requested || !active()) return

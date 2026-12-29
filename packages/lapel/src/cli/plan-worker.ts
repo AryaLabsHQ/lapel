@@ -48,6 +48,8 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_PERMISSIONS_CONTRACT: "Declare Chrome permissions, each with a nonempty reason.",
       LAPEL_CONTENT_CONTRACT:
         "Declare an automatic Chrome content script with valid matches and timing and default-export its implementation.",
+      LAPEL_ACTIVATION:
+        "Name an activation entry that default-exports Activation.make and choose how the script loads. A worker load needs a Chrome.Worker with scripting and a host for every match.",
       LAPEL_POPUP_CONTRACT: "Default-export the implementation of the declared popup.",
       LAPEL_NEW_TAB_CONTRACT:
         "Declare one new tab with valid styles and default-export its implementation.",
@@ -72,6 +74,7 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_WORKER_CONTRACT: "Chrome.Worker",
       LAPEL_PERMISSIONS_CONTRACT: "Chrome.Permissions",
       LAPEL_CONTENT_CONTRACT: "Chrome.ContentScript",
+      LAPEL_ACTIVATION: "Activation.make",
       LAPEL_POPUP_CONTRACT: "Browser.Popup",
       LAPEL_NEW_TAB_CONTRACT: "Chrome.NewTab",
       LAPEL_STORAGE_KEYS: "Browser.Storage",
