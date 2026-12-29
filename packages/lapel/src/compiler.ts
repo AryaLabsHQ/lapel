@@ -194,8 +194,9 @@ export const compileTarget = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(fu
       })
   }
   const permissions: Record<string, readonly string[]> = {}
+  const granted = Object.assign({}, ...Object.values(view.grants ?? {}), worker?.permissions)
   for (const [requirement, reasons] of Object.entries(view.permissions)) {
-    const permission = permissionFor(target, requirement, worker?.permissions)
+    const permission = permissionFor(target, requirement, granted)
     if (!permission)
       return yield* new PlanError({
         message: `Unsupported permission requirement ${requirement} for ${name}`,

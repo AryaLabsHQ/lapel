@@ -56,6 +56,25 @@ Use an [installed scenario](installed.md) to verify these operations in offline 
 
 To exercise these commands on a disposable Markdown It copy, run `bun run test:firefox` at the repository root. The Linux runner checks that Safari is blocked alongside two passing browsers. It then limits the disposable copy to Chrome and Firefox to verify a clean run and a real source edit against a temporary Git baseline.
 
+## Check what a command did
+
+A passing toolbar interaction can leave a command unverified. Name the command in the scenario's `covers` list and on the input that runs it. Then observe a change that matters to the user. For example, start with a different clipboard value and check the converted text.
+
+```ts
+yield* popup.click(".actions .primary", { command: Commands.Convert })
+yield* clipboard.expectText("# Trail", { contains: true })
+```
+
+If the page restores a draft when it opens, declare `automatic: true` on the restore command. Cover that command in a case that checks the restored text before the first input. A click later in the scenario could otherwise hide a broken restore.
+
+Subscriptions already count as automatic. Include the subscription in `covers`, seed a value the page would never show by default, then open the popup and check the displayed value. Finding the settings panel alone cannot prove it read storage. If an overlay also reads settings during preparation, change a setting again while the overlay stays open and check the new value.
+
+When a popup starts a picker on the active page, check that the picker is absent **after opening the popup** and before clicking. Check its presence again after the click. This distinguishes a change caused by the click from one caused by opening the popup. For a button that opens keyboard settings, use `yield* popup.expectShortcutSettings()` after its named click.
+
+Use `bun lapel verify --strict --json` when a gap should fail the run. Look for the resource ID, reason and focused rerun in the report. Check automatic commands separately from interactions. For pages that write to storage, exercise the [close and refusal paths](browser-tests.md#test-an-edit-at-the-end-of-a-page). A saved indicator alone cannot prove that a value survived closing the page.
+
+To see which checks you can run on the current machine, use `bun lapel verify --local --json`. When the report says `partial`, read `skipped` and run the missing cases in the environment each one requires.
+
 ## Verify on prepared runners
 
 Use `--runner` to give a trusted executable responsibility for reaching isolated browsers. Prepare the project once, then copy the same inputs to the coordinator and each runner. Match every file in the source inventory, including untracked files, `package.json`, the lockfile and any local package tarballs. Install matching dependencies on each machine.

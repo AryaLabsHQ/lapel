@@ -1,10 +1,10 @@
 import { Schema } from "effect"
 import { validId } from "../resource.ts"
 import { isTargetName, type TargetName } from "../target.ts"
-import { PageControlKind, PopupControlKind } from "../testing/controls.ts"
-import { BrowserOperation, type BrowserStep, ControlKind } from "../testing/protocol.ts"
+import { PageControlKind, PopupControlKind, TabControlKind } from "../testing/controls.ts"
+import { BrowserOperation, type BrowserStep, ControlKind, Refused } from "../testing/protocol.ts"
 import { testLayers } from "../testing.ts"
-import type { TestRef } from "./protocol.ts"
+import { Diagnostic, type TestRef } from "./protocol.ts"
 import type { TestReceipt } from "./tests.ts"
 import { VisualReceipt } from "./visual-protocol.ts"
 
@@ -78,6 +78,43 @@ export type FailureDetail = typeof FailureDetail.Type
 export class BrowserFailure extends Error {
   constructor(readonly detail: FailureDetail) {
     super("Browser step failed")
+  }
+}
+
+/** Which part of preparing the browser failed. Only these strings reach a report. */
+export const SessionProblem = Schema.Literals([
+  "The private display did not start.",
+  "Chrome did not start.",
+  "Chrome did not enable the extension.",
+  "Chrome could not open the scenario's page.",
+  "Chrome did not quit.",
+  "The extension's ID changed after the restart.",
+  "Chrome did not bring back the open new tabs.",
+])
+export type SessionProblem = typeof SessionProblem.Type
+
+export class SessionFailed extends Error {
+  constructor(
+    readonly problem: SessionProblem,
+    options?: ErrorOptions,
+  ) {
+    super(problem, options)
+  }
+}
+
+/** Name the part of the session that failed. An error that already explains itself passes. */
+export async function duringSession<A>(problem: SessionProblem, run: () => Promise<A>) {
+  try {
+    return await run()
+  } catch (cause) {
+    if (
+      cause instanceof SessionFailed ||
+      cause instanceof BrowserFailure ||
+      cause instanceof Refused ||
+      cause instanceof Diagnostic
+    )
+      throw cause
+    throw new SessionFailed(problem, { cause })
   }
 }
 
@@ -195,7 +232,9 @@ export const CaseFailure = Schema.Struct({
         control &&
         !(step === "popup.control"
           ? Schema.is(PopupControlKind)(control)
-          : step === "page.control" && Schema.is(PageControlKind)(control))
+          : step === "newTab.control"
+            ? Schema.is(TabControlKind)(control)
+            : step === "page.control" && Schema.is(PageControlKind)(control))
       )
         return false
       if (category === "duplicate-screenshot" || category === "screenshot-limit")

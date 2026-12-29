@@ -325,3 +325,102 @@ test("native popup observations differ from fixture input, and missing Firefox d
   expect(() => fixture({ ...passed, clipboard: "system" }, true)).toThrow(invalid)
   expect(() => fixture({ ...passed, clipboardAttempts: null }, true)).toThrow(invalid)
 })
+
+test("a runner cannot name a command that its case or open page does not have", () => {
+  const uses = (...ids: string[]) => ids.map((id) => ({ id, transport: "local" }))
+  const catalog = [
+    ...nodes.filter(({ id }) => id !== "Panel"),
+    {
+      id: "Panel",
+      type: "Browser.Popup",
+      uses: uses("Panel/Save", "Panel/Other", "Panel/Follow"),
+    },
+    { id: "Panel/Save", type: "Browser.PopupCommand" },
+    { id: "Panel/Other", type: "Browser.PopupCommand" },
+    { id: "Panel/Follow", type: "Browser.PopupCommand", role: "subscription" as const },
+    { id: "NewTab", type: "Chrome.NewTab", uses: uses("NewTab/Pin") },
+    { id: "NewTab/Pin", type: "Chrome.NewTabCommand" },
+  ]
+  const panel = {
+    ...shortcut,
+    id: "Panel",
+    uses: ["page", "popup", "newTab", "storage"],
+    covers: ["Panel/Follow", "Panel/Save"],
+  }
+  const cdp = { mode: "browser", mechanism: "cdp" }
+  const playwright = { mode: "browser", mechanism: "playwright" }
+  const open = { op: "popup.open", resource: "Panel", ...cdp }
+  const close = { op: "popup.close", ...cdp }
+  const click = { op: "popup.click", resource: "Panel/Save", ...cdp }
+  const stored = { ...storage, changed: true }
+  const text = { op: "popup.expectText", ...cdp, probe: 1, state: 1 }
+  const tab = { op: "newTab.open", resource: "NewTab", tab: 1, ...playwright }
+  const check = (...steps: unknown[]) =>
+    decodeRunnerReply(
+      { ...reply, receipts: [{ ...success, id: "Panel", scenarios: [{ ...scenario, steps }] }] },
+      job,
+      [panel],
+      catalog,
+    )
+  for (const steps of [
+    [page, open, click, stored],
+    [page, open, text, click, { ...text, state: 2 }, close],
+    [page, open, { ...click, closed: "same-task" }, open, stored],
+  ])
+    expect(check(...steps).status).toBe("executed")
+  for (const steps of [
+    // A command the case does not cover, one the extension lacks, and work that no click starts.
+    [page, open, { ...click, resource: "Panel/Other" }, stored],
+    [page, open, { ...click, resource: "Panel/Missing" }, stored],
+    [page, open, { ...click, resource: "Panel/Follow" }, stored],
+    // No popup is open, or it closed itself.
+    [page, click, stored],
+    [page, open, close, click, stored],
+    [page, open, { ...click, closed: "same-task" }, click, stored],
+    // The popup's command on another page.
+    [tab, { op: "newTab.click", resource: "Panel/Save", tab: 1, ...playwright }, stored],
+    // A synthetic click, a change on an input and a check that cannot report one.
+    [page, open, { ...click, mode: "fixture", mechanism: "fixture" }, stored],
+    [page, open, { ...click, changed: true }, stored],
+    [page, open, click, { ...text, changed: true }],
+    // Readings the host never assigned.
+    [page, open, { ...text, state: 2 }, click, text],
+    [page, open, { ...text, probe: 7 }, click, text],
+  ])
+    expect(() => check(...steps)).toThrow(invalid)
+})
+
+test("a session problem explains only a failed start or restart", () => {
+  const session = "Chrome did not enable the extension."
+  const owned = { ...shortcut, id: "Panel", uses: ["page", "popup", "browser"] }
+  const restart = { op: "browser.restart", mode: "browser", mechanism: "cdp" }
+  const check = (fields: object) =>
+    decode(
+      {
+        ...reply,
+        receipts: [
+          {
+            ...success,
+            id: owned.id,
+            passed: 0,
+            failed: 1,
+            failedCases: [1],
+            scenarios: [{ name: owned.name, status: "failed", steps: [], session, ...fields }],
+          },
+        ],
+      },
+      job,
+      [owned],
+    ).status
+  expect(check({ failedStep: "session" })).toBe("executed")
+  expect(check({ failedStep: "browser.restart", steps: [page] })).toBe("executed")
+  for (const fields of [
+    { failedStep: "session", steps: [page] },
+    { failedStep: "effect" },
+    { failedStep: "popup.open", steps: [page] },
+    { failedStep: "browser.restart", status: "blocked" },
+    { failedStep: "session", session: "/Users/private/dist" },
+    { status: "passed", steps: [page, restart] },
+  ])
+    expect(() => check(fields)).toThrow(invalid)
+})

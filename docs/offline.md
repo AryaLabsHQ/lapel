@@ -1,14 +1,28 @@
-# Verify Chrome offline
+# Verify Chrome and Firefox offline
 
 From the extension directory, run the following with Bun, a text `bun.lock` and a local Docker engine running Linux containers. Install the project's dependencies first. The Docker CLI needs BuildKit and a local Unix socket.
 
 ```sh
 bun lapel verify --offline --json
+bun lapel verify --offline --target firefox --json
+bun lapel verify --offline --all --json
 bun lapel verify --offline --changed --base HEAD --plan --json
 bun lapel verify --offline --changed --base HEAD --json
 ```
 
-The first command checks the full project. A base selects changes against a local Git revision. Planning skips Docker. Read the [verification report](verification.md) for the selected cases, browser version, evidence and production ZIP digest. A planned check alone gives no browser evidence.
+The first command checks Chrome. Use the second for Firefox or the third for all declared targets. Safari needs a separate macOS environment. A base selects changes against a local Git revision. Planning skips Docker. Read the [verification report](verification.md) for the selected cases, browser version, evidence and production ZIP digest. A planned check alone gives no browser evidence.
+
+## Prepare a browser and manage disk use
+
+```sh
+bun lapel browsers install --target firefox
+bun lapel browsers list --json
+bun lapel browsers prune
+```
+
+Install the pinned browser while you have network access. A project can still need a network connection to install dependencies during preparation. Once the job starts, browser traffic stays inside the disposable environment.
+
+Preview unused images with `prune`. After checking the list, run `bun lapel browsers prune --yes` to remove eligible Lapel images. Lapel keeps current environments, images referenced by containers and images with unrelated tags. It also protects images built or requested in the last hour and the environments they depend on. This gives a run time to start a container after a build. Older unlabelled images, Docker's shared build cache and Playwright's host browser cache stay outside this cleanup.
 
 ## Upgrades and screenshots
 
@@ -31,11 +45,11 @@ For comparisons, pass both `--baselines` and `--artifacts`. Keep the directories
 
 Use trusted projects, Docker installations, packages and fixtures. The coordinator evaluates declarations, checks TypeScript when configured, builds the ZIP and handles Git selection on your machine. These operations retain your normal access. The runner does not sandbox untrusted projects.
 
-- **Image preparation can use the network.** Docker installs the matching Bun and Playwright Chromium versions, native display tools and frozen dependencies with install scripts disabled. The build context contains dependency fields from package manifests, lock metadata and the declared patch files. Docker can cache them locally. Keep these inputs free of credentials. Changes to them can require another download.
-- **The browser job runs with networking disabled.** Lapel creates a disposable, non-root container with `--network none`, drops all Linux capabilities and sets `no-new-privileges`. It copies the verification source inventory, including local edits and referenced workspace files, plus the original manifests, lockfile and any selected ZIPs and screenshot references. It mounts no host checkout, browser profile or desktop. Chrome uses a disposable profile and a private display for native input. Use declared fixture origins and synthetic responses for HTTP and HTTPS traffic.
+- **Image preparation can use the network.** Docker installs the matching Bun version and browser, native display tools and frozen dependencies with install scripts disabled. The build context contains dependency fields from package manifests, lock metadata and the declared patch files. Docker can cache them locally. Keep these inputs free of credentials. Changes to them can require another download.
+- **The browser job runs with networking disabled.** Lapel creates a disposable, non-root container with `--network none`, drops all Linux capabilities and sets `no-new-privileges`. It copies the verification source inventory, including local edits and referenced workspace files, plus the original manifests, lockfile and any selected ZIPs and screenshot references. It mounts no host checkout, browser profile or desktop. The browser uses a disposable profile and a private display for native input. Use declared fixture origins and synthetic responses for HTTP and HTTPS traffic.
 - **The worker verifies independently.** It runs the standard `verify-runner` exchange and checks the source revision, toolchain, catalog, selected groups and rebuilt ZIP. The coordinator checks the returned evidence and removes the container even if a case fails. The three-minute exchange deadline starts after image preparation. Lapel never retries an interrupted action or falls back to desktop Chrome.
 
-Use public npm dependencies with SHA-512 integrity entries, Bun workspace packages and regular files inside the lockfile root. For a local preview of `@lapeljs/core`, install the candidate with a `file:` dependency and regenerate the lockfile. Lapel stages its executing package in the offline job and compares its digest with the coordinator. Use a [prepared runner](verification.md#verify-on-prepared-runners) for authenticated registries, other local dependencies, custom install scripts or another browser.
+Use public npm dependencies with SHA-512 integrity entries, Bun workspace packages and regular files inside the lockfile root. For a local preview of `@lapeljs/core`, install the candidate with a `file:` dependency and regenerate the lockfile. Lapel stages its executing package in the offline job and compares its digest with the coordinator. Use a [prepared runner](verification.md#verify-on-prepared-runners) for authenticated registries, other local dependencies, custom install scripts or another environment.
 
 ## What invalidates a changed visual run
 

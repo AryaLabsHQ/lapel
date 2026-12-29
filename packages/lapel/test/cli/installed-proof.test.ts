@@ -283,14 +283,10 @@ test("only a changed DOM or storage assertion from the current baseline can esta
 
 test("runner rejects impossible step histories even with independent passing evidence", () => {
   reject(panelTest, scenario(panel, text))
-  for (const step of [
-    navigate,
-    script,
-    action,
-    attached,
-    { op: "page.click", ...playwright },
-  ] as const)
+  for (const step of [navigate, script, action, { op: "page.click", ...playwright }] as const)
     reject(panelTest, scenario(open, panel, text, step))
+  // The page behind an open popup can be read, but not used.
+  expect(decode(panelTest, scenario(open, panel, text, attached)).status).toBe("executed")
   reject(panelTest, {
     ...scenario(open, panel, text, terminate),
     status: "failed",

@@ -43,9 +43,17 @@
     "source": "src/chrome/storage.ts",
     "signature": "Browser.Storage.collection<A>(name: string, { area, prefix, schema }: Browser.StorageCollectionOptions<A>)"
   },
+  "Browser.Storage.document": {
+    "source": "src/chrome/document.ts",
+    "signature": "Browser.Storage.document<F extends Browser.StorageFields, const K extends keyof F & string>(store: Resource<{ area: Browser.StorageArea; keys: readonly string[]; }> & { area: Browser.StorageArea; keys: readonly string[]; read: Effect.Effect<() => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", () => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>, () => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>>; write: Effect.Effect<(patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>, (patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>>; remove: Effect.Effect<(selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>, (selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>>; changes: Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", Stream<Partial<Browser.StorageSnapshot<F>>, never, never>, Stream<Partial<Browser.StorageSnapshot<F>>, never, never>>; [recordCodec]: { name: string; fields: F; decode: (items: unknown) => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>; encode: (patch: Browser.StoragePatch<F>) => Effect.Effect<{ [k: string]: Schema.Json; }, Browser.StorageError, never>; failure: (reason: Browser.StorageError[\"reason\"], limit?: StorageLimit) => Browser.StorageError; checkKeys: (selected: readonly (keyof F & string)[]) => Effect.Effect<never, Browser.StorageError, never> | Effect.Effect<(keyof F & string)[], never, never>; decodeChanges: (raw: RawChanges) => Effect.Effect<Partial<Browser.StorageSnapshot<F>>, never, never>; }; }, field: K, options?: { readonly recovery?: string; }): Browser.StorageDocument<F[K][\"Type\"]>"
+  },
   "Browser.Storage.persistent": {
     "source": "src/chrome/persistent.ts",
     "signature": "Browser.Storage.persistent<A extends object, ReadError, WriteError>(options: { readonly cold: NoInfer<A>; readonly read: Effect.Effect<A, ReadError>; readonly write: (snapshot: Readonly<A>) => Effect.Effect<void, WriteError>; readonly retryIdempotentWrite?: { readonly schedule: Schedule<unknown, NoInfer<WriteError>>; readonly while: (error: NoInfer<WriteError>) => boolean; }; })"
+  },
+  "Browser.Storage.preferences": {
+    "source": "src/chrome/preferences.ts",
+    "signature": "Browser.Storage.preferences<F extends Browser.StorageFields>(store: Resource<{ area: Browser.StorageArea; keys: readonly string[]; }> & { area: Browser.StorageArea; keys: readonly string[]; read: Effect.Effect<() => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", () => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>, () => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>>; write: Effect.Effect<(patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>, (patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>>; remove: Effect.Effect<(selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>, (selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>>; changes: Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", Stream<Partial<Browser.StorageSnapshot<F>>, never, never>, Stream<Partial<Browser.StorageSnapshot<F>>, never, never>>; [recordCodec]: { name: string; fields: F; decode: (items: unknown) => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>; encode: (patch: Browser.StoragePatch<F>) => Effect.Effect<{ [k: string]: Schema.Json; }, Browser.StorageError, never>; failure: (reason: Browser.StorageError[\"reason\"], limit?: StorageLimit) => Browser.StorageError; checkKeys: (selected: readonly (keyof F & string)[]) => Effect.Effect<never, Browser.StorageError, never> | Effect.Effect<(keyof F & string)[], never, never>; decodeChanges: (raw: RawChanges) => Effect.Effect<Partial<Browser.StorageSnapshot<F>>, never, never>; }; }, { defaults }: { readonly defaults: StorageValues<NoInfer<F>>; })"
   },
   "Browser.Storage.record": {
     "source": "src/chrome/storage.ts",
@@ -79,6 +87,11 @@
     "source": "src/testing/browser.ts",
     "signature": "BrowserTest.Background: \"background\"",
     "methods": ["background.expectRunning()", "background.terminate()"]
+  },
+  "BrowserTest.Browser": {
+    "source": "src/testing/browser.ts",
+    "signature": "BrowserTest.Browser: \"browser\"",
+    "methods": ["browser.restart()", "browser.restore(page: NewTabPage)"]
   },
   "BrowserTest.Clipboard": {
     "source": "src/testing/browser.ts",
@@ -115,7 +128,9 @@
   "BrowserTest.Menu": {
     "source": "src/testing/browser.ts",
     "signature": "BrowserTest.Menu: \"menu\"",
-    "methods": ["menu.choose(menu: MenuItem, options: Omit<Request<\"menu.choose\">, \"menu\">)"]
+    "methods": [
+      "menu.choose(menu: MenuItem, options: Omit<Omit<{ readonly selector: string; readonly frame?: string; readonly op: \"menu.choose\"; readonly menu: string; readonly kind: \"frame\" | \"page\" | \"selection\"; }, \"op\">, \"menu\">)"
+    ]
   },
   "BrowserTest.Network": {
     "source": "src/testing/browser.ts",
@@ -138,6 +153,7 @@
     "methods": [
       "page.navigate(input: Request<\"page.navigate\">)",
       "page.open(input: Request<\"page.open\">)",
+      "doc.back({ fromCache }?: { readonly fromCache?: boolean; })",
       "doc.button(name: string, options?: Match)",
       "doc.byRole(role: string, name: string, options?: Match)",
       "doc.click(selector: string, options?: Frame)",
@@ -149,13 +165,15 @@
       "doc.expectScreenshot(name: string, options?: Compare)",
       "doc.expectScript(script: Script)",
       "doc.expectSize(size: Size)",
+      "doc.expectText(selector: string, text: string, options?: Match)",
       "doc.fetch(url: string)",
-      "doc.history(input: Request<\"page.history\">)",
+      "doc.history(input: Omit<{ readonly op: \"page.history\"; readonly kind: \"back\" | \"hash\" | \"pushState\" | \"replaceState\"; readonly url: string; readonly append?: { readonly selector: string; readonly html: string; }; }, \"op\">)",
       "doc.locator(selector: string)",
       "doc.media(media: { readonly colorScheme?: \"dark\" | \"light\" | \"no-preference\"; readonly reducedMotion?: \"no-preference\" | \"reduce\"; })",
       "doc.overlay(host: string)",
       "doc.permission(permission: { readonly name: \"notifications\"; readonly state: \"denied\" | \"granted\"; })",
       "doc.press(key: string)",
+      "doc.reload()",
       "doc.screenshot(name: string)",
       "doc.selectText(selector: string, options?: Frame)",
       "doc.switch(name: string, options?: Match)",
@@ -193,7 +211,7 @@
     "methods": [
       "popup.button(name: string, options?: Match)",
       "popup.byRole(role: string, name: string, options?: Match)",
-      "popup.click(selector: string)",
+      "popup.click(selector: string, options?: ClosingClick)",
       "popup.close()",
       "popup.endPreview()",
       "popup.expectAction<P, S, E>(method: Method<P, S, E>, args: NoInfer<([P] extends [void] ? { readonly payload?: P; } : { readonly payload: P; }) & ({ readonly success: S; readonly error?: never; } | ([E] extends [never] ? never : { readonly error: E; readonly success?: never; }))>)",
@@ -201,12 +219,14 @@
       "popup.expectNoLoopingAnimations()",
       "popup.expectNoOverflow()",
       "popup.expectScreenshot(name: string, options?: Compare)",
+      "popup.expectShortcutSettings()",
       "popup.expectSize(size: Size)",
       "popup.expectText(selector: string, text: string, options?: Match)",
       "popup.locator(selector: string)",
       "popup.open(panel: Panel)",
       "popup.press(key: string)",
       "popup.preview(options: Args<\"preview\">)",
+      "popup.refuseWrites(options?: RefuseWrites)",
       "popup.screenshot(name: string)",
       "popup.switch(name: string, options?: Match)",
       "popup.locator(...).click(options?: Journey)",
@@ -263,9 +283,21 @@
     "source": "src/chrome/testing.ts",
     "signature": "BrowserTest.clipboard(options?: { readonly failWrites?: Browser.ClipboardError[\"reason\"]; }): BrowserTest.Fixture"
   },
+  "BrowserTest.document": {
+    "source": "src/chrome/testing.ts",
+    "signature": "BrowserTest.document(page: Document): BrowserTest.Fixture"
+  },
+  "BrowserTest.documentRecovery": {
+    "source": "src/chrome/document-fixture.ts",
+    "signature": "BrowserTest.documentRecovery<A>(document: Browser.StorageDocument<A>, options?: { readonly copies?: readonly BrowserTest.DocumentCopy[]; readonly failWrites?: boolean; }): BrowserTest.Fixture"
+  },
   "BrowserTest.newTab": {
     "source": "src/chrome/testing.ts",
     "signature": "BrowserTest.newTab<Name extends string, Model, Message, Events, R, V extends Elements, L>(implementation: Browser.PanelImplementation<Members<Name, Record<never, never>, Model, Message, Events, R | Html.Host, V, L>, R, \"newtab\">, options: { readonly bindings: readonly BrowserTest.Fixture[]; readonly target?: Extension.Target; })"
+  },
+  "BrowserTest.overlay": {
+    "source": "src/chrome/overlay-fixture.ts",
+    "signature": "BrowserTest.overlay<Model, Message, Events, Props>(implementation: OverlayImplementation<Model, Message, Events, Props>, options: { readonly bindings: readonly BrowserTest.Fixture[]; readonly target?: Extension.Target; })"
   },
   "BrowserTest.popup": {
     "source": "src/chrome/testing.ts",
@@ -273,7 +305,7 @@
   },
   "BrowserTest.scenario": {
     "source": "src/testing/browser.ts",
-    "signature": "BrowserTest.scenario<const U extends Readonly<Record<string, \"background\" | \"clipboard\" | \"clock\" | \"extension\" | \"fault\" | \"fixture\" | \"keyboard\" | \"menu\" | \"newTab\" | \"page\" | \"popup\" | \"storage\">>>(name: string, spec: ScenarioTarget & { readonly source?: string; readonly uses: U; readonly run: (api: Resolved<U>) => Effect.Effect<unknown, unknown, Scope>; }): BrowserScenario"
+    "signature": "BrowserTest.scenario<const U extends Readonly<Record<string, \"background\" | \"browser\" | \"clipboard\" | \"clock\" | \"extension\" | \"fault\" | \"fixture\" | \"keyboard\" | \"menu\" | \"newTab\" | \"page\" | \"popup\" | \"storage\">>>(name: string, spec: ScenarioTarget & { readonly source?: string; readonly uses: U; readonly run: (api: Resolved<U>) => Effect.Effect<unknown, unknown, Scope>; }): BrowserScenario"
   },
   "BrowserTest.scriptHost": {
     "source": "src/chrome/worker-host.ts",
@@ -289,11 +321,11 @@
   },
   "BrowserTest.storageCollection": {
     "source": "src/chrome/record-fixture.ts",
-    "signature": "BrowserTest.storageCollection<A>(store: Resource<{ area: Browser.StorageArea; prefix: string; }> & { area: Browser.StorageArea; prefix: string; read: Effect.Effect<(key: string) => Effect.Effect<{ readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (key: string) => Effect.Effect<{ readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }, Browser.StorageError, never>, (key: string) => Effect.Effect<{ readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }, Browser.StorageError, never>>; entries: Effect.Effect<() => Effect.Effect<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", () => Effect.Effect<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, Browser.StorageError, never>, () => Effect.Effect<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, Browser.StorageError, never>>; write: Effect.Effect<(key: string, value: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (key: string, value: A) => Effect.Effect<void, Browser.StorageError, never>, (key: string, value: A) => Effect.Effect<void, Browser.StorageError, never>>; remove: Effect.Effect<(keys: readonly string[]) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (keys: readonly string[]) => Effect.Effect<void, Browser.StorageError, never>, (keys: readonly string[]) => Effect.Effect<void, Browser.StorageError, never>>; changes: Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", Stream<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, never, never>, Stream<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, never, never>>; [collectionCodec]: { encode: (value: A) => Effect.Effect<string | number | boolean | Schema.JsonArray | Schema.JsonObject | null, Browser.StorageError, never>; decodeAll: (raw: RawChanges) => Effect.Effect<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, never, never>; failure: (reason: Browser.StorageError[\"reason\"]) => Browser.StorageError; }; }, options?: { readonly raw?: Readonly<Record<string, unknown>>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): BrowserTest.Fixture"
+    "signature": "BrowserTest.storageCollection<A>(store: Resource<{ area: Browser.StorageArea; prefix: string; }> & { area: Browser.StorageArea; prefix: string; read: Effect.Effect<(key: string) => Effect.Effect<{ readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (key: string) => Effect.Effect<{ readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }, Browser.StorageError, never>, (key: string) => Effect.Effect<{ readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }, Browser.StorageError, never>>; entries: Effect.Effect<() => Effect.Effect<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", () => Effect.Effect<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, Browser.StorageError, never>, () => Effect.Effect<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, Browser.StorageError, never>>; write: Effect.Effect<(key: string, value: A) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (key: string, value: A) => Effect.Effect<void, Browser.StorageError, never>, (key: string, value: A) => Effect.Effect<void, Browser.StorageError, never>>; remove: Effect.Effect<(keys: readonly string[]) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (keys: readonly string[]) => Effect.Effect<void, Browser.StorageError, never>, (keys: readonly string[]) => Effect.Effect<void, Browser.StorageError, never>>; changes: Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", Stream<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, never, never>, Stream<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, never, never>>; [collectionCodec]: { encode: (value: A) => Effect.Effect<string | number | boolean | Schema.JsonArray | Schema.JsonObject | null, Browser.StorageError, never>; decodeAll: (raw: RawChanges) => Effect.Effect<ReadonlyMap<string, { readonly _tag: \"Malformed\"; } | { readonly _tag: \"Missing\"; } | { readonly _tag: \"Present\"; readonly value: A; }>, never, never>; failure: (reason: Browser.StorageError[\"reason\"], limit?: StorageLimit) => Browser.StorageError; }; }, options?: { readonly raw?: Readonly<Record<string, unknown>>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): BrowserTest.Fixture"
   },
   "BrowserTest.storageRecord": {
     "source": "src/chrome/record-fixture.ts",
-    "signature": "BrowserTest.storageRecord<F extends Browser.StorageFields>(store: Resource<{ area: Browser.StorageArea; keys: readonly string[]; }> & { area: Browser.StorageArea; keys: readonly string[]; read: Effect.Effect<() => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", () => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>, () => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>>; write: Effect.Effect<(patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>, (patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>>; remove: Effect.Effect<(selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>, (selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>>; changes: Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", Stream<Partial<Browser.StorageSnapshot<F>>, never, never>, Stream<Partial<Browser.StorageSnapshot<F>>, never, never>>; [recordCodec]: { decode: (items: unknown) => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>; encode: (patch: Browser.StoragePatch<F>) => Effect.Effect<{ [k: string]: Schema.Json; }, Browser.StorageError, never>; failure: (reason: Browser.StorageError[\"reason\"]) => Browser.StorageError; checkKeys: (selected: readonly (keyof F & string)[]) => Effect.Effect<never, Browser.StorageError, never> | Effect.Effect<(keyof F & string)[], never, never>; decodeChanges: (raw: RawChanges) => Effect.Effect<Partial<Browser.StorageSnapshot<F>>, never, never>; }; }, options?: { readonly raw?: Partial<Record<keyof NoInfer<F>, unknown>>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): BrowserTest.Fixture"
+    "signature": "BrowserTest.storageRecord<F extends Browser.StorageFields>(store: Resource<{ area: Browser.StorageArea; keys: readonly string[]; }> & { area: Browser.StorageArea; keys: readonly string[]; read: Effect.Effect<() => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", () => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>, () => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>>; write: Effect.Effect<(patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>, (patch: Browser.StoragePatch<F>) => Effect.Effect<void, Browser.StorageError, never>>; remove: Effect.Effect<(selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>, never, Bindings> & Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", (selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>, (selected: readonly (keyof F & string)[]) => Effect.Effect<void, Browser.StorageError, never>>; changes: Handle<\"content\" | \"newtab\" | \"popup\" | \"worker\", Stream<Partial<Browser.StorageSnapshot<F>>, never, never>, Stream<Partial<Browser.StorageSnapshot<F>>, never, never>>; [recordCodec]: { name: string; fields: F; decode: (items: unknown) => Effect.Effect<Browser.StorageSnapshot<F>, Browser.StorageError, never>; encode: (patch: Browser.StoragePatch<F>) => Effect.Effect<{ [k: string]: Schema.Json; }, Browser.StorageError, never>; failure: (reason: Browser.StorageError[\"reason\"], limit?: StorageLimit) => Browser.StorageError; checkKeys: (selected: readonly (keyof F & string)[]) => Effect.Effect<never, Browser.StorageError, never> | Effect.Effect<(keyof F & string)[], never, never>; decodeChanges: (raw: RawChanges) => Effect.Effect<Partial<Browser.StorageSnapshot<F>>, never, never>; }; }, options?: { readonly raw?: Partial<Record<keyof NoInfer<F>, unknown>>; readonly failReads?: \"ReadFailed\"; readonly failWrites?: \"WriteFailed\" | \"Defect\"; }): BrowserTest.Fixture"
   },
   "BrowserTest.worker": {
     "source": "src/chrome/worker-fixture.ts",
@@ -334,6 +366,10 @@
   "Chrome.Overlay": {
     "source": "src/chrome/shadow.ts",
     "signature": "Chrome.Overlay<const Id extends string>(id: Id, props: Chrome.AutomaticContentScriptProps)"
+  },
+  "Chrome.Permissions": {
+    "source": "src/chrome/permissions.ts",
+    "signature": "Chrome.Permissions<const Id extends string>(id: Id, props: Chrome.PermissionsProps): Resource<void>"
   },
   "Chrome.Popup": {
     "source": "src/chrome/panel.ts",
@@ -389,19 +425,19 @@
   },
   "Panel.command": {
     "source": "src/chrome/panel-state.ts",
-    "signature": "Panel.command<P extends Input, S, E, const Ok, const Err, const A extends ArgsInput = Fields<P>>(action: PopupAction<P, S, E>, options: Mapping<NoInfer<P>, NoInfer<S>, NoInfer<E>, Ok, Err, A> & { readonly mode?: Mode; })"
+    "signature": "Panel.command<P extends Input, S, E, const Ok, const Err, const A extends ArgsInput = Fields<P>>(action: PopupAction<P, S, E>, options: Mapping<NoInfer<P>, NoInfer<S>, NoInfer<E>, Ok, Err, A> & { readonly mode?: Mode; readonly automatic?: boolean; })"
   },
   "Panel.commands": {
     "source": "src/chrome/panel.ts",
-    "signature": "Panel.commands<M extends Schema.Top>(message: M, table?: Readonly<Record<string, never>>): Services<\"popup\", \"Panel\", M, never, Empty, never, never>\nPanel.commands<M extends Schema.Top, const U extends Record<string, Readonly<Record<string, Handle<\"popup\", unknown, unknown>>>> = Empty, const A extends Record<string, unknown> = Empty, const Q extends readonly (\"popup\" extends \"content\" ? never : PanelQuery<\"Panel\">)[] = readonly [], const S extends Record<string, Readonly<Record<string, Handle<\"popup\", unknown, unknown>>>> = Empty>(message: M, table: { readonly [K in keyof U]: CommandSpec<\"popup\", U[K], AsArgs<A[K & string]>, NoInfer<M[\"Type\"]>>; } & { readonly [K in keyof A]: { readonly uses: Readonly<Record<string, Handle<\"popup\", unknown, unknown>>>; readonly args?: A[K]; readonly run: unknown; }; }, options: { readonly onDefect: (name: (keyof S | keyof U) & string) => NoInfer<M[\"Type\"]>; readonly queries?: Q; readonly subscriptions?: { readonly [K in keyof S]: SubscriptionSpec<\"popup\", S[K], NoInfer<M[\"Type\"]>>; }; }): Services<\"popup\", \"Panel\", M, keyof U & string, A, Q[number][\"Identifier\"], keyof S & string>"
+    "signature": "Panel.commands<M extends Schema.Top>(message: M, table?: Readonly<Record<string, never>>): Services<\"popup\", \"Panel\", M, never, Empty, never, never, Empty>\nPanel.commands<M extends Schema.Top, const U extends Record<string, Readonly<Record<string, Handle<\"popup\", unknown, unknown>>>> = Empty, const A extends Record<string, unknown> = Empty, const Q extends readonly (\"popup\" extends \"content\" ? never : PanelQuery<\"Panel\">)[] = readonly [], const S extends Record<string, Readonly<Record<string, Handle<\"popup\", unknown, unknown>>>> = Empty, const B extends Readonly<Record<string, MountHandle<\"popup\", unknown>>> = Empty>(message: M, table: { readonly [K in keyof U]: CommandSpec<\"popup\", U[K], AsArgs<A[K & string]>, NoInfer<M[\"Type\"]>>; } & { readonly [K in keyof A]: { readonly uses: Readonly<Record<string, Handle<\"popup\", unknown, unknown>>>; readonly args?: A[K]; readonly run: unknown; }; }, options: { readonly onDefect: (name: (keyof S | keyof U) & string) => NoInfer<M[\"Type\"]>; readonly queries?: Q; readonly subscriptions?: { readonly [K in keyof S]: SubscriptionSpec<\"popup\", S[K], NoInfer<M[\"Type\"]>>; }; readonly services?: B; }): Services<\"popup\", \"Panel\", M, keyof U & string, A, Q[number][\"Identifier\"], keyof S & string, B>"
   },
   "Panel.mutation": {
     "source": "src/chrome/panel-state.ts",
-    "signature": "Panel.mutation<P extends Input, S, E, const Ok, const Err, const A extends ArgsInput = Fields<P>>(action: Method<P, S, E>, options: Mapping<NoInfer<P>, NoInfer<S>, NoInfer<E>, Ok, Err, A> & { readonly invalidates: readonly MutationTarget[]; readonly afterRefetch?: Input; })"
+    "signature": "Panel.mutation<P extends Input, S, E, const Ok, const Err, const A extends ArgsInput = Fields<P>>(action: Method<P, S, E>, options: Mapping<NoInfer<P>, NoInfer<S>, NoInfer<E>, Ok, Err, A> & { readonly automatic?: boolean; readonly invalidates: readonly MutationTarget[]; readonly afterRefetch?: Input; })"
   },
   "Panel.query": {
     "source": "src/chrome/panel-state.ts",
-    "signature": "Panel.query<const Name extends string, P extends Input, S, E, const Secret extends boolean = false>(name: Name, action: Method<P, S, E>, options?: { readonly poll?: Poll<NoInfer<S>>; readonly redact?: Secret; readonly staleTime?: Input; })"
+    "signature": "Panel.query<const Name extends string, P extends Input, S, E, const Secret extends boolean = false>(name: Name, action: Method<P, S, E>, options?: { readonly poll?: Poll<NoInfer<S>>; readonly redact?: Secret; readonly staleTime?: Input; readonly automatic?: boolean; })"
   },
   "Safari.Target": {
     "source": "src/target.ts",

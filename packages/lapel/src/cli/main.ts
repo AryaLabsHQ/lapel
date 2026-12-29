@@ -1,3 +1,5 @@
+import { mkdtempDisposableSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Cause, Console, Effect, Option } from "effect"
@@ -7,6 +9,7 @@ import { BuildError, type Plan, plan } from "../build/index.ts"
 import { targetNames } from "../target.ts"
 import { testLayers } from "../testing.ts"
 import { compile } from "./archive.ts"
+import { browsers } from "./browsers.ts"
 import { defaultOutdir, workdir } from "./cache.ts"
 import { create } from "./create.ts"
 import { localPath } from "./discovery/sources.ts"
@@ -29,6 +32,7 @@ import {
 } from "./report.ts"
 import { sourceRevision } from "./revision.ts"
 import { safariNativeSetup } from "./safari/fixture.ts"
+import { describeSizes, measure } from "./size.ts"
 
 const entry = Argument.String("entry").pipe(
   Argument.withDefault("extension.ts"),
@@ -69,19 +73,26 @@ function describe(graph: Plan, root: string) {
       ...(broadAccess === undefined ? [] : [`    broad access  ${broadAccess}`]),
     ]
   })
-  const { newTab } = graph
+  const { newTab, popup } = graph
+  const runs = new Map(
+    [popup, newTab, ...graph.scripts].flatMap((host) =>
+      (host && "actions" in host ? (host.entries ?? []) : (host?.commands ?? [])).map(
+        ({ id, role }) => [id, role && role !== "subscription" ? `  ${role}` : ""],
+      ),
+    ),
+  )
   const topFrame = new Set(graph.menus.flatMap(({ name, frame }) => (frame ? [name] : [])))
   return [
     `${graph.manifest.name} ${graph.manifest.version}`,
     `Target  ${graph.target.name}`,
     ...graph.resources.map(({ type, id }) => {
       const top = type === "Browser.ContextMenu" && topFrame.has(id.slice(id.indexOf("/") + 1))
-      return `  ${type}  ${id}${top ? "  frame top" : ""}`
+      return `  ${type}  ${id}${top ? "  frame top" : ""}${runs.get(id.slice(id.indexOf("/") + 1)) ?? ""}`
     }),
     ...(newTab
       ? [
           `New tab  ${newTab.id}  ${localPath(root, newTab.entry)}`,
-          ...(newTab.commands ?? []).map(({ id }) => `  ${id}`),
+          ...(newTab.commands ?? []).map(({ id }) => `  ${id}${runs.get(id) ?? ""}`),
         ]
       : []),
     ...(graph.omissions.length
@@ -185,7 +196,9 @@ const check = Command.make(
 const offlineFlags = {
   offline: Flag.Boolean("offline").pipe(
     Flag.withDefault(false),
-    Flag.withDescription("Run Chrome in a disposable Docker environment with networking disabled"),
+    Flag.withDescription(
+      "Run Chrome or Firefox in a disposable Docker environment with networking disabled",
+    ),
   ),
   captureFailures: Flag.Boolean("capture-failures").pipe(
     Flag.withDefault(false),
@@ -227,13 +240,20 @@ function offlineOptions(
       throw required("--offline to stage a ZIP or transfer screenshots")
     return
   }
-  if (target !== "chrome") throw required("Chrome for --offline")
   if (paths.some((path) => !path.trim())) throw required("nonempty input and output paths")
   if (Option.isSome(baselines) && Option.isNone(artifacts))
     throw required("--artifacts with --baselines")
   if (captureFailures && Option.isNone(artifacts))
     throw required("--artifacts with --capture-failures")
-  const zip = Option.getOrUndefined(previousZip) ?? process.env.LAPEL_PREVIOUS_ZIP
+  // ZIPs and screenshots belong to installed scenarios, which only Chrome has.
+  if (target !== "chrome") {
+    if (paths.length || captureFailures)
+      throw required("Chrome for --previous-zip, --artifacts, --baselines and --capture-failures")
+    return {}
+  }
+  // A catalog can register an upgrade only where its ZIP is available. Let it see the flag too.
+  if (Option.isSome(previousZip)) process.env.LAPEL_PREVIOUS_ZIP = resolve(previousZip.value)
+  const zip = process.env.LAPEL_PREVIOUS_ZIP
   return {
     ...(zip && { previousZip: resolve(zip) }),
     ...(captureFailures && { captureFailures }),
@@ -266,6 +286,7 @@ const test = Command.make(
       const id = Option.getOrUndefined(resource)
       const layer = Option.getOrUndefined(selected)
       const runner = offlineOptions({ ...isolation, offline: isolation.offline || visual }, target)
+      if (runner && target !== "chrome") throw required("Chrome for --offline")
       if (visual && (id !== undefined || layer !== undefined))
         throw required("--visual without --id or --layer")
       if (!visual && (changed || !id || !layer))
@@ -431,21 +452,44 @@ const verify = Command.make(
       ),
     ),
     ...offlineFlags,
+    local: Flag.Boolean("local").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Run what this machine can and list the rest with a rerun command"),
+    ),
+    strict: Flag.Boolean("strict").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Fail on every unverified command, entry, action and lifecycle gap"),
+    ),
     runner: Flag.String("runner").pipe(
       Flag.optional,
       Flag.withDescription("Absolute path to a trusted local adapter for isolated verification"),
     ),
   },
-  ({ entry, target, all, json, clean, changed, smart, base, plan, runner, ...isolation }) => {
+  ({
+    entry,
+    target,
+    all,
+    json,
+    clean,
+    changed,
+    smart,
+    base,
+    plan,
+    local,
+    strict,
+    runner,
+    ...isolation
+  }) => {
     const execute = async (signal?: AbortSignal) => {
       const browser = Option.getOrElse(target, () => "chrome" as const)
+      if (local && (isolation.offline || Option.isSome(runner)))
+        throw required("--local without --offline or --runner")
       const offline = offlineOptions(isolation, browser)
-      if (offline && (all || Option.isSome(runner)))
-        throw required("--offline without --all or --runner")
+      if (offline && Option.isSome(runner)) throw required("--offline without --runner")
       if (
         (smart && (clean || changed)) ||
         (clean && changed) ||
-        (!all && !clean && !changed && !smart && !offline) ||
+        (!all && !clean && !changed && !smart && !offline && !local) ||
         (!smart && changed !== Option.isSome(base)) ||
         (Option.isSome(base) && !base.value.trim())
       ) {
@@ -458,12 +502,14 @@ const verify = Command.make(
         base: Option.getOrUndefined(base),
         plan,
         ...(Option.isSome(runner) && { runner: runner.value }),
+        ...(local && { local }),
+        ...(strict && { strict }),
         ...(signal && { signal }),
       }
       if (all) {
         if (Option.isSome(target)) throw required("either --all or --target, never both")
         const { verifyAll } = await import("./verify-all.ts")
-        return verifyAll(resolve(entry), options)
+        return verifyAll(resolve(entry), { ...options, ...(offline && { runner: offline }) })
       }
       const { verify } = await import("./verify.ts")
       return verify(resolve(entry), {
@@ -504,6 +550,22 @@ function compileCommand(name: "build" | "zip") {
     }).pipe(Effect.mapError(diagnostic))
   })
 }
+
+const size = Command.make("size", { entry, target, json }, ({ entry, target, json }) =>
+  Effect.gen(function* () {
+    const temporary = yield* Effect.acquireRelease(
+      Effect.sync(() => mkdtempDisposableSync(join(tmpdir(), "lapel-size-"))),
+      (directory) => Effect.sync(() => directory.remove()),
+    )
+    const outdir = join(temporary.path, "output")
+    if (json)
+      return yield* report("size", json, () =>
+        compileReport("size", resolve(entry), target, outdir),
+      )
+    const { files } = yield* measure(entry, target, outdir).pipe(Effect.mapError(diagnostic))
+    yield* Console.log(describeSizes(files))
+  }).pipe(Effect.scoped),
+).pipe(Command.withDescription("Build in a temporary folder and list what each script holds"))
 
 const develop = Command.make(
   "dev",
@@ -574,8 +636,10 @@ const cli = Command.make("lapel").pipe(
     trace,
     verify,
     verifyRunner,
+    browsers,
     compileCommand("build").pipe(Command.withDescription("Build an unpacked extension")),
     develop,
+    size,
     compileCommand("zip").pipe(Command.withDescription("Build and package a reproducible ZIP")),
   ]),
 )
@@ -584,7 +648,10 @@ export function run(args: readonly string[]) {
   const json = args.includes("--json")
   const [name] = args
   const reported = ["api", "doctor", "explain", "inspect", "check", "test", "dev", "trace"]
-  const command = name && [...reported, "verify", "build", "zip"].includes(name) ? name : "lapel"
+  const command =
+    name && [...reported, "verify", "build", "zip", "size", "browsers"].includes(name)
+      ? name
+      : "lapel"
   const program = Command.runWith(cli, { version, renderErrors: !json })(args)
   const handled = json
     ? program.pipe(

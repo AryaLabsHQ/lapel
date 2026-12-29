@@ -6,6 +6,7 @@ export { type Startup, Worker, type WorkerProps, type WorkerResource } from "./e
 export { Debugger, Navigation, sender, Tabs } from "./events.ts"
 export { type ContentContext, context } from "./navigation.ts"
 export { NewTab, type NewTabProps } from "./new-tab.ts"
+export { Permissions, type PermissionsProps } from "./permissions.ts"
 export { ChromePopup as Popup } from "./panel.ts"
 export {
   type AutomaticContentScriptProps,

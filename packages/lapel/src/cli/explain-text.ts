@@ -15,6 +15,8 @@ export function describeExplanation(result: object) {
     `${data.id}  ${data.type}  ${data.target}`,
     `Definition  ${location(data.definition)}`,
     ...(data.entry ? [`Entry  ${data.entry}`] : []),
+    ...(data.automatic ? ["Runs by itself when the page opens"] : []),
+    ...(data.service ? ["Mount service, held by a mounted element"] : []),
     ...(data.commandHandler ? [`Command handler  ${location(data.commandHandler)}`] : []),
     ...data.uiHandlers.map(
       (site) => `${data.subscription ? "Subscription" : "UI dispatch"}  ${location(site)}`,

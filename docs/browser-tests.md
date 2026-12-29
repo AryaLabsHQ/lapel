@@ -80,6 +80,45 @@ If a driver cannot perform a requested operation, the scenario reports `blocked`
 
 A system clipboard check establishes the final value. Use a separate [toolbar fixture](agent.md#register-tests) to count write attempts. The fixture intercepts the clipboard writer even when the browser opens a real popup.
 
+## Test an edit at the end of a page
+
+A test that waits for the saved indicator before closing a tab misses a common failure. Make closing or leaving the page the next step after the edit. Reopen the page and check the actual contents.
+
+```ts
+const tab = yield* newTab.open(NewTab)
+yield* tab.locator(".ProseMirror").type("Plan")
+yield* tab.close()
+const reopened = yield* newTab.open(NewTab)
+yield* reopened.expectText(".ProseMirror", "Plan")
+```
+
+A restart is a clean browser quit followed by a launch with the same profile. Chrome loads the unpacked extension again, so its installation listener can run again. Test crash recovery separately.
+
+For a second case, keep two tabs open and edit the same document. Check the conflict controls, choose a resolution, then press `Mod+z` in the editor and verify the restored content. To exercise a browser restart, declare `BrowserTest.Browser` in `uses` and call `yield* browser.restart()`. Reopen the page with a fresh handle.
+
+For a Chrome popup, request a close in the same task as the click. Lapel controls the page lifecycle to test whether the handler sends a write before returning. This is a stress test. It does not reproduce the timing of an ordinary close. Reopen the popup and check the saved value.
+
+```ts
+yield* popup.click("#dark", { command: Commands.Save, close: true })
+yield* popup.open(Panel)
+yield* popup.expectText("#theme", "Dark")
+```
+
+The browser delivers the click. Lapel then blocks later writes through the usual extension storage, messaging, local storage and IndexedDB methods while the page closes. Already captured method references, direct property assignments, an existing port, a fetch to a server or a message sent directly to a service worker can bypass those controls. Use a target whose click propagates out of its shadow root. Lapel stops reporting errors from the closing page after it blocks writes, so assert the result after reopening the page. Use an ordinary click in a separate case to catch a rejected asynchronous handler. Keep a second case with a separate `popup.close()` or `tab.close()` step if you flush on exit. A local recovery copy made during `pagehide` can survive a self-close even when a `chrome.storage` write started there is lost. Use a separate close step in Firefox.
+
+In Chrome, test a refused write separately. This exercises promise-based storage writes such as Lapel’s bindings. Calls made with callbacks still reach the browser. After opening the popup, install the refusal before the click. Verify the failure reached the page, check the visible error, then lift the refusal and exercise the user's retry.
+
+```ts
+const refusal = yield* popup.refuseWrites({ area: "sync", limit: "WriteRate" })
+yield* popup.click("#dark")
+yield* refusal.expectInjected()
+yield* popup.expectText("[role=alert]", "Try again later")
+yield* refusal.recover()
+yield* popup.click("#retry")
+```
+
+Use `page.open({ body: '{"ok":true}', contentType: "application/json" })` to test an overlay on an HTTP response. Try a second case with a body the viewer declines. Assert that the original text remains readable.
+
 ## Keep native input isolated
 
 For Chrome on Linux install Playwright's Chromium binary and runtime libraries plus `xvfb`, `xauth`, `xdotool` and `xclip`. The driver creates the display. Setting an environment variable or pointing it at an existing desktop cannot grant native input. If a display is unavailable, a case that needs one reports `blocked`. Run `bun run test:native` from this repository for the container route.

@@ -1,28 +1,42 @@
-// Build and zip import the project, so --json runs them apart from the machine stream.
+// Build, zip and size import the project, so --json runs them apart from the machine stream.
 import { readFileSync } from "node:fs"
 import { Cause, Effect, Exit, Schema } from "effect"
 import { PlanError } from "../build/index.ts"
 import { compile } from "./archive.ts"
 import { TargetName } from "./protocol.ts"
 import { digest } from "./revision.ts"
+import { measure } from "./size.ts"
 import { watchParent } from "./worker.ts"
 
 const [command, entry, name, outdir] = process.argv.slice(2)
-if (process.send && (command === "build" || command === "zip") && entry && outdir) {
+if (
+  process.send &&
+  (command === "build" || command === "zip" || command === "size") &&
+  entry &&
+  outdir
+) {
   using _parent = watchParent()
   const target = Schema.decodeUnknownSync(TargetName)(name)
-  const exit = await Effect.runPromiseExit(compile(command, entry, target, outdir))
+  // Size builds into a temporary directory that the report doesn't name.
+  const run: Effect.Effect<object, unknown> =
+    command === "size"
+      ? Effect.map(measure(entry, target, outdir), ({ graph, files }) => ({
+          name: graph.manifest.name,
+          version: graph.manifest.version,
+          files,
+        }))
+      : Effect.map(compile(command, entry, target, outdir), ({ graph, path }) => {
+          const bytes = path === undefined ? undefined : readFileSync(path)
+          return {
+            name: graph.manifest.name,
+            version: graph.manifest.version,
+            outdir,
+            ...(bytes && { path, bytes: bytes.length, sha256: digest(bytes) }),
+          }
+        })
+  const exit = await Effect.runPromiseExit(run)
   if (Exit.isSuccess(exit)) {
-    const { graph, path } = exit.value
-    const bytes = path === undefined ? undefined : readFileSync(path)
-    process.send({
-      ok: true,
-      target,
-      name: graph.manifest.name,
-      version: graph.manifest.version,
-      outdir,
-      ...(bytes && { path, bytes: bytes.length, sha256: digest(bytes) }),
-    })
+    process.send({ ok: true, target, ...exit.value })
   } else {
     const cause = Cause.squash(exit.cause)
     // Thrown text can hold project data. Report only declared identifiers.

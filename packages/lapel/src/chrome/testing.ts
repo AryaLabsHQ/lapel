@@ -6,60 +6,39 @@ import { TestHost } from "effect/ui/testing"
 import type { Contract } from "../action.ts"
 import * as Binding from "../binding.ts"
 import { ActionDefect, TransportError } from "../browser/dispatch.ts"
-import type { Command } from "../browser/index.ts"
+import * as Browser from "../browser/index.ts"
 import { clientCodec } from "../protocol.ts"
-import { createRegistry, Registry, Resource } from "../resource.ts"
+import type { Resource } from "../resource.ts"
 import type { Target } from "../target.ts"
 import { Clipboard, ClipboardError } from "./clipboard.ts"
+import { documentControls } from "./document-fixture.ts"
+import { type Fixture, host, pageControls, prepare, read } from "./mount-fixture.ts"
 import type { PanelImplementation } from "./panel.ts"
-import { closePopup, openShortcuts } from "./popup.ts"
-import {
-  type Backing,
-  backing,
-  commit,
-  follow,
-  readStorageCollection,
-  readStorageRecord,
-  rejectWrite,
-} from "./record-fixture.ts"
-import {
-  recordCodec,
-  type Storage,
-  StorageError,
-  type StorageFields,
-  storageCodec,
-} from "./storage.ts"
-import { FixtureError, workerAction } from "./worker-fixture.ts"
+import { backing, commit, follow, rejectWrite } from "./record-fixture.ts"
+import { type Storage, storageCodec, storageFailure } from "./storage.ts"
+import { workerAction } from "./worker-fixture.ts"
 
 export * from "../testing/browser.ts"
+export type { Fixture } from "./mount-fixture.ts"
+export { overlay } from "./overlay-fixture.ts"
+export { type DocumentCopy, documentRecovery } from "./document-fixture.ts"
 export { storageCollection, storageRecord } from "./record-fixture.ts"
 export { FixtureError, worker } from "./worker-fixture.ts"
 export { scriptHost, workerHost } from "./worker-host.ts"
 
 type Store<A> = ReturnType<typeof Storage<A>>
-type RecordStore<F extends StorageFields> = ReturnType<typeof Storage.record<F>>
-type Collection<A> = ReturnType<typeof Storage.collection<A>>
 /** The extension pages a fixture can mount. */
 type Page = "popup" | "newtab"
 
-function host() {
-  return {
-    attempts: 0,
-    writes: [] as string[],
-    backings: new Map<object, Backing>(),
-    closed: 0,
-    openedShortcuts: 0,
-    overrides: new Map<object, unknown>(),
-  }
-}
-
-type Host = ReturnType<typeof host>
-
-export interface Fixture {
-  readonly name: string
-  readonly targets: readonly object[]
-  readonly install: (state: Host) => Effect.Effect<void, StorageError | FixtureError>
-}
+/** The document an overlay's content script reads, from whichever DOM the test brings. */
+export const document = (page: Document): Fixture => ({
+  name: "Document",
+  targets: [Browser.document],
+  install: (state) =>
+    Effect.sync(() => {
+      state.overrides.set(Browser.document, page)
+    }),
+})
 
 /** Each page gets fresh state, even when its fixture definitions are reused. */
 export const clipboard = (
@@ -81,16 +60,6 @@ export const clipboard = (
     }),
 })
 
-function read<A>(state: Host, store: Store<A>) {
-  const { key, decode } = store[storageCodec]
-  return Effect.suspend(() => {
-    const items = state.backings.get(store)?.items
-    return items?.has(key)
-      ? decode(items.get(key))
-      : Effect.fail(new StorageError({ key, reason: "Missing" }))
-  })
-}
-
 export const storage = <A>(
   store: Store<A>,
   options: {
@@ -108,7 +77,7 @@ export const storage = <A>(
       const value = backing(
         "initial" in options ? [[key, yield* encode(options.initial)]] : undefined,
       )
-      const failure = (reason: StorageError["reason"]) => new StorageError({ key, reason })
+      const failure = storageFailure(key)
       state.backings.set(store, value)
       state.overrides.set(store.read, () =>
         options.failReads ? Effect.fail(failure(options.failReads)) : read(state, store),
@@ -116,13 +85,13 @@ export const storage = <A>(
       state.overrides.set(store.write, (next: A) =>
         Effect.gen(function* () {
           const encoded = yield* encode(next)
-          yield* rejectWrite(options.failWrites, failure)
+          yield* rejectWrite(value, options.failWrites, failure)
           commit(value, [[key, encoded]])
         }),
       )
       state.overrides.set(store.remove, () =>
         Effect.gen(function* () {
-          yield* rejectWrite(options.failWrites, failure)
+          yield* rejectWrite(value, options.failWrites, failure)
           commit(value, [[key, undefined]])
         }),
       )
@@ -131,7 +100,7 @@ export const storage = <A>(
 })
 
 export const shortcut = (
-  command: ReturnType<typeof Command>,
+  command: ReturnType<typeof Browser.Command>,
   value: string | undefined,
 ): Fixture => ({
   name: command.id,
@@ -204,72 +173,6 @@ function pageAction<P, S, E>(
     })
 }
 
-const prepare = Effect.fnUntraced(function* (
-  {
-    definitions,
-    owner,
-  }: {
-    readonly owner: object
-    readonly definitions: readonly { readonly id: string; readonly uses: Binding.Uses<never> }[]
-  },
-  fixtures: readonly Fixture[],
-  state: Host,
-  page: Page,
-  target?: Target,
-) {
-  const label = page === "popup" ? "popup" : "new tab"
-  const allowed = new Set<string>()
-  const required = new Map<object, string>()
-  const graph = createRegistry("BrowserTest", target)
-  if (owner instanceof Resource) yield* owner.pipe(Effect.provideService(Registry, graph))
-  for (const { id, uses } of definitions) {
-    // Keep production host and resource checks while recording the exact handles to replace.
-    const setup = Binding.resolveUses(uses, page).pipe(
-      Effect.updateService(Binding.Bindings, (access) =>
-        access.mode === "plan"
-          ? ({
-              ...access,
-              record(capability) {
-                access.record(capability)
-                if (!capability.composite && capability.identity)
-                  required.set(capability.identity, capability.id)
-              },
-            } satisfies typeof access)
-          : access,
-      ),
-    )
-    const ids = yield* Binding.discover(id, page, setup).pipe(
-      Effect.provideService(Registry, graph),
-    )
-    for (const name of ids) allowed.add(name)
-  }
-
-  state.overrides.set(closePopup, () =>
-    Effect.sync(() => {
-      state.closed++
-    }),
-  )
-  state.overrides.set(openShortcuts, () =>
-    Effect.sync(() => {
-      state.openedShortcuts++
-    }),
-  )
-  for (const fixture of fixtures) {
-    if (!fixture.targets.some((target) => required.has(target))) {
-      return yield* new FixtureError({ message: `Unplanned ${label} fixture: ${fixture.name}` })
-    }
-    if (fixture.targets.some((target) => state.overrides.has(target))) {
-      return yield* new FixtureError({ message: `Duplicate ${label} fixture: ${fixture.name}` })
-    }
-    yield* fixture.install(state)
-  }
-  for (const [target, name] of required) {
-    if (!state.overrides.has(target))
-      return yield* new FixtureError({ message: `Missing ${label} fixture: ${name}` })
-  }
-  return allowed
-})
-
 /** Build the production command services on the scheduler driven by HtmlPlay. */
 const mount = Effect.fnUntraced(function* <
   Name extends string,
@@ -305,44 +208,13 @@ const mount = Effect.fnUntraced(function* <
   const context = yield* Layer.build(services)
   const play = yield* HtmlPlay.make(implementation.component, {}).pipe(Effect.provide(context))
 
-  /** Another context writes to storage. Resolves once the page has reacted. */
-  const inject = (
-    store: { readonly id: string },
-    updates: readonly (readonly [string, unknown])[],
-  ) =>
-    Effect.gen(function* () {
-      const target = state.backings.get(store)
-      if (!target) return yield* new FixtureError({ message: `No storage fixture: ${store.id}` })
-      commit(target, updates)
-      yield* TestHost.settle.pipe(Effect.provide(context))
-    })
-
+  const controls = pageControls(state, context)
   return {
     play,
     files: Context.get(context, TestFiles.TestFiles),
-    clipboard: {
-      attempts: Effect.sync(() => state.attempts),
-      writes: Effect.sync(() => state.writes.slice()),
-    },
-    storage: {
-      read: <A>(store: Store<A>) => read(state, store),
-      readRecord: readStorageRecord(state),
-      readCollection: readStorageCollection(state),
-      /** Takes the stored form, such as `{ version, value }`. Undefined removes the key. */
-      change: <A>(store: Store<A>, stored: unknown) =>
-        inject(store, [[store[storageCodec].key, stored]]),
-      /** Takes stored field values. An undefined field is removed. */
-      changeRecord: <F extends StorageFields>(
-        store: RecordStore<F> & { readonly [recordCodec]: unknown },
-        stored: Partial<Record<keyof NoInfer<F>, unknown>>,
-      ) => inject(store, Object.entries(stored)),
-      /** Takes stored values by collection key. An undefined value removes its key. */
-      changeCollection: <A>(store: Collection<A>, stored: Readonly<Record<string, unknown>>) =>
-        inject(
-          store,
-          Object.entries(stored).map(([key, value]) => [store.prefix + key, value]),
-        ),
-    },
+    ...controls,
+    /** The editor and surroundings of one document. Needs its documentRecovery fixture. */
+    document: documentControls(state, TestHost.settle.pipe(Effect.provide(context))),
     closed: Effect.sync(() => state.closed),
     openedShortcuts: Effect.sync(() => state.openedShortcuts),
   }

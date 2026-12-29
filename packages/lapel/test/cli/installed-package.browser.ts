@@ -236,6 +236,59 @@ for (const file of ["worker.js", "background.js", undefined]) {
   console.log("Previous worker restart during replacement rejected")
 }
 
+// A package may gain or lose its worker, or never have one. Its data stays.
+for (const [from, to] of [
+  ["worker.js", undefined],
+  [undefined, "worker.js"],
+  [undefined, undefined],
+]) {
+  const pages = (value: string, worker?: string) => {
+    const { "manifest.json": manifest, ...rest } = files(worker ?? "unused.js", value)
+    const { background, ...workerless } = JSON.parse(manifest.toString())
+    return {
+      ...rest,
+      "manifest.json": Buffer.from(
+        JSON.stringify({
+          ...workerless,
+          ...(worker && { background }),
+          version: value === "old" ? "1" : "2",
+        }),
+      ),
+    }
+  }
+  const unpacked = join(scratch.path, `to-${from}-${to}`)
+  for (const [file, bytes] of Object.entries(pages("new", to)))
+    await Bun.write(join(unpacked, file), bytes)
+  const previous = zipSync(pages("old", from))
+  writeFileSync(archive, previous)
+  await using context = await launchBrowser(true)
+  await using extension = await installedPackage(context, unpacked, {
+    ...fixture,
+    previous: { sha256: digest(previous) },
+  })
+  const page = await context.newPage()
+  const document = `chrome-extension://${extension.id}/manifest.json`
+  await page.goto(document)
+  await page.evaluate((values) => {
+    localStorage.setItem("draft", "kept")
+    return chrome.storage.local.set(values)
+  }, settings)
+  await page.goto("about:blank")
+  await extension.upgrade()
+  await extension.expectSameId()
+  // Without a worker there is nothing to wake, so every trigger is allowed.
+  await extension.beforeTrigger()
+  await extension.beforeTrigger()
+  await page.goto(document)
+  assert.equal(await page.evaluate(() => chrome.runtime.getManifest().version), "2")
+  assert.deepEqual(await page.evaluate(() => chrome.storage.local.get(null)), settings)
+  assert.equal(await page.evaluate(() => localStorage.getItem("draft")), "kept")
+  if (to) await extension.terminate()
+  else await assert.rejects(extension.terminate(), /Expected a running extension worker/)
+  await context.close()
+  console.log(`Upgrade from ${from ?? "no worker"} to ${to ?? "no worker"} passed`)
+}
+
 // A manifest key can change Chrome's ID even though the install path is identical.
 const key = generateKeyPairSync("ed25519")
   .publicKey.export({ type: "spki", format: "der" })

@@ -125,6 +125,7 @@ export function sources(plan: Plan, entry: string) {
         : popup?.id === id || command
           ? popup
           : undefined
+    const entryPlan = operation?.entry ?? page?.commands?.find((item) => item.id === id)
     const module = host ?? script ?? page ?? (worker?.id === id ? worker : undefined)
     const menu = type === "Browser.ContextMenu" && plan.menus.find(({ name }) => name === id)
     const implementation = module && localPath(root, module.entry)
@@ -142,6 +143,7 @@ export function sources(plan: Plan, entry: string) {
       ...stored,
       ...(menu && menu.frame && { frame: menu.frame }),
       ...(script?.automatic && { automatic: script.automatic }),
+      ...(entryPlan?.role && { role: entryPlan.role }),
       ...(page?.id === id && page.mount && { mount: true as const }),
       ...(action && { remote: action.remote }),
       ...(Rpc.isRpc(rpc)

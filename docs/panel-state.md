@@ -29,7 +29,7 @@ For a custom workflow, such as reading from two bindings or adapting a scalar pa
 
 ## Watch a read and reconcile a write
 
-The [counter popup](../packages/lapel/test/panel/state-popup.ts) uses a worker that returns a number and accepts a write with an `amount`. The query name and command names share the panel's namespace.
+The [counter popup](../packages/lapel/test/panel/state-popup.ts) uses a worker that returns a number and accepts a write with an `amount`. The query name and command names share the panel's namespace. Declare queries when the panel module loads so the build includes the query runtime. A first call to `query` inside an event handler can fail because the page was built without it.
 
 ```ts
 const Status = Panel.query("Status", Worker.Get, {

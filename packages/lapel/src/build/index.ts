@@ -1,8 +1,10 @@
+import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Data, Effect, Schema } from "effect"
 import type { Host } from "../binding.ts"
 import { supports } from "../capability.ts"
 import { Revision } from "../cli/trace-protocol.ts"
+import { sessionDefines } from "../chrome/page-sessions.ts"
 import type { Definition } from "../extension.ts"
 import {
   type NewTabPlan,
@@ -15,7 +17,7 @@ import {
 import { directKey } from "../safari/direct.ts"
 import type { TargetName } from "../target.ts"
 import { publicAssets, withAssets } from "./assets.ts"
-import { BrowserInputs } from "./inputs.ts"
+import { BrowserBundles, BrowserInputs, type BundleInputs } from "./inputs.ts"
 import { writeOutput } from "./output.ts"
 
 export class BuildError extends Data.TaggedError("BuildError")<{
@@ -78,11 +80,14 @@ interface Bundle {
   readonly shared?: true
   readonly commands?: readonly string[]
   readonly relayContent?: boolean
+  /** Every binding the plan grants this script. */
+  readonly bindings: readonly string[]
 }
 
 interface Output {
   readonly files: Map<string, string>
   readonly inputs: Set<string> | undefined
+  readonly bundles: BundleInputs[] | undefined
   readonly target: TargetName
   readonly publicDir: string | undefined
   readonly revision: string | undefined
@@ -91,9 +96,18 @@ interface Output {
 
 async function bundle(
   output: Output,
-  { file, source: contents, host, guard, shared, commands = [], relayContent = true }: Bundle,
+  {
+    file,
+    source: contents,
+    host,
+    guard,
+    shared,
+    commands = [],
+    relayContent = true,
+    bindings,
+  }: Bundle,
 ) {
-  const { files, inputs, target, nonce } = output
+  const { files, inputs, bundles, target, nonce } = output
   const revision = shared ? undefined : output.revision
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
@@ -132,6 +146,9 @@ async function bundle(
     minify: true,
     define: {
       "process.env.NODE_ENV": JSON.stringify(revision === undefined ? "production" : "development"),
+      // Planning has loaded every page entry by now, and with it every query declaration.
+      "globalThis.__LAPEL_NO_QUERIES__": String(!globalThis.__LAPEL_QUERIES_DECLARED__),
+      ...sessionDefines(bindings),
       ...(revision === undefined ? { "globalThis.__LAPEL_TRACE__": "undefined" } : {}),
       ...(classic ? { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) } : {}),
     },
@@ -157,7 +174,17 @@ async function bundle(
   }
   if (inputs) for (const path of Object.keys(result.metafile.inputs)) inputs.add(path)
   files.set(file, await artifact.text())
-  if (css) files.set(file.replace(/\.js$/, ".css"), await css.text())
+  const style = file.replace(/\.js$/, ".css")
+  if (css) files.set(style, await css.text())
+  if (bundles)
+    for (const [path, { inputs: used }] of Object.entries(result.metafile.outputs))
+      bundles.push({
+        file: path.endsWith(".css") ? style : file,
+        // Bun reports inputs relative to the working directory.
+        inputs: Object.fromEntries(
+          Object.entries(used).map(([input, { bytesInOutput }]) => [resolve(input), bytesInOutput]),
+        ),
+      })
 }
 
 const attribute = (name: string, value: string | undefined) =>
@@ -191,6 +218,7 @@ async function extensionPage(
       )
       .map((edge) => edge.to),
     relayContent: !graph.manifest.background,
+    bindings,
   })
   const { files } = output
   files.set(
@@ -233,7 +261,12 @@ async function compile(graph: Plan, options: Omit<Output, "files" | "target">) {
       start(worker.setup${graph.worker.entries ? `(${JSON.stringify(graph.worker.entries)})` : ""})
     `
       : ""
-    await bundle(output, { file: workerFile, host: "worker", source: routes + worker })
+    await bundle(output, {
+      file: workerFile,
+      host: "worker",
+      source: routes + worker,
+      bindings: (graph.worker?.entries ?? []).flatMap((entry) => entry.bindings),
+    })
   }
   const invocations = new Map<string, string>()
   for (const route of [...graph.commands, ...graph.menus]) {
@@ -253,6 +286,7 @@ async function compile(graph: Plan, options: Omit<Output, "files" | "target">) {
       file: script.file,
       host: "content",
       source: contentEntry(script, direct),
+      bindings: [...script.actions, ...(script.entries ?? [])].flatMap((entry) => entry.bindings),
       // Chrome injects a main-world file once. A guard there would add a page-visible global.
       ...(script.automatic?.world === "main" ? { shared: true } : { guard: script.id }),
     })
@@ -298,8 +332,16 @@ export const build = Effect.fn("Lapel.build")(function* (
   }
   const onError = (cause: unknown) => new BuildError({ outdir, cause, message: String(cause) })
   const inputs = yield* BrowserInputs
+  const bundles = yield* BrowserBundles
   const files = yield* Effect.tryPromise({
-    try: () => compile(graph, { inputs, publicDir, revision: devRevision, nonce: devTraceNonce }),
+    try: () =>
+      compile(graph, {
+        inputs,
+        bundles,
+        publicDir,
+        revision: devRevision,
+        nonce: devTraceNonce,
+      }),
     catch: onError,
   })
   yield* Effect.try({

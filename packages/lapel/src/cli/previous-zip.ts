@@ -49,18 +49,20 @@ async function readZip(source: string, expected: string, configuredPath = source
   }
 }
 
-function reserve(name: string, paths: Map<string, string>) {
-  const parts = name.split("/")
+function reserve(name: string, paths: Map<string, string>, folder: boolean) {
+  const parts = (folder ? name.slice(0, -1) : name).split("/")
   assert(parts.length <= 16)
   let prefix = ""
   for (const [index, part] of parts.entries()) {
     assert(/^[a-zA-Z0-9_@+-][a-zA-Z0-9_@+.-]*$/.test(part) && !part.endsWith("."))
     const path = prefix + part
-    const directory = index + 1 < parts.length
+    const parent = index + 1 < parts.length
+    const directory = parent || folder
     const key = path.toLowerCase()
     const previous = paths.get(key)
     prefix = `${path}/`
-    assert(previous === undefined || (directory && previous === prefix))
+    // A folder's own record comes once, before anything inside it.
+    assert(previous === undefined || (parent && previous === prefix))
     paths.set(key, directory ? prefix : path)
   }
 }
@@ -78,7 +80,8 @@ function inflate(data: Buffer, size: number) {
   return result.buffer
 }
 
-// Support the single-disk ZIP 2.0 layout of WXT 0.21.4 (zero-zip) and Lapel.
+// Support the single-disk ZIP 2.0 layout of WXT 0.21.4 (zero-zip) and Lapel, and the one earlier WXT
+// releases wrote with JSZip: "version needed" 1.0 on every record and an empty record per folder.
 // This is not a general JSZip importer.
 // Walk both tables in lockstep so no hidden records, aliases or overlapping ranges survive.
 function unpack(zip: Buffer) {
@@ -89,7 +92,9 @@ function unpack(zip: Buffer) {
   assert(count > 0 && count <= 2048 && count === zip.readUInt16LE(end + 8))
   assert(directory + zip.readUInt32LE(end + 12) === end && zip.readUInt16LE(end + 20) === 0)
 
-  const files = new Map<string, Buffer>()
+  const needed = zip.readUInt16LE(4)
+  assert(needed === 20 || needed === 10)
+  const files = new Map<string, Buffer | null>()
   const paths = new Map<string, string>()
   let local = 0
   let central = directory
@@ -99,9 +104,13 @@ function unpack(zip: Buffer) {
     assert(zip.readUInt32LE(central + 42) === local && zip.readUInt32LE(local) === 0x04034b50)
     // Require identical version, flags, method, timestamp, CRC, sizes and lengths.
     assert(zip.subarray(local + 4, local + 30).equals(zip.subarray(central + 6, central + 32)))
-    assert(zip.readUInt16LE(central + 4) === 20 && zip.readUInt32LE(local + 4) === 20)
-    // No extra fields, comments, multi-disk references or attributes (including symlinks).
-    assert(zip.subarray(central + 30, central + 42).every((byte) => byte === 0))
+    assert(zip.readUInt16LE(central + 4) === 20 && zip.readUInt32LE(local + 4) === needed)
+    // No extra fields, comments, multi-disk references or attributes (including symlinks), except
+    // the DOS directory bit on a folder.
+    assert(zip.subarray(central + 30, central + 38).every((byte) => byte === 0))
+    const attributes = zip.readUInt32LE(central + 38)
+    const folder: boolean = needed === 10 && attributes === 0x10
+    assert(folder || attributes === 0)
 
     const method = zip.readUInt16LE(local + 8)
     const compressed = zip.readUInt32LE(local + 18)
@@ -114,11 +123,13 @@ function unpack(zip: Buffer) {
     const nameBytes = zip.subarray(local + 30, data)
     assert(nameBytes.equals(zip.subarray(central + 46, central + 46 + length)))
     const name = nameBytes.toString("latin1")
-    reserve(name, paths)
+    assert(name.endsWith("/") === folder)
+    reserve(name, paths, folder)
     const body = zip.subarray(data, data + compressed)
     const contents = method === 0 ? body : inflate(body, size)
     assert(contents.length === size && crc32(contents) === zip.readUInt32LE(local + 14))
-    files.set(name, contents)
+    if (folder) assert(method === 0 && compressed === 0 && size === 0)
+    files.set(name, folder ? null : contents)
     local = data + compressed
     central += 46 + length
   }
@@ -133,6 +144,10 @@ export async function extractPrevious(destination: string, expectedSha256: strin
     mkdirSync(destination, { mode: 0o700 })
     for (const [name, contents] of files) {
       const path = join(destination, name)
+      if (!contents) {
+        mkdirSync(path, { recursive: true, mode: 0o700 })
+        continue
+      }
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
       writeFileSync(path, contents, { flag: "wx", mode: 0o600 })
     }

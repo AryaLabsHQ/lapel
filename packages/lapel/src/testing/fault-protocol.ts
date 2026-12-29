@@ -40,3 +40,21 @@ export type FaultArm = (typeof faultArms)[number]["Type"]
 export function isFaultArm(op: string): op is FaultArm["op"] {
   return faultArms.some((step) => step.fields.op.literal === op)
 }
+
+export const PageFaultAction = Schema.Literals(["refuse", "expect", "recover"])
+const StorageLimit = Schema.Literals(["Space", "ItemSize", "ItemCount", "WriteRate"])
+
+/** Refuse every storage write one extension page makes, until recovery. */
+export const pageFault = {
+  fault: Token,
+  action: PageFaultAction,
+  area: Schema.optionalKey(Schema.Literal("sync")),
+  limit: Schema.optionalKey(StorageLimit),
+}
+export type PageFault = Schema.Struct<typeof pageFault>["Type"]
+
+/** Only the request that arms a fault describes it. */
+export const validPageFault = ({ action, area, limit }: PageFault) =>
+  action === "refuse"
+    ? area === "sync" || limit === undefined || limit === "Space"
+    : area === undefined && limit === undefined

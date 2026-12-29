@@ -1,5 +1,5 @@
 import { Predicate, Schema } from "effect"
-import { Command, Query } from "effect/ui"
+import { Command, Query, Subscription } from "effect/ui"
 import { validId } from "../resource.ts"
 
 // Preserve ScenarioError.InvalidStep for callers. The reporter uses the
@@ -32,6 +32,12 @@ const Key = Schema.String.check(
     /^(?:Enter|Space|Escape|Tab|Shift\+Tab|Backspace|Delete|Arrow(?:Up|Right|Down|Left)|Home|End|[a-zA-Z0-9])$/,
   ),
 )
+/** Mod is Command on macOS and Control elsewhere. */
+export const Chord = Schema.String.check(
+  Schema.isPattern(
+    /^(?:(?:Mod|Control|Meta|Alt|Shift)\+)*(?:Enter|Space|Escape|Tab|Backspace|Delete|Arrow(?:Up|Right|Down|Left)|Home|End|Page(?:Up|Down)|F(?:[1-9]|1[0-2])|[!-*,-~])$/,
+  ),
+)
 const Index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Dimension = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4096 }))
 const size = { width: Dimension, height: Dimension }
@@ -43,7 +49,15 @@ const command = Schema.optionalKey(ActionId)
 const Property = Schema.String.check(Schema.isPattern(/^[a-zA-Z_-][a-zA-Z0-9_-]*$/))
 const Channel = Schema.Literals(["red", "blue"])
 
-const common = [
+const activates = ({ command, locator, key }: Press) =>
+  !command || (!!locator && (key === "Enter" || key === "Space"))
+type Press = {
+  readonly command?: string
+  readonly locator?: Locator
+  readonly key: string
+}
+
+const shared = [
   Schema.Struct({
     kind: Schema.Literal("expectVisible"),
     ...target,
@@ -71,15 +85,16 @@ const common = [
   Schema.Struct({ kind: Schema.Literal("hover"), ...target }),
   Schema.Struct({ kind: Schema.Literal("pointerDown"), ...target }),
   Schema.Struct({ kind: Schema.Literal("pointerUp"), ...target }),
-  Schema.Struct({ kind: Schema.Literal("click"), ...target, command }),
-  Schema.Struct({ kind: Schema.Literal("press"), ...optionalTarget, key: Key, command }).check(
-    Schema.makeFilter(
-      ({ command, locator, key }) =>
-        !command || (!!locator && (key === "Enter" || key === "Space")),
-    ),
-  ),
   Schema.Struct({ kind: Schema.Literal("type"), ...target, text: Schema.NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("fill"), ...target, text: Schema.String }),
+] as const
+
+const common = [
+  ...shared,
+  Schema.Struct({ kind: Schema.Literal("click"), ...target, command }),
+  Schema.Struct({ kind: Schema.Literal("press"), ...optionalTarget, key: Key, command }).check(
+    Schema.makeFilter(activates),
+  ),
   Schema.Struct({ kind: Schema.Literal("screenshot"), ...screenshot }),
   Schema.Struct({
     kind: Schema.Literal("expectScreenshot"),
@@ -159,6 +174,18 @@ export const Control = Schema.Union([...common, ...popup])
 export type Control = typeof Control.Type
 export const PageControl = Schema.Union([...common, ...page])
 export type PageControl = typeof PageControl.Type
+/** The page closes itself in the task that handles the click, after its own handlers. */
+export const closing = { close: Schema.optionalKey(Schema.Literal(true)) }
+/** A new tab is a whole extension document. It takes key chords and no screenshots. */
+export const TabControl = Schema.Union([
+  ...shared,
+  Schema.Struct({ kind: Schema.Literal("click"), ...target, command, ...closing }),
+  Schema.Struct({ kind: Schema.Literal("press"), ...optionalTarget, key: Chord, command }).check(
+    Schema.makeFilter(activates),
+  ),
+  ...page,
+])
+export type TabControl = typeof TabControl.Type
 export const ControlKind = Schema.Literals(
   [...common, ...popup, ...page].map((op) => op.fields.kind.literal),
 )
@@ -168,6 +195,10 @@ export const PageControlKind = Schema.Literals(
   PageControl.members.map((op) => op.fields.kind.literal),
 )
 
+export const TabControlKind = Schema.Literals(
+  TabControl.members.map((op) => op.fields.kind.literal),
+)
+
 export type PanelCommand = (Command.Definition.Any | Query.Query.Any) & { readonly key: string }
 export function commandId(command: PanelCommand) {
   return Command.isDefinition(command) || Predicate.hasProperty(command, Query.TypeId)
@@ -175,36 +206,47 @@ export function commandId(command: PanelCommand) {
     : ""
 }
 
-type Common = (typeof common)[number]["Type"]
+/** Anything a page's command table declares. No input names a subscription, but a case can cover it. */
+export type PageOperation = PanelCommand | Subscription.Subscription<unknown, unknown>
+export function operationId(operation: PageOperation) {
+  return Predicate.hasProperty(operation, Subscription.TypeId)
+    ? operation.name
+    : commandId(operation)
+}
+
+type Shared =
+  | (typeof shared)[number]["Type"]
+  | Extract<TabControl, { kind: "press" }>
+  | Extract<Control, { kind: "click" }>
+type Capture = Extract<Control, { kind: "screenshot" | "expectScreenshot" }>
 type Size = Args<"expectSize">
 type Match = { readonly contains?: boolean }
-type Journey = { readonly command?: PanelCommand }
+export type Journey = { readonly command?: PanelCommand }
+export type ClosingClick = Journey & { readonly close?: true }
 type Args<K extends (Control | PageControl)["kind"]> = Omit<
   Extract<Control | PageControl, { kind: K }>,
   "kind" | "locator"
 >
 type Compare = Omit<Args<"expectScreenshot">, "name">
 
-function journey(options: Journey) {
+export function journey(options: Journey) {
   const { command, ...rest } = options
   return "command" in options ? { ...rest, command: commandId(options.command) } : rest
 }
 
-function surface<R, Extra>(run: (control: Common) => R, extras: (locator: Locator) => Extra) {
-  function captures(locator?: Locator) {
-    const target = locator ? { locator } : {}
-    return {
-      expectNoOverflow: () => run({ kind: "expectNoOverflow", ...target }),
-      screenshot: (name: string) => run({ kind: "screenshot", name, ...target }),
-      expectScreenshot: (name: string, options: Compare = {}) =>
-        run({ ...options, kind: "expectScreenshot", name, ...target }),
-    }
+function captures<R>(run: (control: Capture) => R, locator?: Locator) {
+  const target = locator ? { locator } : {}
+  return {
+    screenshot: (name: string) => run({ kind: "screenshot", name, ...target }),
+    expectScreenshot: (name: string, options: Compare = {}) =>
+      run({ ...options, kind: "expectScreenshot", name, ...target }),
   }
+}
 
+function surface<R, Extra>(run: (control: Shared) => R, extras: (locator: Locator) => Extra) {
   function locate(locator: Locator) {
     return {
-      ...captures(locator),
-      ...extras(locator),
+      expectNoOverflow: () => run({ kind: "expectNoOverflow", locator }),
       expectVisible: (options: { readonly timeoutMs?: number } = {}) =>
         run({ ...options, kind: "expectVisible", locator }),
       expectAbsent: () => run({ kind: "expectAbsent", locator }),
@@ -227,13 +269,14 @@ function surface<R, Extra>(run: (control: Common) => R, extras: (locator: Locato
         run({ ...journey(options), kind: "press", locator, key }),
       type: (text: string) => run({ kind: "type", locator, text }),
       fill: (text: string) => run({ kind: "fill", locator, text }),
+      ...extras(locator),
     }
   }
   function byRole(role: string, name: string, options: Match = {}) {
     return locate({ ...options, role, name })
   }
   return {
-    ...captures(),
+    expectNoOverflow: () => run({ kind: "expectNoOverflow" }),
     button: (name: string, options?: Match) => byRole("button", name, options),
     switch: (name: string, options?: Match) => byRole("switch", name, options),
     byRole,
@@ -246,7 +289,9 @@ function surface<R, Extra>(run: (control: Common) => R, extras: (locator: Locato
 const reference = Symbol("locator")
 export function popupControls<R>(run: (control: Control) => R) {
   return {
+    ...captures(run),
     ...surface(run, (locator) => ({
+      ...captures(run, locator),
       [reference]: locator,
       expectCaret: (index: number) => run({ kind: "expectCaret", locator, index }),
       expectMaxPadding: (pixels: number) => run({ kind: "expectMaxPadding", locator, pixels }),
@@ -269,10 +314,26 @@ export function popupControls<R>(run: (control: Control) => R) {
   }
 }
 
-export function pageControls<R>(run: (control: PageControl) => R) {
-  return surface(run, (locator) => ({
+type Layout = Extract<PageControl, { kind: "drag" | "expectBox" | "expectUrl" }>
+function layout<R>(run: (control: Layout) => R, locator: Locator) {
+  return {
     drag: (options: Args<"drag">) => run({ ...options, kind: "drag", locator }),
     expectBox: (options: Args<"expectBox">) => run({ ...options, kind: "expectBox", locator }),
     expectUrl: (url: string) => run({ kind: "expectUrl", locator, url }),
+  }
+}
+
+export function pageControls<R>(run: (control: PageControl) => R) {
+  return {
+    ...captures(run),
+    ...surface(run, (locator) => ({ ...captures(run, locator), ...layout(run, locator) })),
+  }
+}
+
+export function tabControls<R>(run: (control: TabControl) => R) {
+  return surface(run, (locator) => ({
+    ...layout(run, locator),
+    /** Set close to have the page close itself in the task that handles this click. */
+    click: (options: ClosingClick = {}) => run({ ...journey(options), kind: "click", locator }),
   }))
 }

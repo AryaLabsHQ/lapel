@@ -136,10 +136,10 @@ Check `selection.scope` and `selection.reason`. A permission change or an unavai
 
 Read `status`, `revision` and `stale` before interpreting `evidenceSummary`. A plan can return `ok: true` without running a case. Compare `required` with `evidence`, inspect `receipts` for the actual inputs and outcomes, and report `unverified` separately. For a failure, check [Chrome extension errors](browser-errors.md) and [diagnostics](diagnostics.md) before using the suggested rerun. Reuse the same reviewed runner and fixture inputs.
 
-For installed Chrome scenarios with Docker, use `bun lapel verify --offline --clean --json`. This selects a single target. Do not combine `--offline` and `--all`.
+Run `bun lapel verify --offline --clean --json` for installed Chrome scenarios in Docker. For a Firefox suite use `bun lapel verify --offline --target firefox --json`. Use `--all` to request every declared target. Safari still needs a macOS environment. Use [strict verification](verification.md#check-what-a-command-did) to surface commands that ran without an observed outcome.
 
 For a multi-browser release, run `bun lapel verify --all --clean --json` on [prepared runners](verification.md#verify-on-prepared-runners). Read each browser's result in `results`. Report blocked interactions even when the package installed successfully.
 
 ## Match a ZIP to its verification
 
-Run `bun lapel zip` with the same entry and target. With `--json`, read `path` and `sha256` from the result. The default file is `dist-<digest>.zip` for Chrome. Compare the full SHA-256 with `artifact.sha256` from the successful report for that browser. Stop if the digest differs or the report is stale. A 12-character filename suffix alone cannot establish a match.
+Run `bun lapel zip` with the same entry and target. With `--json`, read `path` and `sha256` from the result. The default file is `dist-<version>-<digest>.zip` for Chrome. Compare the full SHA-256 with `artifact.sha256` from the successful report for that browser. Stop if the digest differs or the report is stale. A 12-character filename suffix alone cannot establish a match.

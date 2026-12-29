@@ -1,6 +1,8 @@
 # Test a Chrome upgrade offline
 
-Use `BrowserTest.scenario` with `installation` to check that stored data survives an upgrade and the worker wakes after a page opens. The driver replaces the unpacked files at the same path in a disposable Chrome profile. It checks the extension ID and the running worker’s entry file even when both packages have the same version.
+Use `BrowserTest.scenario` with `installation` to check that stored data survives an upgrade. The driver replaces the unpacked files at the same path in a disposable Chrome profile and checks the extension ID. For extensions with a worker, it also checks the worker entry file. The packages can share a version number.
+
+For a page without a worker, seed the earlier package's keys, upgrade, then open the page and check what the user sees. Leave out the background binding and worker wake steps in the example below.
 
 Review added permissions, host patterns and content script matches separately. Loading an unpacked build can grant new access without a prompt. The test cannot tell you whether users will need to accept new permissions, or verify Chrome Web Store delivery and update timing.
 
@@ -8,7 +10,7 @@ Review added permissions, host patterns and content script matches separately. L
 
 Start with the [reading guide](chrome.md) and a trusted earlier Chrome ZIP that used the same `guideOpened` key. Both packages need Manifest V3 service workers and storage access for this example. Keep the original ZIP as `previous.zip` in a disposable project copy. Check `shasum -a 256 previous.zip` against your release record. Put that reviewed digest in the test as a literal. Computing the expected digest from the input on every run would silently accept a different package.
 
-The importer accepts the single-disk ZIP 2.0 layout used by Lapel and WXT 0.21.4 with `zero-zip`. It requires a root `manifest.json`, simple relative filenames and stored or deflated entries. The limits are 32 MiB compressed, 2,048 files, 16 MiB per file and 64 MiB expanded. Extra fields, directory entries, comments, links, duplicate paths, general JSZip output and ZIP64 archives can cause rejection. Keep the original pin if an archive fails validation. Repacking changes the input you are testing.
+The importer accepts the single-disk ZIP 2.0 layout used by Lapel and WXT 0.21.4 with `zero-zip`. It also accepts the older WXT layout that sets the required ZIP version to 1.0 and writes empty DOS directory entries before their files. Both layouts require a root `manifest.json`, simple relative filenames and stored or deflated entries. The limits are 32 MiB compressed, 2,048 entries, 16 MiB per file and 64 MiB expanded. Extra fields, comments, links, duplicate paths, other JSZip layouts and ZIP64 archives can cause rejection. Keep the original pin if an archive fails validation. Repacking changes the input you are testing.
 
 For several starting versions, point `LAPEL_PREVIOUS_ZIP` to a directory inside the runner containing one `<sha256>.zip` per pinned digest. Each case selects and verifies its own file. Use regular files and directories without symlinks.
 

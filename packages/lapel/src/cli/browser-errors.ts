@@ -3,10 +3,10 @@ import type { BrowserSession, ScenarioDriver } from "./browser-driver.ts"
 import { observeChromeRuntime } from "./chrome-runtime.ts"
 import { type BrowserError, BrowserFailure } from "./failure.ts"
 
-export async function observeChromeErrors(context: BrowserContext) {
+export async function observeChromeErrors(context: BrowserContext, started = Date.now()) {
   // Runtime.enable replays old entries when attaching to a running dev profile.
   // The extension ID may arrive after the first worker event during installation.
-  let since: number | undefined = Date.now()
+  let since: number | undefined = started
   const startup = new Map<string, BrowserError>()
   let origin: string | undefined
   let first: BrowserError | undefined

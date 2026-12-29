@@ -4,6 +4,14 @@ import { Console, Effect, Schema } from "effect"
 import framework from "../../package.json" with { type: "json" }
 import { type TargetName, targetLabels } from "../target.ts"
 import { nativeFirefox } from "./firefox/launch.ts"
+import { environmentDigest } from "./offline/environment.ts"
+import {
+  type EnvironmentTarget,
+  environmentName,
+  imageIds,
+  imageLabel,
+  localDocker,
+} from "./offline/images.ts"
 import { firefoxNativeSetup, safariSetup } from "./protocol.ts"
 import { emit } from "./report.ts"
 import { safariNativeSetup } from "./safari/fixture.ts"
@@ -140,7 +148,7 @@ function tool(found: boolean, name: string, next: string): Check {
     : { status: "missing", required: false, message: `${name} unavailable.`, next }
 }
 
-async function browser(target: TargetName): Promise<Check> {
+export async function browserCheck(target: TargetName): Promise<Check> {
   switch (target) {
     case "chrome": {
       // Avoid resolving an absent package through Bun's auto-install fallback.
@@ -189,7 +197,7 @@ function native(target: TargetName): Check {
       isolated && !missing.length,
       `Isolated Linux input${missing.length ? ` (missing ${missing.join(", ")})` : ""}`,
       target === "firefox"
-        ? firefoxNativeSetup
+        ? `${firefoxNativeSetup} Or run lapel verify --offline --target firefox.`
         : "Use Linux with Xvfb, xdotool and xclip, or run Chrome verification with --offline.",
     ),
   }
@@ -200,8 +208,53 @@ function lockfile(root: string): Check {
   return tool(
     !!lock && !!lstatSync(lock, { throwIfNoEntry: false })?.isFile() && file(lock),
     "Regular bun.lock",
-    "Prepare a frozen bun.lock in the project or its workspace for offline Chrome.",
+    "Prepare a frozen bun.lock in the project or its workspace for offline verification.",
   )
+}
+
+// Read-only: asks the local engine what exists. Never builds or starts anything.
+async function environments() {
+  const install = (name: EnvironmentTarget) => `bun lapel browsers install --target ${name}`
+  let docker: string[] | undefined
+  try {
+    docker = await localDocker(undefined, 5000)
+    await imageIds(docker, `label=${imageLabel}`)
+  } catch {
+    docker = undefined
+  }
+  async function environment(name: EnvironmentTarget): Promise<Check> {
+    const label = `${targetLabels[name]} offline environment`
+    const unverified: Check = {
+      status: "unverified",
+      required: false,
+      message: `${label} was not checked.`,
+      next: `Start Docker, then run ${install(name)}.`,
+    }
+    if (!docker) return unverified
+    try {
+      const reference = environmentName(name, environmentDigest(name))
+      const [image] = await imageIds(docker, `reference=${reference}`)
+      return image
+        ? { status: "present", required: false, message: `${label} is ready.` }
+        : {
+            status: "missing",
+            required: false,
+            message: `${label} is not built.`,
+            next: `Run ${install(name)}. The first offline run also builds it.`,
+          }
+    } catch {
+      return unverified
+    }
+  }
+  return {
+    engine: tool(
+      !!docker,
+      "Local Docker engine",
+      "Start Docker with a local Unix socket and verify docker context inspect.",
+    ),
+    chromeEnvironment: await environment("chrome"),
+    firefoxEnvironment: await environment("firefox"),
+  }
 }
 
 async function diagnose(entry: string, target: TargetName) {
@@ -228,13 +281,14 @@ async function diagnose(entry: string, target: TargetName) {
     effect: dependency(root, "effect", true, framework.peerDependencies.effect),
     tsconfig,
     typescript: dependency(root, "typescript", tsconfig.status !== "missing"),
-    browser: await browser(target),
+    browser: await browserCheck(target),
     native: native(target),
     docker: tool(
       !!Bun.which("docker"),
       "Docker CLI",
-      "For offline Chrome, install Docker with a local Unix socket.",
+      "For offline Chrome or Firefox, install Docker with a local Unix socket.",
     ),
+    ...(await environments()),
     lockfile: lockfile(root),
   } satisfies Record<string, Check>
   const ok = Object.values(checks).every((check) => !check.required || check.status === "present")
@@ -254,7 +308,7 @@ async function diagnose(entry: string, target: TargetName) {
       native: local && checks.native.status === "present",
       offline:
         ok &&
-        target === "chrome" &&
+        target !== "safari" &&
         checks.docker.status === "present" &&
         checks.lockfile.status === "present",
     },
@@ -280,7 +334,7 @@ export function runDoctor(entry: string, target: TargetName, json: boolean) {
           detected.length
             ? `Detected prerequisites for ${detected.join(", ")}.`
             : "Fix the required project checks first.",
-          "Static checks only. Browser versions, automation access and the Docker engine were not tested.",
+          "Static checks only. Browser versions and automation access were not tested.",
         ].join("\n"),
       )
     }),

@@ -1,17 +1,20 @@
 import { Duration, Effect, type Scope } from "effect"
 import { recordCodec, type StorageArea, storageCodec } from "../chrome/storage.ts"
 import { ScenarioError } from "./browser.ts"
-import type { FaultArm, faultSteps } from "./fault-protocol.ts"
+import type { FaultArm, faultSteps, PageFault } from "./fault-protocol.ts"
 import type { fixtureSteps } from "./fixture-protocol.ts"
+import type { BrowserStep } from "./protocol.ts"
 
-type Step = (typeof fixtureSteps)[number]["Type"] | (typeof faultSteps)[number]["Type"]
+type PageFaultStep = Extract<BrowserStep, { op: "newTab.fault" | "popup.fault" }>
+type Step =
+  (typeof fixtureSteps)[number]["Type"] | (typeof faultSteps)[number]["Type"] | PageFaultStep
 type Send = (step: Step, current?: symbol) => Effect.Effect<void, ScenarioError>
 type Input<Op extends Step["op"]> = Extract<Step, { op: Op }>
 
-/** A fault injected into the installed worker. It ends with its scope unless recovered first. */
+/** A fault injected into an extension worker or page. It ends with its scope unless recovered first. */
 export interface Fault {
   /**
-   * Wait up to four seconds until the worker hits the fault. Confirm every fault
+   * Wait up to four seconds until the extension hits the fault. Confirm every fault
    * exactly once. An unconfirmed fault fails the case.
    */
   readonly expectInjected: () => Effect.Effect<void, ScenarioError>
@@ -43,28 +46,33 @@ function scoped(
   )
 }
 
+export type RefuseWrites =
+  | { readonly area?: "local"; readonly limit?: "Space" }
+  | { readonly area: "sync"; readonly limit?: NonNullable<PageFault["limit"]> }
+
 export function faultApi(session: Session) {
-  const unconfirmed = new Set<number>()
+  const unconfirmed = new Map<number, Step["op"]>()
   let sequence = 0
 
-  function inject(create: (token: number) => FaultArm): Held<Fault> {
+  function inject(
+    steps: (token: number) => { readonly arm: Step; readonly expect: Step; readonly recover: Step },
+    ended = () => false,
+  ): Held<Fault> {
     const token = ++sequence
     let recovered = false
-    const recover = { op: "fault.recover", token } as const
-    return scoped(session, create(token), recover, () => recovered).pipe(
+    const { arm, expect, recover } = steps(token)
+    return scoped(session, arm, recover, () => recovered || ended()).pipe(
       Effect.map(() => {
-        unconfirmed.add(token)
+        unconfirmed.set(token, expect.op)
         return {
           expectInjected: () =>
-            session
-              .send({ op: "fault.expectInjected", token })
-              .pipe(Effect.tap(Effect.sync(() => unconfirmed.delete(token)))),
+            session.send(expect).pipe(Effect.tap(Effect.sync(() => unconfirmed.delete(token)))),
           recover: () => {
             const step = session.send(recover)
             return Effect.suspend(() => {
               if (recovered)
                 return Effect.fail(
-                  new ScenarioError({ operation: "fault.recover", reason: "InvalidStep" }),
+                  new ScenarioError({ operation: recover.op, reason: "InvalidStep" }),
                 )
               recovered = true
               return step
@@ -75,25 +83,53 @@ export function faultApi(session: Session) {
     )
   }
 
+  const inWorker = (create: (token: number) => FaultArm) =>
+    inject((token) => ({
+      arm: create(token),
+      expect: { op: "fault.expectInjected", token },
+      recover: { op: "fault.recover", token },
+    }))
+
   return {
-    /** A fault that never fired leaves the recovery path unobserved. */
-    unconfirmed: () => unconfirmed.size > 0,
+    /** The first fault that never fired. It leaves the recovery path unobserved. */
+    unconfirmed: () => unconfirmed.values().next().value,
+    /** Refuse one page's writes. Its fault ends with the page. */
+    refuseWrites: (
+      page:
+        { readonly op: "newTab.fault"; readonly token: number } | { readonly op: "popup.fault" },
+      { area, limit }: RefuseWrites,
+      ended: () => boolean,
+    ) =>
+      inject(
+        (fault) => ({
+          arm: {
+            ...page,
+            fault,
+            action: "refuse",
+            ...(area === "sync" && { area }),
+            ...(limit && { limit }),
+          },
+          expect: { ...page, fault, action: "expect" },
+          recover: { ...page, fault, action: "recover" },
+        }),
+        ended,
+      ),
     api: {
       /** Refuse the worker's next chrome.storage.local.set that includes this key. */
       refuseNextWrite: (target: string | Store) =>
-        inject((token) => ({
+        inWorker((token) => ({
           op: "fault.refuseWrite",
           token,
           key: typeof target === "string" ? target : target[storageCodec].key,
         })),
       /** Reject the worker's local storage reads and writes until recovery. */
-      storageUnavailable: () => inject((token) => ({ op: "fault.storageUnavailable", token })),
+      storageUnavailable: () => inWorker((token) => ({ op: "fault.storageUnavailable", token })),
       /** Run the next request for this action, then discard its reply. */
       dropNextReply: (method: Method) =>
-        inject((token) => ({ op: "fault.dropReply", token, action: method.rpc._tag })),
+        inWorker((token) => ({ op: "fault.dropReply", token, action: method.rpc._tag })),
       /** Run the next request for this action, then hold its reply until recovery. */
       holdNextReply: (method: Method) =>
-        inject((token) => ({ op: "fault.holdReply", token, action: method.rpc._tag })),
+        inWorker((token) => ({ op: "fault.holdReply", token, action: method.rpc._tag })),
     },
   }
 }

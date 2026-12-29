@@ -3,11 +3,14 @@ import { mkdtempDisposableSync } from "node:fs"
 import { join } from "node:path"
 import { Script } from "node:vm"
 import { Extension } from "@lapeljs/core"
+import * as BrowserTest from "@lapeljs/core/browser/testing"
 import { build } from "@lapeljs/core/build"
 import * as Chrome from "@lapeljs/core/chrome"
 import { Effect } from "effect"
+import { Locator } from "effect/ui/testing"
 import { automatic } from "../chrome-entries/resources.ts"
-import { commands, component, Message, mount, Overlay } from "./fixture.ts"
+import navigating, { commands, component, Message, mount, Overlay } from "./fixture.ts"
+import prepared from "./prepared.ts"
 import { Reader } from "./reader.ts"
 import { Background, Private } from "./shared.ts"
 
@@ -81,4 +84,48 @@ test("commands retain the Effect UI scheduling policy and declaration identity",
       { onDefect: () => Message.Failed() },
     ),
   ).toThrow("Invalid command mode")
+})
+
+test("BrowserTest.overlay runs the prepared fixture entry and releases it on leaving", async () => {
+  for (const [mode, mounted] of [
+    ["Read this", true],
+    ["decline", false],
+    ["pending", false],
+  ] as const) {
+    const dataset: Record<string, string> = { mode }
+    // The DOM is the test's choice. Preparation reads only the root element's data.
+    const document = { documentElement: { dataset } } as unknown as Document
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const app = yield* BrowserTest.overlay(prepared, {
+            bindings: [BrowserTest.document(document)],
+          })
+          if (mode !== "pending") expect(yield* app.mounted).toBe(mounted)
+          if (mounted) yield* app.play.expect(Locator.text(mode)).toExist()
+          yield* app.unmount
+          expect(yield* app.mounted).toBe(mounted)
+          expect("released" in dataset).toBe(true)
+          expect("interrupted" in dataset).toBe(mode === "pending")
+        }),
+      ),
+    )
+  }
+})
+
+test("BrowserTest.overlay names Chrome.navigation, which has no fixture", async () => {
+  const error = await Effect.runPromise(
+    Effect.scoped(
+      Effect.flip(
+        BrowserTest.overlay(navigating, {
+          // Never read: the fixtures are checked before the entry runs.
+          bindings: [BrowserTest.document({} as Document)],
+        }),
+      ),
+    ),
+  )
+  expect(error).toMatchObject({
+    _tag: "FixtureError",
+    message: "Missing overlay fixture: Navigation",
+  })
 })

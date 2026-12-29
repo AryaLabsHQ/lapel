@@ -2,6 +2,7 @@ import type { BrowserContext, CDPSession, Page } from "playwright"
 import type { Control } from "../testing/controls.ts"
 import type { ToolbarFixture } from "../testing.ts"
 import { observeChromeErrors } from "./browser-errors.ts"
+import { type ChromeTarget, witnessPage } from "./chrome-target.ts"
 import { exercisePopup } from "./test-fixture.ts"
 
 type Fixture = typeof ToolbarFixture.Type
@@ -88,8 +89,24 @@ export async function openToolbar(page: Page, id: string) {
         await cdp.send("Target.closeTarget", { targetId: preview.targetId })
         preview = undefined
       }
+      const gone = async () =>
+        !(await cdp.send("Target.getTargets")).targetInfos.some(
+          (t) => t.targetId === target.targetId,
+        )
+      const receive: ChromeTarget["receive"] = async (name, report) => {
+        cdp.on("Target.receivedMessageFromTarget", (event) => {
+          if (event.sessionId !== sessionId) return
+          const { method, params } = JSON.parse(event.message)
+          if (method === "Runtime.bindingCalled" && params.name === name) report(params.payload)
+        })
+        await native("Runtime.enable")
+        await native("Runtime.addBinding", { name })
+      }
       return {
         send,
+        receive,
+        gone,
+        witness: () => witnessPage(context, `chrome-extension://${id}`),
         endPreview,
         async preview(options: Preview) {
           if (preview) throw new Error("End the active preview first")
@@ -113,8 +130,7 @@ export async function openToolbar(page: Page, id: string) {
         async [Symbol.asyncDispose]() {
           try {
             if (preview) await endPreview()
-            const { targetInfos } = await cdp.send("Target.getTargets")
-            if (targetInfos.some((t) => t.targetId === target.targetId))
+            if (!(await gone()))
               await cdp
                 .send("Target.closeTarget", { targetId: target.targetId })
                 .catch((error: Error) => {
@@ -266,6 +282,7 @@ export async function resetStorage(page: Page, id: string) {
   // This extension document has access to storage without running popup setup.
   await page.goto(`${origin}/manifest.json`)
   await page.evaluate(async () => {
+    localStorage.clear()
     if (chrome.storage) {
       await chrome.storage.local.clear()
       await chrome.storage.sync.clear()

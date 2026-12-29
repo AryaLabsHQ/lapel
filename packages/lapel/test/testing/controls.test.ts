@@ -228,13 +228,28 @@ test("a legacy browser scenario cannot dispatch an installed control or fixture"
     run: ({ page, popup }) =>
       Effect.gen(function* () {
         const doc = yield* page.open({ html: "<main></main>" })
-        expect((yield* Effect.flip(doc.press("Tab"))).reason).toBe("InvalidStep")
-        expect((yield* Effect.flip(doc.expectActive())).reason).toBe("InvalidStep")
+        for (const installed of [
+          doc.button("Pause").click(),
+          doc.overlay("ribbon-panel").button("Pause").click(),
+          doc.expectActive(),
+          doc.viewport({ width: 400, height: 300 }),
+          doc.time(0),
+        ])
+          expect(yield* Effect.flip(installed)).toMatchObject({
+            reason: "InvalidStep",
+            detail: "This operation requires an installed scenario.",
+          })
+        // A key on the page is ordinary input.
+        yield* doc.press("Tab")
         yield* popup.open(Panel)
         expect((yield* Effect.flip(popup.button("Pause").click())).reason).toBe("InvalidStep")
       }),
   })
-  expect((await record(item)).map((step) => step.op)).toEqual(["page.open", "popup.open"])
+  expect((await record(item)).map((step) => step.op)).toEqual([
+    "page.open",
+    "page.press",
+    "popup.open",
+  ])
   expect(() =>
     Test.scenario("Invalid", {
       target: Panel,

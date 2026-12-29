@@ -1,9 +1,15 @@
 import type { CDPSession, Page } from "playwright"
-import type { PageControl } from "../testing/controls.ts"
+import type { PageControl, TabControl } from "../testing/controls.ts"
 import { chromeControl, waitForControl } from "./chrome-controls.ts"
 import { observeControl } from "./chrome-controls-observe.ts"
+import { pageTarget } from "./chrome-target.ts"
 import { BrowserFailure } from "./failure.ts"
-import { findControl, findOverlayHost, waitForPaint } from "./overlay-controls-scope.ts"
+import {
+  findControl,
+  findOverlayHost,
+  type PageScope,
+  waitForPaint,
+} from "./overlay-controls-scope.ts"
 
 type Size = { width: number; height: number }
 type Bounds = Size & { x: number; y: number }
@@ -177,63 +183,92 @@ export async function overlayControl(
     if (control.kind !== "drag" && control.kind !== "expectBox" && control.kind !== "expectUrl") {
       return await chromeControl(session, control, { host })
     }
-
-    const resolve = async () => {
-      const target = await findControl(session, control.locator, { host })
-      if (!target) throw new BrowserFailure({ category: "missing" })
-      const visible = await observeControl(
-        session,
-        { kind: "expectVisible", locator: control.locator },
-        target,
-      )
-      if (visible.status !== "ok") throw new BrowserFailure({ category: "hidden" })
-      return target
-    }
-    if (control.kind === "expectUrl") {
-      await waitForControl(async () => {
-        const backendNodeId = await resolve()
-        const { nodes } = await session.send("Accessibility.getPartialAXTree", {
-          backendNodeId,
-          fetchRelatives: false,
-        })
-        const link = nodes.find(
-          (node) =>
-            !node.ignored && node.backendDOMNodeId === backendNodeId && node.role?.value === "link",
-        )
-        if (
-          link?.properties?.find((property) => property.name === "url")?.value.value !== control.url
-        )
-          throw new BrowserFailure({ category: "mismatch" })
-      })
-      return
-    }
-    if (control.kind === "drag") {
-      const target = await waitForControl(resolve)
-      const { box, viewport } = await geometry(session, target)
-      await drag(session, control, target, box, viewport)
-      return
-    }
-    const { frameTree } = await session.send("Page.getFrameTree")
-    const sizes = checkpoints(page, frameTree.frame.loaderId)
-    const saved = control.sameSizeAs ? sizes.get(control.sameSizeAs) : undefined
-    if ((control.sameSizeAs && !saved) || (control.saveSize && sizes.has(control.saveSize)))
-      throw new BrowserFailure({ category: "mismatch" })
-    const sample = async () => {
-      const { box, viewport } = await geometry(session, await resolve())
-      expectBox(control, box, viewport, saved)
-      return box
-    }
-    const size = await waitForControl(async () => {
-      const before = await sample()
-      await nextPaint(session, frameTree.frame.id)
-      const { x, y, width, height } = await sample()
-      if (before.x !== x || before.y !== y || before.width !== width || before.height !== height)
-        throw new BrowserFailure({ category: "mismatch" })
-      return { width, height }
-    })
-    if (control.saveSize) sizes.set(control.saveSize, size)
+    await layoutControl(page, session, control, { host })
     return
   } finally {
     await session.detach()
   }
+}
+
+/** Act on a new tab, which owns its whole document, including its web components. */
+export async function tabControl(page: Page, control: TabControl) {
+  const session = await page.context().newCDPSession(page)
+  try {
+    if (control.kind === "drag" || control.kind === "expectBox" || control.kind === "expectUrl")
+      return await layoutControl(page, session, control)
+    await chromeControl(
+      {
+        send: session.send.bind(session),
+        keyboard: page.keyboard,
+        closing: pageTarget(page, session),
+        search: { announcements: true },
+      },
+      control,
+    )
+  } finally {
+    // A page that closed itself has already detached.
+    if (!page.isClosed()) await session.detach()
+  }
+}
+
+async function layoutControl(
+  page: Page,
+  session: CDPSession,
+  control: Extract<PageControl, { kind: "drag" | "expectBox" | "expectUrl" }>,
+  scope?: PageScope,
+) {
+  const resolve = async () => {
+    const target = await findControl(session, control.locator, scope)
+    if (!target) throw new BrowserFailure({ category: "missing" })
+    const visible = await observeControl(
+      session,
+      { kind: "expectVisible", locator: control.locator },
+      target,
+    )
+    if (visible.status !== "ok") throw new BrowserFailure({ category: "hidden" })
+    return target
+  }
+  if (control.kind === "expectUrl") {
+    await waitForControl(async () => {
+      const backendNodeId = await resolve()
+      const { nodes } = await session.send("Accessibility.getPartialAXTree", {
+        backendNodeId,
+        fetchRelatives: false,
+      })
+      const link = nodes.find(
+        (node) =>
+          !node.ignored && node.backendDOMNodeId === backendNodeId && node.role?.value === "link",
+      )
+      if (
+        link?.properties?.find((property) => property.name === "url")?.value.value !== control.url
+      )
+        throw new BrowserFailure({ category: "mismatch" })
+    })
+    return
+  }
+  if (control.kind === "drag") {
+    const target = await waitForControl(resolve)
+    const { box, viewport } = await geometry(session, target)
+    await drag(session, control, target, box, viewport)
+    return
+  }
+  const { frameTree } = await session.send("Page.getFrameTree")
+  const sizes = checkpoints(page, frameTree.frame.loaderId)
+  const saved = control.sameSizeAs ? sizes.get(control.sameSizeAs) : undefined
+  if ((control.sameSizeAs && !saved) || (control.saveSize && sizes.has(control.saveSize)))
+    throw new BrowserFailure({ category: "mismatch" })
+  const sample = async () => {
+    const { box, viewport } = await geometry(session, await resolve())
+    expectBox(control, box, viewport, saved)
+    return box
+  }
+  const size = await waitForControl(async () => {
+    const before = await sample()
+    await nextPaint(session, frameTree.frame.id)
+    const { x, y, width, height } = await sample()
+    if (before.x !== x || before.y !== y || before.width !== width || before.height !== height)
+      throw new BrowserFailure({ category: "mismatch" })
+    return { width, height }
+  })
+  if (control.saveSize) sizes.set(control.saveSize, size)
 }

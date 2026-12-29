@@ -95,6 +95,14 @@ export { navigation, type PageNavigation } from "../chrome/navigation.ts"
 export { type PanelImplementation, Popup, type PopupProps } from "../chrome/panel.ts"
 export { closePopup, openShortcuts, PopupError } from "../chrome/popup.ts"
 export type {
+  DocumentEditor,
+  DocumentOptions,
+  DocumentSession,
+  DocumentState,
+  StorageDocument,
+} from "../chrome/document.ts"
+export type { PreferencesSession, PreferencesState } from "../chrome/preferences.ts"
+export type {
   StorageArea,
   StorageChanges,
   StorageCollectionOptions,

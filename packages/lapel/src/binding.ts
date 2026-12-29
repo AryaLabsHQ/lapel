@@ -74,6 +74,10 @@ export interface Handle<H extends Host, A, Popup = A> {
   }
 }
 
+/** Marks a binding a mounted element may hold. Other effects go through commands, where they can be verified. */
+export const mountable: unique symbol = Symbol("lapel/mountable")
+export type MountHandle<H extends Host, A = unknown> = Handle<H, A> & { readonly [mountable]: true }
+
 export function isHandle(value: object): value is Handle<never, unknown> {
   return acquire in value
 }

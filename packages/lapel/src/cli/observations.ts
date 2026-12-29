@@ -1,5 +1,11 @@
 import { Schema } from "effect"
-import { ControlKind, PageControlKind, PopupControlKind } from "../testing/controls.ts"
+import {
+  ControlKind,
+  PageControlKind,
+  PopupControlKind,
+  TabControlKind,
+} from "../testing/controls.ts"
+import { PageFaultAction } from "../testing/fault-protocol.ts"
 import { BrowserOperation } from "../testing/protocol.ts"
 import type { BrowserSession, StepObservation } from "./browser-driver.ts"
 import { storageExpectation } from "./journey.ts"
@@ -13,6 +19,11 @@ export const Observation = Schema.Struct({
   visual: Schema.optionalKey(VisualReceipt),
   probe: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   changed: Schema.optionalKey(Schema.Boolean),
+  /** Tells one new tab from another within a case. */
+  tab: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  fault: Schema.optionalKey(PageFaultAction),
+  cached: Schema.optionalKey(Schema.Boolean),
+  closed: Schema.optionalKey(Schema.Literal("same-task")),
   resource: Schema.optionalKey(Schema.String),
   caller: Schema.optionalKey(Schema.String),
   reply: Schema.optionalKey(Schema.Literals(["success", "failure"])),
@@ -38,7 +49,8 @@ export function expected(
 ): Exclude<StepObservation, { mode: "blocked" }> | undefined {
   const firefox = target === "firefox"
   if (installed && firefox) return
-  if (op.startsWith("newTab.")) return firefox ? undefined : playwright
+  if (op.startsWith("newTab."))
+    return firefox ? undefined : op === "newTab.fault" ? fixture : playwright
   // A separate CDP capture session can resize a narrow page. The page driver
   // uses the existing Playwright session for the actual capture.
   if (
@@ -108,6 +120,18 @@ export function expected(
     case "storage.expect":
     case "storage.expectFields":
       return firefox ? bidi : playwright
+    case "page.reload":
+    case "page.back":
+    case "page.press":
+    case "page.expectText":
+      return firefox ? undefined : playwright
+    case "popup.fault":
+      return firefox ? undefined : fixture
+    case "popup.expectShortcutSettings":
+      return firefox ? bidi : cdp
+    case "browser.restart":
+    case "browser.restore":
+      return installed || firefox ? undefined : cdp
     case "background.expectRunning":
       return installed ? cdp : firefox ? bidi : playwright
     case "popup.close":
@@ -118,10 +142,18 @@ export function expected(
 
 const pageControl = Schema.is(PageControlKind)
 const popupControl = Schema.is(PopupControlKind)
+const tabControl = Schema.is(TabControlKind)
 const visualReceipt = Schema.is(VisualReceipt)
 
 function validControl({ op, control, overlay, visual, resource, probe, state }: Observation) {
-  if (op === "page.control" ? !pageControl(control) : !popupControl(control) || overlay)
+  if (op !== "page.control" && overlay) return false
+  if (
+    !(op === "page.control"
+      ? pageControl(control)
+      : op === "newTab.control"
+        ? tabControl(control)
+        : popupControl(control))
+  )
     return false
   if (
     resource !== undefined &&
@@ -159,30 +191,64 @@ function validControl({ op, control, overlay, visual, resource, probe, state }: 
   }
 }
 
+// The host numbers a selector and what a passed check read from it. A substring
+// match says too little about the text to number it.
+const readsText = (op: BrowserOperation) =>
+  op === "popup.expectText" || op === "newTab.expectText" || op === "page.expectText"
+const readsPresence = (op: BrowserOperation) =>
+  op === "newTab.expectAttached" || op === "newTab.expectAbsent"
+
+function validReading({ op, probe, state }: Observation) {
+  const count = (value: number | undefined) =>
+    value !== undefined && Number.isSafeInteger(value) && value > 0
+  if (op === "page.expectAttached" || op === "page.expectAbsent")
+    return count(probe) && state === undefined
+  if (probe === undefined && state === undefined) return true
+  if (!readsText(op) && !readsPresence(op)) return false
+  return count(probe) && count(state) && (state ?? 0) <= (readsText(op) ? 256 : 2)
+}
+
+function reportsChange(op: BrowserOperation, installed: boolean) {
+  return (
+    storageExpectation(op) ||
+    op === "popup.expectShortcutSettings" ||
+    op === (installed ? "page.expectAttached" : "clipboard.expectText")
+  )
+}
+
 export function validObservation(
   { target, native }: Pick<BrowserSession, "target" | "native">,
   observation: Observation,
   installed = false,
 ) {
-  const { op, mode, mechanism, probe, caller, changed, reply, control, overlay, state, visual } =
-    observation
+  const { op, mode, mechanism, caller, changed, reply, control, overlay, visual } = observation
+  const { tab, fault, cached, closed } = observation
   if (target === "safari") return false
   if ((op === "page.expectAction") !== (caller !== undefined)) return false
   if ((op === "page.expectAction" || op === "popup.expectAction") !== (reply !== undefined))
     return false
+  if (changed !== undefined && !reportsChange(op, installed)) return false
+  if (op === "popup.expectShortcutSettings" && changed === undefined) return false
+  if (tab !== undefined && !op.startsWith("newTab.")) return false
+  if ((op === "newTab.fault" || op === "popup.fault") !== (fault !== undefined)) return false
+  if ((op === "page.back") !== (cached !== undefined)) return false
   if (
-    changed !== undefined &&
-    (!installed || (op !== "page.expectAttached" && !storageExpectation(op)))
+    closed !== undefined &&
+    (target !== "chrome" ||
+      (op !== "popup.click" &&
+        op !== "newTab.click" &&
+        !(op === "newTab.control" && control === "click")))
   )
     return false
-  const expectedStep = expected(target, op, installed, control)
+  // A click that names its command or closes the popup is real input. Others call click().
+  const real =
+    op === "popup.click" && target === "chrome" && (observation.resource !== undefined || closed)
+  const expectedStep = real ? cdp : expected(target, op, installed, control)
   if (!expectedStep || mode !== expectedStep.mode || mechanism !== expectedStep.mechanism)
     return false
   if (mode === "native" && !native) return false
-  if (op === "popup.control" || op === "page.control") return validControl(observation)
-  if (control !== undefined || overlay !== undefined || state !== undefined || visual !== undefined)
-    return false
-  return op === "page.expectAttached" || op === "page.expectAbsent"
-    ? probe !== undefined && Number.isSafeInteger(probe) && probe > 0
-    : probe === undefined
+  if (op === "popup.control" || op === "page.control" || op === "newTab.control")
+    return validControl(observation)
+  if (control !== undefined || overlay !== undefined || visual !== undefined) return false
+  return validReading(observation)
 }

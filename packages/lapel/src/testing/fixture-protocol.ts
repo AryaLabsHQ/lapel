@@ -14,7 +14,7 @@ export function fixtureUrl(value: string, fragment = false) {
 }
 
 const Route = Schema.String.check(Schema.makeFilter((value) => !!fixtureUrl(value)))
-const Status = Schema.Int.check(
+export const Status = Schema.Int.check(
   Schema.makeFilter(
     (status) =>
       (status >= 200 && status <= 299 && status !== 204 && status !== 205) ||
@@ -50,7 +50,7 @@ export const ServiceRoute = Schema.Union([
 
 const Size = Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(4096))
 const Viewport = Schema.Struct({ width: Size, height: Size })
-const Media = Schema.Struct({
+export const Media = Schema.Struct({
   colorScheme: Schema.optionalKey(Schema.Literals(["light", "dark", "no-preference"])),
   reducedMotion: Schema.optionalKey(Schema.Literals(["reduce", "no-preference"])),
 }).check(Schema.makeFilter((input) => !!input.colorScheme || !!input.reducedMotion))
@@ -67,8 +67,56 @@ export const fixturePageFields = {
   ),
 }
 
-export function isPlainPage(input: { readonly html: string }) {
+export function isPlainPage(input: object) {
   return Object.keys(fixturePageFields).every((key) => !Object.hasOwn(input, key))
+}
+
+const HeaderName = Schema.String.check(
+  Schema.makeFilter(
+    (name) =>
+      /^[a-z0-9!#$%&'*+.^_`|~-]+$/.test(name) &&
+      !["content-type", "content-length", "content-encoding", "transfer-encoding"].includes(name),
+  ),
+)
+const HeaderValue = Schema.String.check(Schema.isPattern(/^[\t\x20-\x7e]*$/))
+/** Any HTTP document. The author's headers are the only policy it carries. */
+export const fixtureBodyFields = {
+  body: Schema.String,
+  contentType: Schema.String.check(
+    Schema.isPattern(
+      /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:\s*;\s*[a-z0-9-]+="?[\w.+-]+"?)*$/i,
+    ),
+  ),
+  headers: Schema.optionalKey(Schema.Record(HeaderName, HeaderValue)),
+  status: Schema.optionalKey(Status),
+  secure: Schema.optionalKey(Schema.Boolean),
+}
+
+/** Response fields shared by both ways of writing a fixture page. */
+export function fixtureDocument(
+  page:
+    | { readonly html: string }
+    | {
+        readonly body: string
+        readonly contentType: string
+        readonly headers?: Readonly<Record<string, string>>
+        readonly status?: number
+      },
+  policy: string,
+) {
+  return "html" in page
+    ? {
+        status: 200,
+        contentType: "text/html",
+        headers: { "content-security-policy": policy },
+        body: page.html,
+      }
+    : {
+        status: page.status ?? 200,
+        contentType: page.contentType,
+        headers: { ...page.headers },
+        body: page.body,
+      }
 }
 
 export const fixtureSteps = [

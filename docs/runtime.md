@@ -215,6 +215,31 @@ Set `area: "sync"` to store the fields in Chrome’s synced storage. Sync has [s
 
 Call the bound `Preferences.remove(["size"])` to delete fields. A versioned value’s `remove()` takes no argument.
 
+### Save a preference before the popup closes
+
+Suppose the popup changes the text size while an overlay pauses the viewer. Writing a whole settings object from the popup could undo the other edit. Bind a session to the record above and send only the key that changed.
+
+```ts
+const Settings = Browser.Storage.preferences(Preferences, {
+  defaults: { paused: false, size: 14 },
+})
+
+const Resize = {
+  uses: { settings: Settings.session },
+  args: { size: Schema.Number },
+  run: ({ settings }, { size }) =>
+    settings.edit({ size }).pipe(
+      Effect.match({ onSuccess: () => Message.Saved(), onFailure: () => Message.SaveFailed() }),
+    ),
+}
+```
+
+Declare `Saved` and `SaveFailed` on your message schema. Keep the command in the default concurrent mode. The edit starts the storage call immediately. Queuing or switching commands can delay that call until after the popup disappears. Use `mode: "queue"` for ordered work when the page stays open until it completes. Reserve `mode: "switch"` for replaceable work such as a preview. Interrupting a task cannot recall a write the browser has accepted.
+
+Bind the same session in a subscription and map `settings.states` to messages with a `Settings.State` field. Render `values`, which includes local edits. For a toggle, update the model in the same step that dispatches the edit. Otherwise a second press can arrive before the subscription reports the first change, and both presses can request the same value. Reconcile with the next session state. Missing keys use their defaults. Check `malformed` for keys that failed to decode. Reading them leaves the stored bytes untouched. Use the separate `Settings.read` binding for a single snapshot, for example in an overlay's `prepare`.
+
+If `unsaved` has keys, keep the edits visible. A failed write can identify a limit in `failure?.limit`. For `WriteRate`, let the user retry later. For `ItemSize`, `ItemCount` or `Space`, reduce the data first. Offer an explicit `settings.retry()` command. The session protects keys changed elsewhere since the failed write. For text that needs to survive a closed page, use a [recoverable document](new-tab.md#recover-an-unfinished-edit).
+
 ### Store values under keys chosen at run time
 
 Use a collection for one value per page, document or other ID. The prefix separates its keys from the rest of the area.

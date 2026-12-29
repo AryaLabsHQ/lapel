@@ -12,8 +12,9 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
-import framework from "../../package.json" with { type: "json" }
 import type { Inspection, VerificationPlan } from "./change-select.ts"
+import { ensureEnvironment } from "./offline/environment.ts"
+import { command, type EnvironmentTarget, localDocker, runImage } from "./offline/images.ts"
 import { stagePrevious, stageProject } from "./offline/inputs.ts"
 import { Diagnostic } from "./protocol.ts"
 import { runAdapter } from "./runner-adapter.ts"
@@ -28,36 +29,6 @@ export interface OfflineOptions {
   readonly captureFailures?: boolean
 }
 
-async function command(args: string[], signal?: AbortSignal, timeout = 30_000) {
-  signal?.throwIfAborted()
-  const { PATH, HOME, DOCKER_CONFIG, DOCKER_CONTEXT, DOCKER_HOST } = process.env
-  const inspect = args[1] === "context"
-  const proc = Bun.spawn(args, {
-    cwd: "/",
-    env: { PATH, HOME, DOCKER_CONFIG, ...(inspect && { DOCKER_CONTEXT, DOCKER_HOST }) },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-    timeout,
-    killSignal: "SIGKILL",
-    ...(signal && { signal }),
-  })
-  const [code, output] = await Promise.all([proc.exited, new Response(proc.stdout).text()])
-  assert(code === 0 && !proc.signalCode)
-  return output.trim()
-}
-
-async function localDocker(signal?: AbortSignal) {
-  const bin = Bun.which("docker")
-  assert(bin)
-  const socket = await command(
-    [bin, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
-    signal,
-  )
-  assert(/^unix:\/\/\/[^\r\n]+$/.test(socket))
-  return [bin, "--host", socket]
-}
-
 const errors = {
   docker: [
     "A local Docker engine is unavailable.",
@@ -69,7 +40,7 @@ const errors = {
   ],
   image: [
     "Docker could not prepare the browser and frozen dependencies.",
-    "Check network access for the initial image build, the Bun version, Playwright and bun install --frozen-lockfile --ignore-scripts.",
+    "Check network access for the initial image build, the Bun version, Playwright or the pinned Firefox download and bun install --frozen-lockfile --ignore-scripts.",
   ],
   job: [
     "Could not prepare the disposable browser container.",
@@ -85,12 +56,12 @@ const errors = {
   ],
 } as const
 
-function failure(field: keyof typeof errors) {
+function failure(field: keyof typeof errors, target: EnvironmentTarget = "chrome") {
   const [message, next] = errors[field]
   return new Diagnostic({
     code: field === "docker" ? "VerifyRunnerUnavailable" : "VerifyOffline",
-    phase: "chrome",
-    target: "chrome",
+    phase: target,
+    target,
     field,
     message,
     next,
@@ -130,14 +101,14 @@ export function checkDestination(entry: string, destination: string, baselines?:
   return output
 }
 
-async function removeJob(local: string[], id: string) {
+async function removeJob(local: string[], id: string, target: EnvironmentTarget) {
   assert(/^[a-f0-9]{64}$/.test(id))
   await command([...local, "rm", "--force", id], undefined, 10_000).catch(() => {
-    throw failure("cleanup")
+    throw failure("cleanup", target)
   })
 }
 
-async function createJob(local: string[], args: string[]) {
+async function createJob(local: string[], args: string[], target: EnvironmentTarget) {
   const name = `lapel-offline-${crypto.randomUUID()}`
   const owner = crypto.randomUUID()
   try {
@@ -170,13 +141,13 @@ async function createJob(local: string[], args: string[]) {
       undefined,
       5_000,
     ).catch(() => {
-      throw failure("cleanup")
+      throw failure("cleanup", target)
     })
     if (match) {
       const [id] = match.split(" ")
       if (!id || !/^[a-f0-9]{64}$/.test(id) || match !== `${id} ${name} ${owner}`)
-        throw failure("cleanup")
-      await removeJob(local, id)
+        throw failure("cleanup", target)
+      await removeJob(local, id, target)
     }
     throw error
   }
@@ -221,7 +192,10 @@ export async function runOffline(
   artifactSha256: string,
   signal?: AbortSignal,
   dependencyDigest?: string,
+  onImageLeft?: () => void,
 ) {
+  const { target } = catalog
+  assert(target !== "safari")
   using scratch = mkdtempDisposableSync(join(tmpdir(), "lapel-offline-"))
   let field: keyof typeof errors = "project"
   try {
@@ -244,27 +218,19 @@ export async function runOffline(
     field = "docker"
     const docker = await localDocker(signal)
     field = "image"
-    const image = await command(
-      [
-        ...docker,
-        "build",
-        "--builder",
-        "default",
-        "--quiet",
-        "--file",
-        join(import.meta.dir, "offline/Dockerfile"),
-        "--build-arg",
-        `BUN_VERSION=${Bun.version}`,
-        "--build-arg",
-        `PLAYWRIGHT_VERSION=${framework.dependencies.playwright}`,
-        "--build-arg",
-        `PROJECT=${filter}`,
-        build,
-      ],
+    const environment = await ensureEnvironment(docker, target, signal)
+    // The project layer lasts as long as this run.
+    await using image = await runImage(
+      docker,
+      { ...environment, kind: "project" },
+      {
+        file: join(import.meta.dir, "offline/project.Dockerfile"),
+        context: build,
+        args: { ENVIRONMENT: environment.name, PROJECT: filter },
+      },
       signal,
-      600_000,
+      onImageLeft,
     )
-    assert(/^sha256:[a-f0-9]{64}$/.test(image))
     checkInputs()
     field = "job"
     // Avoid injecting the user's configured proxy variables into the job.
@@ -272,35 +238,41 @@ export async function runOffline(
     signal?.throwIfAborted()
     // Do not interrupt create between the engine accepting the request and
     // receiving the immutable container ID needed for the finally block.
-    const id = await createJob(local, [
-      "--init",
-      "-i",
-      "--network",
-      "none",
-      "--cap-drop",
-      "ALL",
-      "--security-opt",
-      "no-new-privileges",
-      "--shm-size",
-      "1g",
-      "-e",
-      "LAPEL_TEST_NO_SANDBOX=1",
-      ...(previous ? ["-e", "LAPEL_PREVIOUS_ZIP=/tmp/lapel-previous"] : []),
-      ...(baselines ? ["-e", "LAPEL_BASELINES=/tmp/lapel-baselines"] : []),
-      ...(artifacts ? ["-e", "LAPEL_ARTIFACTS=/tmp/lapel-artifacts"] : []),
-      ...(artifacts && options.captureFailures ? ["-e", "LAPEL_CAPTURE_FAILURES=1"] : []),
-      "-w",
-      join("/project", project),
-      image,
-      "timeout",
-      "--kill-after=3s",
-      "165s",
-      "sh",
-      "-ec",
-      worker,
-      "lapel",
-      basename(entry),
-    ])
+    const id = await createJob(
+      local,
+      [
+        "--init",
+        "-i",
+        "--network",
+        "none",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--shm-size",
+        "1g",
+        "-e",
+        "LAPEL_TEST_NO_SANDBOX=1",
+        // Firefox grants native input only inside a container without a network.
+        ...(target === "firefox" ? ["-e", "LAPEL_FIREFOX_NATIVE=1"] : []),
+        ...(previous ? ["-e", "LAPEL_PREVIOUS_ZIP=/tmp/lapel-previous"] : []),
+        ...(baselines ? ["-e", "LAPEL_BASELINES=/tmp/lapel-baselines"] : []),
+        ...(artifacts ? ["-e", "LAPEL_ARTIFACTS=/tmp/lapel-artifacts"] : []),
+        ...(artifacts && options.captureFailures ? ["-e", "LAPEL_CAPTURE_FAILURES=1"] : []),
+        "-w",
+        join("/project", project),
+        image.id,
+        "timeout",
+        "--kill-after=3s",
+        "165s",
+        "sh",
+        "-ec",
+        worker,
+        "lapel",
+        basename(entry),
+      ],
+      target,
+    )
     try {
       await command([...local, "cp", `${input}/.`, `${id}:/project/`], signal)
       if (previous) await command([...local, "cp", previous, `${id}:/tmp/lapel-previous`], signal)
@@ -326,10 +298,10 @@ export async function runOffline(
       }
       return result
     } finally {
-      await removeJob(local, id)
+      await removeJob(local, id, target)
     }
   } catch (error) {
     if (error instanceof Diagnostic) throw offlineDiagnostic(error)
-    throw failure(field)
+    throw failure(field, target)
   }
 }

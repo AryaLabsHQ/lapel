@@ -55,15 +55,15 @@ async function observe<A>(
   }
 }
 
-async function manifest(root: string, upgrade: boolean) {
+async function manifest(root: string) {
   const data = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"))
   if (data?.manifest_version !== 3 || typeof data.version !== "string")
     throw new Error("Expected a Manifest V3 extension")
   const version: string = data.version
   const file = data.background?.service_worker
-  if (!upgrade && data.background === undefined) return { version }
+  if (data.background === undefined) return { version }
   if (typeof file !== "string" || !file.split("/").every((part) => /^[\w@+-][\w@+.-]*$/.test(part)))
-    throw new Error("An installed upgrade requires a service worker in both packages")
+    throw new Error("Expected a service worker file in the package")
   return { version, worker: { file, hash: digest(await readFile(join(root, file))) } }
 }
 
@@ -125,12 +125,12 @@ export async function installedPackage(
     const previous = installation.previous
     const candidate = previous ? join(scratch.path, "current") : root
     await cp(unpacked, candidate, { recursive: true })
-    const current = await manifest(candidate, !!previous)
+    const current = await manifest(candidate)
     if (previous)
       await extractPrevious(root, previous.sha256).catch(() => {
         throw new Diagnostic(installationIssue("LAPEL_PREVIOUS_ZIP"))
       })
-    const first = previous ? await manifest(root, true) : current
+    const first = previous ? await manifest(root) : current
 
     const cdp = await browser.newBrowserCDPSession()
     resources.defer(async () => {
@@ -189,17 +189,17 @@ export async function installedPackage(
       const { id } = await cdp.send("Extensions.loadUnpacked", { path: root })
       if (expectedId !== undefined && expectedId !== id) throw new Error("Extension ID changed")
       await enabled(cdp, root, id, pkg.version)
+      // An old target can remain visible while Chrome retires its registration.
+      // Prove retirement before checking that only the replacement is live.
+      if (active) {
+        const old = active.versionId
+        await observe(lifecycle, () => {
+          const prior = versions.get(old)
+          return prior?.status === "redundant" && prior.runningStatus === "stopped"
+        })
+      }
       if (pkg.worker) {
         const url = `chrome-extension://${id}/${pkg.worker.file}`
-        // An old target can remain visible while Chrome retires its registration.
-        // Prove retirement before checking that only the replacement is live.
-        if (active) {
-          const old = active.versionId
-          await observe(lifecycle, () => {
-            const prior = versions.get(old)
-            return prior?.status === "redundant" && prior.runningStatus === "stopped"
-          })
-        }
         const worker = await observe(lifecycle, () =>
           [...versions.values()].find(
             (v) =>
@@ -225,6 +225,12 @@ export async function installedPackage(
         active = worker
         cold = undefined
         if (pkg === current) await prepare(worker.targetId, id)
+      } else {
+        if ((await targets(id)).length) throw new Error("Expected no extension worker")
+        if (active && cold !== "stopped")
+          throw new Error("Previous worker restarted during replacement")
+        active = undefined
+        cold = undefined
       }
       return id
     }
@@ -264,7 +270,7 @@ export async function installedPackage(
       },
       async upgrade() {
         if (!prior) throw new Error("No previous extension to upgrade")
-        await stop()
+        if (active) await stop()
         // Preserve the unpacked path and profile while replacing every entry.
         // Explicitly load again even when Chrome sees the same manifest version.
         await rename(root, join(scratch.path, "retired"))

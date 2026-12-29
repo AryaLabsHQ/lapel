@@ -6,6 +6,9 @@ interface RuntimeEvents {
   error?(origin: string, error: BrowserError, time: number): void
 }
 
+/** An extension page logs this when the driver closes it. Nothing it raises later is reported. */
+export const closingMark = `lapel/closing/${crypto.randomUUID()}`
+
 // Toolbar bubbles are "other" targets and do not appear in Playwright's page
 // list. Read buffered startup events over the private CDP pipe. Attribute them
 // by execution world, never by a forgeable sourceURL or a stack frame.
@@ -41,6 +44,10 @@ export async function observeChromeRuntime(context: BrowserContext, events: Runt
       case "Runtime.exceptionThrown":
       case "Runtime.consoleAPICalled": {
         const exception = method === "Runtime.exceptionThrown"
+        if (!exception && params.args[0]?.value === closingMark) {
+          targets.delete(sessionId)
+          return
+        }
         const origin = worlds.get(
           exception ? params.exceptionDetails.executionContextId : params.executionContextId,
         )

@@ -42,13 +42,30 @@ export const claimKeys = (
     }),
   )
 
+export type StorageLimit = "Space" | "ItemSize" | "ItemCount" | "WriteRate"
+
+/** The limit a browser's own message describes, if it's one we know. */
+export function storageLimit(error: unknown): StorageLimit | undefined {
+  const text = error instanceof Error ? error.message : ""
+  // Chrome names its constants, QUOTA_BYTES in older versions and Resource::kQuotaBytes in newer
+  // ones. Firefox reports every sync limit with the same words, so only its local one is known.
+  const bytes = /\b(?:kQuotaBytes|QUOTA_BYTES)(PerItem|_PER_ITEM)? quota exceeded/.exec(text)
+  if (bytes) return bytes[1] ? "ItemSize" : "Space"
+  if (/\b(?:kMaxItems|MAX_ITEMS) quota exceeded/.test(text)) return "ItemCount"
+  if (/\bexceeds the MAX_WRITE_OPERATIONS_PER_(?:MINUTE|HOUR) quota/.test(text)) return "WriteRate"
+  if (/^QuotaExceededError: storage\.local /.test(text)) return "Space"
+}
+
 /** Browser calls for one area. The caller names the failure without the browser's own text. */
 export function storageArea<E>(
   area: StorageArea,
-  failure: (reason: "ReadFailed" | "WriteFailed") => E,
+  failure: (reason: "ReadFailed" | "WriteFailed", limit?: StorageLimit) => E,
 ) {
   const write = (run: () => Promise<void>) =>
-    Effect.tryPromise({ try: run, catch: () => failure("WriteFailed") })
+    Effect.tryPromise({
+      try: run,
+      catch: (error) => failure("WriteFailed", storageLimit(error)),
+    })
   return {
     get: (keys: string | string[] | null) =>
       Effect.tryPromise({

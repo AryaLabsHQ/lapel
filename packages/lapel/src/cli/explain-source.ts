@@ -195,7 +195,11 @@ export function explainSources({ root, owners, locations }: Index) {
     commands: object,
     name: string,
     file: string | undefined,
-    { query, subscription }: { readonly query?: object; readonly subscription?: true },
+    {
+      query,
+      subscription,
+      service,
+    }: { readonly query?: object; readonly subscription?: true; readonly service?: true },
   ) {
     const table = exported(commands)
     const source = read(table?.file)
@@ -203,7 +207,9 @@ export function explainSources({ root, owners, locations }: Index) {
     const spec =
       call && call.type === "CallExpression"
         ? property(
-            subscription ? value(call.arguments[2], "subscriptions") : call.arguments[1],
+            subscription || service
+              ? value(call.arguments[2], subscription ? "subscriptions" : "services")
+              : call.arguments[1],
             name,
           )
         : undefined
@@ -214,7 +220,7 @@ export function explainSources({ root, owners, locations }: Index) {
         : table
     const handlers: Site[] = []
     const entry = read(file)
-    if (entry && table && !query) {
+    if (entry && table && !query && !service) {
       const component = value(entryOptions(entry), "component")
       const ref = lookup(entry, member(component))
       const view = ref ? initial(ref.node) : component

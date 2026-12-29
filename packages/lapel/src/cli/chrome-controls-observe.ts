@@ -249,6 +249,8 @@ function inspect(this: Element, control: Control, point: Point | null, other?: E
     }
     case "fill":
     case "type":
+      if (this instanceof HTMLElement && this.isContentEditable)
+        return disabled ? { status: "disabled" } : test(true)
       if (
         !(this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) ||
         (this instanceof HTMLInputElement &&
