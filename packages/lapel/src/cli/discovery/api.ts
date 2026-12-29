@@ -1043,6 +1043,49 @@ describe(
 
 describe(
   "@lapeljs/core/testing",
+  "Test.Benchmark.make",
+  ["test"],
+  [],
+  "Default-export startup scenarios from lapel.benchmarks.ts and run bun lapel benchmark --json. Chrome opens the production build in disposable profiles. Limit an increase over --compare with regression, in percent.",
+  'Test.Benchmark.make({ scenarios: [Test.Benchmark.newTab("Notes", NewTab, { ready: [{ selector: "textarea", editable: true, focused: true }] })], regression: { warm: 20, startup: 5 } })',
+  ["Test.Benchmark.newTab", "Test.Benchmark.popup", "Test.Benchmark.content"],
+  [
+    "Scenario names are unique and follow resource ID rules. Times depend on the machine, so use startup size budgets in CI and compare builds for time.",
+  ],
+)
+describe(
+  "@lapeljs/core/testing",
+  "Test.Benchmark.newTab",
+  ["test"],
+  [],
+  "Measure from the new tab's navigation until every ready condition holds at once. Raw storage values replace what is stored before each open.",
+  'Test.Benchmark.newTab("LongNote", NewTab, { storage: { local: { note: "Draft" } }, milestones: { shell: [{ selector: "main" }] }, ready: [{ selector: "textarea", editable: true, focused: true }], budget: { startup: { gzip: 250_000 } } })',
+  ["Test.Benchmark.make", "Chrome.NewTab"],
+  ["State checks look at the first match. Use atLeast to require a number of matches."],
+)
+describe(
+  "@lapeljs/core/testing",
+  "Test.Benchmark.popup",
+  ["test"],
+  [],
+  "Open the toolbar popup over a fixture page and measure until someone can use it. The toolbar click itself is outside the measurement.",
+  'Test.Benchmark.popup("CopyPage", Panel, { page: { html: "<h1>Notes</h1>" }, ready: [{ selector: "button", enabled: true }] })',
+  ["Test.Benchmark.make", "Browser.Popup"],
+  ["An attached button can still be disabled. Check enabled: true."],
+)
+describe(
+  "@lapeljs/core/testing",
+  "Test.Benchmark.content",
+  ["test"],
+  [],
+  "Open a fixture page that an automatic content script or overlay matches. Name an overlay's host element in within to look inside its shadow root, open or closed.",
+  'Test.Benchmark.content("Reader", Reader, { page: { url: "https://example.test/article", html: "<h1>Notes</h1>" }, ready: [{ selector: "nav", within: "reader-panel" }] })',
+  ["Test.Benchmark.make", "Chrome.ContentScript", "Chrome.Overlay"],
+  ["The page needs a url that the script's matches accept. No request leaves the browser."],
+)
+
+describe(
+  "@lapeljs/core/testing",
   "Test.expectChecked",
   ["test"],
   [],
@@ -1347,6 +1390,7 @@ export function api(symbol?: string) {
   const canonical = symbol
     .replace(/^Chrome(Test)?\./, "Browser$1.")
     .replace(/^Fixture\./, "Test.Fixture.")
+    .replace(/^Benchmark\./, "Test.Benchmark.")
     .replace(/^Storage\./, "Browser.Storage.")
   const selected =
     catalog.find((item) => item.symbol === symbol) ??

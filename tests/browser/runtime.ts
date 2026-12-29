@@ -5,6 +5,7 @@ import {
   keys,
   launchExtension,
   openToolbarPopup,
+  popupLoaded,
   waitFor,
 } from "./runtime-chrome.ts"
 
@@ -33,6 +34,7 @@ assert.ok(tabId)
 
 // Only the toolbar interaction grants activeTab. The popup reads via the content action.
 await openToolbarPopup()
+await popupLoaded(context, "Runtime")
 await waitFor("popup migration", () =>
   worker.evaluate(
     async () =>

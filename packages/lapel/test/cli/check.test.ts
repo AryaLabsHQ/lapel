@@ -69,6 +69,12 @@ test("reports edits, affected callers and registered tests from the last good ch
     changed: [],
     affected: { ids: [], tests: [], permissions: [] },
   })
+  // Benchmarks never enter a build and select no tests.
+  writeFileSync(join(temp.path, "lapel.benchmarks.ts"), 'throw Error("PRIVATE")')
+  expect(check()).toMatchObject({
+    changed: ["lapel.benchmarks.ts"],
+    affected: { ids: [], tests: [], permissions: [] },
+  })
   appendFileSync(join(temp.path, "page.ts"), '\nconsole.log("PRIVATE")\n')
   const edited = check()
   expect(edited.changed).toEqual(["page.ts"])

@@ -23,6 +23,7 @@ const chapters = {
     "diagnostics",
     "browser-errors",
     "trace",
+    "benchmark",
   ],
   Verify: ["verification", "offline", "safari-verification", "releases"],
 }
