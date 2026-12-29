@@ -1,10 +1,22 @@
 core:changelogs:
-  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: minor\n---\n\n### Keep edits when a popup or tab closes\n\nUse `Browser.Storage.preferences` to save individual settings and follow changes from other pages. A refused write keeps the edit visible for retry and can identify a storage limit. Use `Browser.Storage.document` for a local note that needs recovery after closing a tab. When two tabs edit the same note, the application can offer both versions and let the user resolve the conflict.\n\n### Verify what happened after an interaction\n\nName the command behind a click and check its result. Use `lapel verify --strict` to catch missing evidence. Test a refused write, a closed tab or a browser restart in Chrome. Mount an overlay in a local fixture or give a browser scenario a JSON response.\n\n### Run browser checks offline\n\nRun `lapel verify --offline --target firefox` to exercise Firefox in Docker. Use `lapel browsers list` to inspect Lapel images and `lapel browsers prune` to preview cleanup. Run `lapel verify --local` for the checks available on your machine.\n\n### Inspect permissions and package size\n\nDeclare Chrome permissions without adding a background worker. Use `lapel size` to find large inputs in an extension bundle. ZIP filenames now include the manifest version before the hash. Scripts that match the old filename should read `path` from `lapel zip --json`.\n"
-    filename: 2026-12-29-7dfc93.md
+  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: minor\n---\n\n### Start reading storage before the page mounts\n\nDeclare the storage a popup or new tab needs at startup. Lapel can begin preparing it while the page loads and reuse the result when the app opens the resource. Documents still go through validation and recovery before editing begins.\n"
+    filename: 2026-12-30-c41f7a.md
+    v: 0.0.0
+  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: minor\n---\n\n### Measure extension startup in Chromium\n\nUse `lapel benchmark` to measure how long a page takes to become usable. Choose a readiness check that reflects what someone can do, then compare repeated runs and set a budget for regressions.\n"
+    filename: 2026-12-30-startup-benchmarks.md
+    v: 0.0.0
+  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: minor\n---\n\n### Choose when a content script starts\n\nRun a small check before starting the full script. An extension can skip pages it cannot handle or wait for the first shortcut before starting its interface.\n"
+    filename: 2026-12-30-a4c7e1.md
+    v: 0.0.0
+  - content: "---\npackages:\n  npm:@lapeljs/core:\n    type: minor\n---\n\n### Move work off the startup path\n\nLoad a feature when someone opens it, or send expensive computation to a dedicated worker. Lapel packages the local modules with your extension and checks worker requests and replies against their schemas.\n"
+    filename: 2026-12-30-b41f6e.md
     v: 0.0.0
 core:packages:
   - changelogIds:
-      - 2026-12-29-7dfc93.md
+      - 2026-12-30-c41f7a.md
+      - 2026-12-30-startup-benchmarks.md
+      - 2026-12-30-a4c7e1.md
+      - 2026-12-30-b41f6e.md
     id: npm:@lapeljs/core
     updated: true
 npm:packages:
