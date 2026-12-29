@@ -2,6 +2,28 @@
 
 An [installed Chrome scenario](installed.md) can reuse a setup across cases while each run gets its own profile, storage and HTTP responses. Start with synthetic data. Keep credentials, real account records and private URLs out of fixtures, screenshots and case names.
 
+## Check whether an overlay mounts
+
+For a fast check in a DOM test environment, use `import * as BrowserTest from "@lapeljs/core/browser/testing"`. Pass the overlay entry's default export and the bindings needed by its preparation and UI. Use synthetic page text and the same records the overlay declares.
+
+```ts
+const viewer = yield* BrowserTest.overlay(Viewer, {
+  bindings: [
+    BrowserTest.document(document),
+    BrowserTest.storageRecord(Settings, { raw: { showSizes: true } }),
+    BrowserTest.storageCollection(Expansion, { raw: {} }),
+  ],
+})
+const mounted = yield* viewer.mounted
+if (mounted) {
+  yield* viewer.storage.changeRecord(Settings, { showSizes: false })
+}
+yield* viewer.unmount
+const remaining = yield* viewer.active
+```
+
+Check `mounted` before interacting. A page that the overlay declines should keep its original contents. For a matching page, check the visible change through `viewer.play` and assert that `remaining.subscriptions` is zero after unmount. For browser response handling, use a [real page scenario](browser-tests.md#test-an-edit-at-the-end-of-a-page).
+
 ## Start a case
 
 For the [reading guide](chrome.md), save this as `routes.ts` and add `routes` to the default array in `lapel.tests.ts`. Run [offline verification](offline.md) from the extension directory.

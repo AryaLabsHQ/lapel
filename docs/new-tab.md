@@ -156,6 +156,39 @@ Changing the theme in one tab updates the others through [the change stream](run
 
 If you already own a renderer, use `NewTab.mount((root) => setup)` as you would for a popup.
 
+## Recover an unfinished edit
+
+The simple example above writes each change directly. For an editor where a user can type and immediately close the tab, keep a recovery copy as well. A document uses one field of a local record. The saved value retains its original key and format.
+
+```ts
+export const Draft = Browser.Storage.document(Note, "note")
+```
+
+Bind `Draft.session` as `draft` in the page's subscription and commands. Open it once for the lifetime of the page. The merge function below keeps both versions of a plain text note if a closed tab left an edit based on an older value.
+
+```ts
+const updates = draft.open({
+  initial: "",
+  merge: (saved, recovered) => [saved, recovered].join("\n\n"),
+})
+```
+
+Map the stream to messages carrying `Draft.State`. Handle an opening error before enabling the editor. Saving an empty note after a read failure could overwrite the user's work.
+
+Call `draft.edit(text)` on each input. In a synchronous editor callback, use `Effect.runSync(draft.edit(text))` before returning. Lapel writes a recovery copy to extension-page local storage, then saves to extension storage after a pause. If `recoverable` is false, the latest edit did not fit. Keep the page open until the save succeeds. A failed save leaves the text available for `draft.retry()`.
+
+Each save takes a lock and checks the value the edit started from. A clean tab follows external edits. A tab with its own edits can enter `Conflict`. Show `content` next to `theirs` and let the user decide.
+
+```ts
+yield* draft.resolve("mine")
+```
+
+Use `"theirs"` to accept the other tab or pass a function such as `(mine, theirs) => [theirs, mine].join("\n\n")` to combine them. For a rich text editor, give the editor host a stable key. Mount the editor once and destroy it when the component scope closes. Keep the selection and undo history in that instance. Changing a status message from “Saving” to “Saved” should leave the editor mounted.
+
+Bind `draft.attach({ replace })` in the editor's scope. Apply replacements without reporting a fresh edit. Honor the replacement's `undoable` flag so the user can undo a conflict decision without undoing a live update from a different tab.
+
+Use this API in an extension page. On an ordinary web page, local storage belongs to the site.
+
 ## Call a worker
 
 An extension with a [Chrome worker](chrome.md) can list the new tab in an action’s `from` array. The worker accepts the request only from the new tab page of the same extension. A new tab has no active-tab grant, so it cannot bind actions of an on-demand content script or `Browser.closePopup`.

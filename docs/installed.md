@@ -1,6 +1,8 @@
 # Test a Chrome upgrade offline
 
-Use `BrowserTest.scenario` with `installation` to check that stored data survives an upgrade and the worker wakes after a page opens. The driver replaces the unpacked files at the same path in a disposable Chrome profile. It checks the extension ID and the running worker’s entry file even when both packages have the same version.
+Use `BrowserTest.scenario` with `installation` to check that stored data survives an upgrade. The driver replaces the unpacked files at the same path in a disposable Chrome profile and checks the extension ID. For extensions with a worker, it also checks the worker entry file. The packages can share a version number.
+
+For a page without a worker, seed the earlier package's keys, upgrade, then open the page and check what the user sees. Leave out the background binding and worker wake steps in the example below.
 
 Review added permissions, host patterns and content script matches separately. Loading an unpacked build can grant new access without a prompt. The test cannot tell you whether users will need to accept new permissions, or verify Chrome Web Store delivery and update timing.
 

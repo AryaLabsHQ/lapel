@@ -80,6 +80,33 @@ If a driver cannot perform a requested operation, the scenario reports `blocked`
 
 A system clipboard check establishes the final value. Use a separate [toolbar fixture](agent.md#register-tests) to count write attempts. The fixture intercepts the clipboard writer even when the browser opens a real popup.
 
+## Test an edit at the end of a page
+
+A test that waits for the saved indicator before closing a tab misses a common failure. Make closing or leaving the page the next step after the edit. Reopen the page and check the actual contents.
+
+```ts
+const tab = yield* newTab.open(NewTab)
+yield* tab.locator(".ProseMirror").type("Plan")
+yield* tab.close()
+const reopened = yield* newTab.open(NewTab)
+yield* reopened.expectText(".ProseMirror", "Plan")
+```
+
+For a second case, keep two tabs open and edit the same document. Check the conflict controls, choose a resolution, then press `Mod+z` in the editor and verify the restored content. To exercise a browser restart, declare `BrowserTest.Browser` in `uses` and call `yield* browser.restart()`. Reopen the page with a fresh handle.
+
+In Chrome, test a refused write separately. After opening the popup, install the refusal before the click. Verify the failure reached the page, check the visible error, then lift the refusal and exercise the user's retry.
+
+```ts
+const refusal = yield* popup.refuseWrites({ area: "sync", limit: "WriteRate" })
+yield* popup.click("#dark")
+yield* refusal.expectInjected()
+yield* popup.expectText("[role=alert]", "Try again later")
+yield* refusal.recover()
+yield* popup.click("#retry")
+```
+
+Use `page.open({ body: '{"ok":true}', contentType: "application/json" })` to test an overlay on an HTTP response. Try a second case with a body the viewer declines. Assert that the original text remains readable.
+
 ## Keep native input isolated
 
 For Chrome on Linux install Playwright's Chromium binary and runtime libraries plus `xvfb`, `xauth`, `xdotool` and `xclip`. The driver creates the display. Setting an environment variable or pointing it at an existing desktop cannot grant native input. If a display is unavailable, a case that needs one reports `blocked`. Run `bun run test:native` from this repository for the container route.

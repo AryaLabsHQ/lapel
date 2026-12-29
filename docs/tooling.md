@@ -189,7 +189,9 @@ await Effect.runPromise(
 
 Choose an output directory outside `public/`, including when a symbolic link points into it. Otherwise subsequent builds could copy earlier bundles and ZIPs as assets. Lapel replaces an intact generated directory on successful builds, removing stale files. The hidden `.lapel` file records the generated paths and hashes. If you add or edit output files, move your work aside or choose a fresh `--outdir` before rebuilding.
 
-Zip builds again, verifies the inventory and writes a sibling file such as `dist-6bc294f9b1fb.zip`. The suffix comes from the archive bytes. The manifest is at the root, and the inventory stays out. Identical inputs with the same toolchain produce the same archive. A changed build gets its own filename. To try the Chrome build, extract its archive to an empty folder and load it unpacked in Chrome.
+Run `bun lapel size --json` to see which scripts account for the download. Compare the raw and gzip sizes, then check the largest inputs for a dependency that reached an unexpected entry, such as a rich text editor in a popup. Use `--target firefox` for the Firefox build.
+
+Zip builds again, verifies the inventory and writes a sibling file such as `dist-1.0.0-6bc294f9b1fb.zip`. The name includes the manifest version and a hash of the archive bytes. The manifest is at the root, and the inventory stays out. Identical inputs with the same toolchain produce the same archive. A changed build gets its own filename. To try the Chrome build, extract its archive to an empty folder and load it unpacked in Chrome.
 
 For a release script, add `--json` to `build` or `zip`. Each prints one object to stdout.
 
@@ -202,10 +204,14 @@ For a release script, add `--json` to `build` or `zip`. Each prints one object t
   "name": "Page Outline",
   "version": "1.0.0",
   "outdir": "/work/page-outline/dist",
-  "path": "/work/page-outline/dist-6bc294f9b1fb.zip",
+  "path": "/work/page-outline/dist-1.0.0-6bc294f9b1fb.zip",
   "bytes": 48213,
   "sha256": "6bc294f9b1fb…"
 }
 ```
 
-`build` omits the last three fields. A failure exits nonzero with `ok: false`, a `code` and a `next` step. Older ZIPs stay beside the new one, so pass `path` to your upload step instead of a glob.
+`build` omits the last three fields. A failure exits nonzero with `ok: false`, a `code` and a `next` step. Older ZIPs stay beside the new one. If a script searches for `dist-<hash>.zip`, switch it to the returned path before upgrading to 0.6.
+
+```sh
+bun lapel zip --json | jq -er '.path'
+```

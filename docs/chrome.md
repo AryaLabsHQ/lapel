@@ -71,6 +71,18 @@ export default Extension.make(
 
 One explicit worker shares the service worker with Lapel’s shortcut and menu listeners. Default-export each entry’s implementation. Bun imports the entries during planning, so keep browser access inside Effects.
 
+### Declare a permission without a worker
+
+If a page needs a Chrome permission outside Lapel's bindings, include a permission resource in the extension declaration. This example grants access to the active tab after a user gesture.
+
+```ts
+const Access = Chrome.Permissions("Access", {
+  permissions: { activeTab: "Read the current tab when the user clicks the action" },
+})
+```
+
+Include `Access` alongside the page. Check the generated manifest with `bun lapel inspect --json`. If a binding already requests the permission, let the binding supply it.
+
 ## Register listeners before the first event
 
 ```ts worker.ts
