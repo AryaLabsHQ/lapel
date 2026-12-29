@@ -1,8 +1,10 @@
 import { type Duration, Effect, Schema, type Scope, Stream } from "effect"
 import * as Binding from "../binding.ts"
+import { dropReads } from "../browser/prepared.ts"
 import { make, PlanError, Registry } from "../resource.ts"
 import { type DocumentPage, documentPage } from "./document-page.ts"
 import { absent, documentId } from "./page-sessions.ts"
+import { type Preparable, preparable } from "./preparation.ts"
 import { browserRecovery, type Recovery } from "./recovery.ts"
 import {
   recordCodec,
@@ -101,7 +103,7 @@ export interface StorageDocument<A> {
   /** Use it in a component's model and messages. */
   readonly State: Schema.Codec<DocumentState<A>, unknown>
   /** For commands and subscriptions, shared by all of them on one page. */
-  readonly session: Binding.Handle<PageHost, DocumentSession<A>>
+  readonly session: Binding.Handle<PageHost, DocumentSession<A>> & Preparable<PageHost>
   /** For the mount that owns the editor, through the command table's `services`. */
   readonly editor: Binding.MountHandle<PageHost, DocumentEditor<A>>
   readonly [pageOf]: {
@@ -152,7 +154,7 @@ function bindDocument<F extends StorageFields, K extends keyof F & string>(
     id: documentId(id),
     owner,
     hosts: pageHosts,
-    get: browserRecovery,
+    get: () => browserRecovery(documentId(id)),
   }))
   const { read, write, changes } = store
   const uses = { read, write, changes, recovery }
@@ -170,7 +172,11 @@ function bindDocument<F extends StorageFields, K extends keyof F & string>(
       decode: (value) =>
         Effect.map(decodeChanges(new Map([[field, { value }]])), (items) => items[field]),
       read: Effect.map(
-        Effect.suspend(() => read()),
+        Effect.suspend(() => {
+          // A decision to write needs what's stored now, under the lock.
+          dropReads(store.area, store.keys)
+          return read()
+        }),
         (items) => items[field],
       ),
       write: (value) => write({ [field]: value } as StoragePatch<F>),
@@ -181,7 +187,10 @@ function bindDocument<F extends StorageFields, K extends keyof F & string>(
     return made
   }
   return {
-    session: Binding.compose(`${id}/session`, pageHosts, uses, (access) => page(access).session),
+    session: Object.assign(
+      Binding.compose(`${id}/session`, pageHosts, uses, (access) => page(access).session),
+      preparable(`${id}/session`, { document: { id: documentId(id), prefix } }),
+    ),
     editor: Object.assign(
       Binding.compose(`${id}/editor`, pageHosts, uses, (access) => page(access).editor),
       { [Binding.mountable]: true as const },

@@ -52,6 +52,8 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_NEW_TAB_CONTRACT:
         "Declare one new tab with valid styles and default-export its implementation.",
       LAPEL_STORAGE_KEYS: "Two declarations claim the same key of one storage area.",
+      LAPEL_PREPARE:
+        "Prepare only storage reads, preferences and document sessions that the page's commands or subscriptions use.",
     }
     const symbols: Record<string, string> = {
       LAPEL_TARGET: "Extension.make",
@@ -75,6 +77,7 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_POPUP_CONTRACT: "Browser.Popup",
       LAPEL_NEW_TAB_CONTRACT: "Chrome.NewTab",
       LAPEL_STORAGE_KEYS: "Browser.Storage",
+      LAPEL_PREPARE: "Panel.commands",
     }
     const symbol =
       symbols[code] ?? (binding === "Popup/close" ? "Browser.closePopup" : "Binding.make")

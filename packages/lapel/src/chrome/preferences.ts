@@ -1,6 +1,7 @@
 import { Cause, Effect, Equal, Exit, Fiber, Option, Queue, Schema, Stream } from "effect"
 import * as Binding from "../binding.ts"
 import { absent, preferencesId, preferencesReadId } from "./page-sessions.ts"
+import { preparable } from "./preparation.ts"
 import {
   recordCodec,
   type Storage,
@@ -297,25 +298,35 @@ function bindPreferences<F extends StorageFields>(
   const { changes, read, write } = store
   // Each command and subscription resolves its own bindings, but they all get the same stream.
   const sessions = new WeakMap<object, PreferencesSession<StorageValues<F>>>()
+  // Both begin with the record's own read.
+  const prepared = (id: string) =>
+    preparable(id, { read: { id: `${store.id}/read`, area: store.area, keys } })
   return {
     /** One read. Never writes. */
-    read: Binding.compose(
-      preferencesReadId(store.id),
-      ["content", "popup", "newtab", "worker"],
-      { read },
-      ({ read }) =>
-        () =>
-          Effect.map(read(), (fields) => describe<F>(keys, defaults, (key) => fields[key])),
+    read: Object.assign(
+      Binding.compose(
+        preferencesReadId(store.id),
+        ["content", "popup", "newtab", "worker"],
+        { read },
+        ({ read }) =>
+          () =>
+            Effect.map(read(), (fields) => describe<F>(keys, defaults, (key) => fields[key])),
+      ),
+      prepared(preferencesReadId(store.id)),
     ),
-    session: Binding.compose(
-      preferencesId(store.id),
-      ["popup", "newtab", "content"],
-      { read, write, changes },
-      (access) => {
-        const session = sessions.get(access.changes) ?? sessionEngine(store, keys, defaults, access)
-        sessions.set(access.changes, session)
-        return session
-      },
+    session: Object.assign(
+      Binding.compose(
+        preferencesId(store.id),
+        ["popup", "newtab", "content"],
+        { read, write, changes },
+        (access) => {
+          const session =
+            sessions.get(access.changes) ?? sessionEngine(store, keys, defaults, access)
+          sessions.set(access.changes, session)
+          return session
+        },
+      ),
+      prepared(preferencesId(store.id)),
     ),
   }
 }

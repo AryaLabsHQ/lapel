@@ -1,9 +1,11 @@
 import { Data, Effect, Schema } from "effect"
 import * as Binding from "../binding.ts"
+import { reuseRead } from "../browser/prepared.ts"
 import { make, PlanError, validId } from "../resource.ts"
 import { document } from "./document.ts"
 import { persistent } from "./persistent.ts"
 import { preferences } from "./preferences.ts"
+import { preparable } from "./preparation.ts"
 import {
   changesBinding,
   claimKeys,
@@ -125,16 +127,20 @@ export function Storage<A>(
       Effect.map((value) => ({ version, value })),
     )
   const store = storageArea(area, storageFailure(key))
-  const read = Binding.define(`${owner.id}/read`, {
-    owner,
-    ...access,
-    run: () =>
-      Effect.gen(function* () {
-        const items = yield* store.get(key)
-        if (!Object.hasOwn(items, key)) return yield* new StorageError({ key, reason: "Missing" })
-        return yield* decode(items[key])
-      }),
-  })
+  const readId = `${owner.id}/read`
+  const read = Object.assign(
+    Binding.define(readId, {
+      owner,
+      ...access,
+      run: () =>
+        Effect.gen(function* () {
+          const items = yield* reuseRead(readId, store.get(key))
+          if (!Object.hasOwn(items, key)) return yield* new StorageError({ key, reason: "Missing" })
+          return yield* decode(items[key])
+        }),
+    }),
+    preparable(readId, { read: { id: readId, area, keys: [key] } }),
+  )
   const write = Binding.define(`${owner.id}/write`, {
     owner,
     ...access,
@@ -279,11 +285,15 @@ Storage.record = function record<const F extends StorageFields>(
     })
 
   const store = storageArea(area, failure)
-  const read = Binding.define(`${owner.id}/read`, {
-    owner,
-    ...access,
-    run: () => Effect.flatMap(store.get([...keys]), decode),
-  })
+  const readId = `${owner.id}/read`
+  const read = Object.assign(
+    Binding.define(readId, {
+      owner,
+      ...access,
+      run: () => Effect.flatMap(reuseRead(readId, store.get([...keys])), decode),
+    }),
+    preparable(readId, { read: { id: readId, area, keys } }),
+  )
   const write = Binding.define(`${owner.id}/write`, {
     owner,
     ...access,

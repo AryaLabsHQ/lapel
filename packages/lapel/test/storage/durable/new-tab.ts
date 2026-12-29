@@ -103,4 +103,4 @@ const component = Html.component({
   subscriptions: () => [commands.Follow],
 })
 
-export default NewTab.implement({ component, commands })
+export default NewTab.implement({ component, commands, prepare: [Note.session] })
