@@ -16,7 +16,9 @@ export function describeExplanation(result: object) {
     `Definition  ${location(data.definition)}`,
     ...(data.entry ? [`Entry  ${data.entry}`] : []),
     ...(data.commandHandler ? [`Command handler  ${location(data.commandHandler)}`] : []),
-    ...data.uiHandlers.map((site) => `UI dispatch  ${location(site)}`),
+    ...data.uiHandlers.map(
+      (site) => `${data.subscription ? "Subscription" : "UI dispatch"}  ${location(site)}`,
+    ),
     ...data.invalidates.map((id) => `Invalidates  ${id}`),
     ...data.bindings.map((edge) =>
       row(

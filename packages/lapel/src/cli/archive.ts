@@ -1,7 +1,36 @@
 import { lstatSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { Effect } from "effect"
+import { CliError } from "effect/cli"
 import { zipSync } from "fflate"
+import { build } from "../build/index.ts"
 import { readOutput } from "../build/output.ts"
 import type { Plan } from "../plan.ts"
+import type { TargetName } from "../target.ts"
+import { load } from "./load.ts"
+
+export const compile = Effect.fn("Lapel.compileCommand")(function* (
+  name: "build" | "zip",
+  entry: string,
+  target: TargetName,
+  outdir: string,
+) {
+  const extension = yield* load(entry)
+  const graph = yield* build(extension, {
+    target,
+    package: name === "zip",
+    outdir,
+    publicDir: join(dirname(resolve(entry)), "public"),
+  })
+  const path =
+    name === "zip"
+      ? yield* Effect.try({
+          try: () => archive(outdir, graph.manifest),
+          catch: (cause) => new CliError.UserError({ cause }),
+        })
+      : undefined
+  return { graph, path }
+})
 
 export function archive(outdir: string, manifest: Plan["manifest"]) {
   const files = readOutput(outdir)
