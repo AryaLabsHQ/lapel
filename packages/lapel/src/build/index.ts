@@ -21,6 +21,7 @@ import type { TargetName } from "../target.ts"
 import { publicAssets, withAssets } from "./assets.ts"
 import { BrowserBundles, BrowserInputs, type BundleInputs } from "./inputs.ts"
 import { writeOutput } from "./output.ts"
+import { contentHashes, requirePackaged, type Script, splits, startupChunks } from "./split.ts"
 
 export class BuildError extends Data.TaggedError("BuildError")<{
   readonly outdir: string
@@ -94,6 +95,10 @@ interface Bundle {
   readonly wrap?: { readonly banner: string; readonly footer: string }
   /** Leave out the development hooks: the page shares these globals, or only an activation runs here. */
   readonly bare?: true
+  /** A dedicated worker, which has neither extension APIs nor development hooks. */
+  readonly compute?: true
+  /** The id of a page that loads modules later, in files of their own where `split` is set. */
+  readonly lazy?: { readonly page: string; readonly split: boolean }
   /** Runs before an extension page's own script, and without Effect. */
   readonly startup?: true
   /** A startup script has begun work that this script can take over. */
@@ -132,6 +137,8 @@ async function bundle(
     host,
     wrap,
     bare,
+    compute,
+    lazy,
     startup,
     prepared = false,
     commands = [],
@@ -140,12 +147,13 @@ async function bundle(
   }: Bundle,
 ) {
   const { files, inputs, bundles, target, nonce } = output
-  const revision = bare || startup ? undefined : output.revision
+  const revision = bare || compute || startup ? undefined : output.revision
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
   const page = !startup && (host === "popup" || host === "newtab")
+  const split = lazy?.split === true
   const classic =
-    host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
+    compute || host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
   let source = contents
   if (revision !== undefined) {
     if (!Schema.is(Revision)(revision)) throw new Error("Expected a SHA-256 development revision")
@@ -186,34 +194,60 @@ async function bundle(
       ...(classic ? { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) } : {}),
     },
     metafile: true,
+    ...(split && {
+      splitting: true,
+      naming: { entry: "[name].[ext]", chunk: `${host}/[name]-[hash].[ext]` },
+    }),
     // Even module service workers cannot use top-level await. Bundling
     // startup as an IIFE makes Bun reject it anywhere in the import graph.
     format: page ? "esm" : "iife",
     ...wrap,
   })
-  const [artifact, css] = result.outputs
+  const chunks = result.outputs.filter(({ kind }) => kind === "chunk")
+  // The page's stylesheet already includes the styles that its lazy modules import.
+  const [artifact, css, ...rest] = result.outputs.filter(
+    ({ kind, path }) => kind !== "chunk" && !(split && /^\.\/.+\/.+\.css$/.test(path)),
+  )
   if (
     artifact?.kind !== "entry-point" ||
-    result.outputs.length > 2 ||
+    rest.length ||
     (css && (!page || !css.path.endsWith(".css"))) ||
     !result.metafile ||
-    Object.values(result.metafile.outputs).some((output) => output.imports.length > 0)
+    (!split &&
+      (chunks.length ||
+        Object.values(result.metafile.outputs).some(({ imports }) => imports.length)))
   ) {
     throw new Error(`${file} must bundle into a single self-contained script`)
   }
-  if (inputs) for (const path of Object.keys(result.metafile.inputs)) inputs.add(path)
-  files.set(file, await artifact.text())
+  const { inputs: sources, outputs } = result.metafile
+  if (inputs) for (const path of Object.keys(sources)) inputs.add(path)
+  const scripts = await Promise.all(
+    [artifact, ...chunks].map(async (output): Promise<Script> => ({
+      path: local(output.path),
+      hash: output.hash,
+      text: await output.text(),
+    })),
+  )
+  if (lazy) requirePackaged(scripts, lazy.page, sources)
+  const preloads = split ? startupChunks(result.metafile, lazy.page, artifact.path) : []
+  const rename = split ? contentHashes(scripts) : (text: string) => text
   const style = file.replace(/\.js$/, ".css")
+  const named = (path: string) =>
+    path === artifact.path ? file : path === css?.path ? style : rename(local(path))
+  for (const { path, text } of scripts)
+    files.set(path === local(artifact.path) ? file : rename(path), rename(text))
   if (css) files.set(style, await css.text())
-  const parts = Object.entries(result.metafile.outputs).map(([path, { inputs: used }]) => ({
-    file: path.endsWith(".css") ? style : file,
-    // Bun reports inputs relative to the working directory.
-    inputs: Object.fromEntries(
-      Object.entries(used).map(([input, { bytesInOutput }]) => [resolve(input), bytesInOutput]),
-    ),
-  }))
+  const parts = Object.entries(outputs)
+    .map(([path, { inputs: used }]) => ({
+      file: named(path),
+      // Bun reports inputs relative to the working directory.
+      inputs: Object.fromEntries(
+        Object.entries(used).map(([input, { bytesInOutput }]) => [resolve(input), bytesInOutput]),
+      ),
+    }))
+    .filter((part) => files.has(part.file))
   for (const part of parts) addInputs(bundles, part)
-  return parts
+  return { parts, preloads: preloads.map(named).sort() }
 }
 
 /** Guard an isolated script against reinjection, including its imported modules' initializers. */
@@ -246,7 +280,10 @@ async function deferredScript(output: Output, script: ScriptPlan, activation: Ac
   const run = `(${handoff}) => {`
   const { banner, footer } = guard(id)
   const bundleEarly = async (deferred = "") => {
-    const parts = await bundle(output, { ...early, wrap: { banner: banner + deferred, footer } })
+    const { parts } = await bundle(output, {
+      ...early,
+      wrap: { banner: banner + deferred, footer },
+    })
     // A declaration brings in Schema and the browser APIs, which defeats a small entry.
     if (parts.some(({ inputs }) => inputs[declarationModule]))
       throw new PlanError({
@@ -271,6 +308,9 @@ async function deferredScript(output: Output, script: ScriptPlan, activation: Ac
   await bundleEarly(output.files.get(file))
 }
 
+/** Bun names outputs relative to the output directory. */
+const local = (path: string) => path.replace(/^\.\//, "")
+
 const attribute = (name: string, value: string | undefined) =>
   value === undefined ? "" : ` ${name}="${Bun.escapeHTML(value)}"`
 
@@ -278,7 +318,7 @@ async function extensionPage(
   output: Output,
   graph: Plan,
   name: "popup" | "newtab",
-  { entry, exportName, mount, title, bindings, styles, startup }: PopupPlan,
+  { id, entry, exportName, mount, title, bindings, styles, startup, lazyModules }: PopupPlan,
   { html, description }: Partial<Pick<NewTabPlan, "html" | "description">> = {},
 ) {
   const native = exportName === "default" && !mount
@@ -286,9 +326,10 @@ async function extensionPage(
     name === "popup" && graph.bindings.some((edge) => edge.operation === "document-rpc")
   const css = styles?.map((style) => `import ${JSON.stringify(fileURLToPath(style))}`).join("\n")
   const setup = native ? "setupPanel(panel)" : "panel.setup"
-  await bundle(output, {
+  const { preloads } = await bundle(output, {
     file: `${name}.js`,
     host: name,
+    ...(lazyModules && { lazy: { page: id, split: splits[output.target] } }),
     source: `
       ${css ?? ""}
       ${native ? 'import { setupPanel } from "../browser/panel.ts"' : ""}
@@ -326,7 +367,7 @@ async function extensionPage(
 ${startup ? `<script src="${name}-startup.js"></script>\n` : ""}<meta name="viewport" content="width=device-width, initial-scale=1">
 ${description === undefined ? "" : `<meta name="description"${attribute("content", description)}>\n`}<title>${Bun.escapeHTML(title)}</title>
 ${files.has(`${name}.css`) ? `<link rel="stylesheet" href="${name}.css">` : ""}
-<script type="module" src="${name}.js"></script>
+${preloads.map((chunk) => `<link rel="modulepreload" href="${chunk}">\n`).join("")}<script type="module" src="${name}.js"></script>
 </head>
 <body><div id="root"></div></body>
 </html>
@@ -409,6 +450,18 @@ async function compile(graph: Plan, options: Omit<Output, "files" | "target">) {
       ...(script.automatic?.world === "main" ? { bare: true } : { wrap: guard(script.id) }),
     })
   }
+  for (const { entry, file } of graph.compute ?? [])
+    await bundle(output, {
+      file,
+      host: "worker",
+      compute: true,
+      source: `
+        import { installCompute } from "../browser/compute.ts"
+        import worker from ${JSON.stringify(fileURLToPath(entry))}
+        installCompute(worker.routes)
+      `,
+      bindings: [],
+    })
   if (graph.popup) await extensionPage(output, graph, "popup", graph.popup)
   if (graph.newTab) await extensionPage(output, graph, "newtab", graph.newTab, graph.newTab)
   return files

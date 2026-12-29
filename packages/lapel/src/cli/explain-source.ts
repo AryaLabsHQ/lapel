@@ -354,7 +354,8 @@ export function explainSources({ root, owners, locations }: Index) {
     const name = id.slice(id.lastIndexOf("/") + 1)
     const options = entryOptions(source)
     const binding = value(page ? options : value(options, "actions"), name)
-    const inline = value(binding, "run")
+    // A compute worker lists each handler as a function.
+    const inline = value(binding, "run") ?? (bodyOf(binding) ? binding : undefined)
     const site = binding && source ? at(source.file, binding, name) : undefined
     const handler = exported(run)
     const body = returned(inline)

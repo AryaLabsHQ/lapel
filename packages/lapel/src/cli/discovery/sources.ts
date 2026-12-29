@@ -99,11 +99,12 @@ export function sources(plan: Plan, entry: string) {
     )
     const action = script?.actions.find((a) => a.id === id)
     const { popup, newTab, worker } = plan
+    const compute = plan.compute?.find((item) => item.id === id || item.actions.includes(id))
     const command = isPageCommand(type) && owner && "commands" in owner ? owner.commands : undefined
     const storage = storageOperation.test(id)
       ? owners?.get(id.slice(0, id.lastIndexOf("/")))
       : undefined
-    const host = operation?.host ?? (action && script)
+    const host = operation?.host ?? (action && script) ?? compute
     const resource = host ? owners?.get(host.id) : (command ?? storage ?? owner)
     const stored =
       /^Storage(?:Record|Collection)\//.test(id) &&
@@ -132,7 +133,7 @@ export function sources(plan: Plan, entry: string) {
     const menu = type === "Browser.ContextMenu" && plan.menus.find(({ name }) => name === id)
     const implementation = module && localPath(root, module.entry)
     const rpc =
-      (action || operation?.entry.kind === "action") && owner && "rpc" in owner
+      (action || compute || operation?.entry.kind === "action") && owner && "rpc" in owner
         ? owner.rpc
         : undefined
     return {

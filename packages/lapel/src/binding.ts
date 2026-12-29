@@ -1,4 +1,4 @@
-import { Context, Effect } from "effect"
+import { Context, Effect, type Scope } from "effect"
 import { target as runtimeTarget } from "./browser/platform.ts"
 import {
   isCapability,
@@ -21,7 +21,7 @@ interface Constraints {
   readonly hosts?: readonly Host[]
   readonly target?: string
   readonly callers?: readonly Resource<unknown>[]
-  readonly operation?: "worker-rpc" | "script-rpc"
+  readonly operation?: "worker-rpc" | "script-rpc" | "compute-rpc"
   /** The activation whose value this binding reads. */
   readonly activation?: object
 }
@@ -58,6 +58,8 @@ type Access = {
         readonly active: () => boolean
         readonly activation?: { readonly value: unknown }
       }
+      /** An extension page's lifetime. */
+      readonly scope?: Scope.Scope
       readonly overrides?: ReadonlyMap<object, unknown>
     }
 )

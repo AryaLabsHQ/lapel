@@ -6,6 +6,9 @@ import { storageOperation } from "./discovery/sources.ts"
 import { explainSources, safeFile } from "./explain-source.ts"
 import { appliesTo, matchesId, type TestRef, validateResources } from "./protocol.ts"
 
+/** Actions whose entry lists handlers directly, not under `actions`. */
+const tables = ["Action", "Browser.ComputeAction"]
+
 const unique = (values: Iterable<string>) => [...new Set(values)].sort()
 
 function affectedTests(tests: readonly TestRef[], ids: ReadonlySet<string>) {
@@ -81,10 +84,11 @@ export function explain(plan: Plan, entry: string, catalog: readonly TestRef[], 
       (item) =>
         item.type === "Chrome.WorkerAction" ||
         item.type === "Action" ||
+        item.type === "Browser.ComputeAction" ||
         item.type === "Chrome.ContentAction",
     )
     .map((item) => {
-      const trace = lookup.actionSource(item.id, item.implementation, item.type === "Action")
+      const trace = lookup.actionSource(item.id, item.implementation, tables.includes(item.type))
       if (!trace.binding) unknowns.push(`${item.id} binding site`)
       if (!trace.handler) unknowns.push(`${item.id} handler implementation`)
       return {

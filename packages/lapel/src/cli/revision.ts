@@ -164,6 +164,7 @@ export function assertInputs(
     activation ? [entry, activation.entry] : [entry],
   )
   if (graph.worker) paths.push(graph.worker.entry)
+  for (const { entry } of graph.compute ?? []) paths.push(entry)
   for (const page of [graph.popup, graph.newTab])
     if (page) paths.push(page.entry, ...(page.styles ?? []))
   if (

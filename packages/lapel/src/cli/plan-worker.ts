@@ -53,6 +53,8 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_POPUP_CONTRACT: "Default-export the implementation of the declared popup.",
       LAPEL_NEW_TAB_CONTRACT:
         "Declare one new tab with valid styles and default-export its implementation.",
+      LAPEL_COMPUTE_CONTRACT:
+        "Declare a compute worker with at least one action and default-export its complete implementation.",
       LAPEL_STORAGE_KEYS: "Two declarations claim the same key of one storage area.",
       LAPEL_PREPARE:
         "Prepare only storage reads, preferences and document sessions that the page's commands or subscriptions use.",
@@ -79,6 +81,7 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_ACTIVATION: "Activation.make",
       LAPEL_POPUP_CONTRACT: "Browser.Popup",
       LAPEL_NEW_TAB_CONTRACT: "Chrome.NewTab",
+      LAPEL_COMPUTE_CONTRACT: "Browser.ComputeWorker",
       LAPEL_STORAGE_KEYS: "Browser.Storage",
       LAPEL_PREPARE: "Panel.commands",
     }

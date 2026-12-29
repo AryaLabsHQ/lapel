@@ -90,6 +90,8 @@ export const ContextMenu = (
 
 export { ActionDefect, TransportError } from "../browser/dispatch.ts"
 export { Capability } from "../capability.ts"
+export { ComputeWorker, type ComputeWorkerProps } from "../compute.ts"
+export { lazy, LazyModuleError } from "../lazy.ts"
 export { Clipboard, ClipboardError } from "../chrome/clipboard.ts"
 export { navigation, type PageNavigation } from "../chrome/navigation.ts"
 export { type PanelImplementation, Popup, type PopupProps } from "../chrome/panel.ts"

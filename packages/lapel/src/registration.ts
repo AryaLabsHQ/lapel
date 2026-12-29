@@ -43,7 +43,16 @@ export interface ScriptRegistration {
   >
 }
 
+export interface ComputeRegistration {
+  readonly id: string
+  readonly entry: string
+  readonly file: string
+  readonly declaration: object
+}
+
 export interface PopupRegistration {
+  /** Put modules that the page imports dynamically in files of their own. */
+  readonly lazyModules?: true
   readonly styles?: readonly string[]
   readonly id: string
   readonly title: string

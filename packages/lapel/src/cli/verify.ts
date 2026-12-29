@@ -409,6 +409,7 @@ export async function verify(entry: string, options: VerifyOptions) {
       if (catalog.popup) entries.push(catalog.popup.entry)
       if (catalog.newTab) entries.push(catalog.newTab.entry)
       if (catalog.worker) entries.push(catalog.worker.entry)
+      for (const { entry } of catalog.compute ?? []) entries.push(entry)
       requireEntries(entries.filter((source) => /\.[cm]?tsx?$/i.test(source)))
       checks.typecheck = "passed"
     }

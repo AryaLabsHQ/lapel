@@ -17,6 +17,8 @@ Lapel builds Manifest V3 extensions for desktop browsers. Choose a target by the
 | Explicit worker, worker actions and automatic scripts or overlays | Yes                          | No                                     | No                           |
 | Popup queries and mutations backed by worker actions              | Yes                          | No                                     | No                           |
 | New tab page                                                      | Yes                          | No                                     | No                           |
+| Compute worker called from a popup or new tab                     | Yes                          | Yes                                    | No                           |
+| Popup and new tab modules loaded on demand                        | Separate files               | Separate files                         | Kept in the page’s script    |
 | Script in the page’s world                                        | Yes, from Chrome 111         | No                                     | No                           |
 | Default build directory                                           | `dist/`                      | `dist-firefox/`                        | `dist-safari/`               |
 | ZIP                                                               | Unsigned extension           | Requires a data collection declaration | Unsigned web extension files |

@@ -13,11 +13,13 @@ import {
 import type { StartupPlan } from "./browser/prepare.ts"
 import { hostsCover } from "./chrome/matches.ts"
 import { MountImplementation, PanelImplementation } from "./chrome/panel.ts"
+import { ComputeImplementation } from "./compute.ts"
 import { planStartup } from "./chrome/preparation.ts"
 import { compileTarget, type Manifest, undeclaredTarget } from "./compiler.ts"
 import type { Definition, Metadata } from "./extension.ts"
 import {
   type CommandProps,
+  type ComputeRegistration,
   declarations,
   type NewTabRegistration,
   type PopupRegistration,
@@ -80,6 +82,14 @@ export interface ScriptPlan {
   readonly actions: readonly ActionPlan[]
 }
 
+/** A dedicated worker that an extension page starts for local computation. */
+export interface ComputePlan {
+  readonly id: string
+  readonly entry: string
+  readonly file: string
+  readonly actions: readonly string[]
+}
+
 export interface Edge {
   readonly host?: Binding.Host
   readonly field?: string
@@ -126,6 +136,7 @@ export interface TargetGraph {
   readonly menus: readonly MenuPlan[]
   readonly commands: readonly CommandPlan[]
   readonly scripts: readonly ScriptPlan[]
+  readonly compute?: readonly ComputePlan[]
   readonly permissions: Readonly<Record<string, readonly string[]>>
   readonly bindings: readonly Edge[]
   readonly resources: readonly { readonly id: string; readonly type: string }[]
@@ -573,6 +584,31 @@ const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* <P extends 
   }
 })
 
+const computePlan = /* @__PURE__ */ Effect.fn("Lapel.compute")(function* (
+  { id, file, declaration, ...registration }: ComputeRegistration,
+  handlers: Map<string, object>,
+  source?: string,
+) {
+  const entry = yield* resolveEntry(registration.entry, source)
+  const { default: implementation } = yield* loadEntry({ id, entry })
+  const issue = !(implementation instanceof ComputeImplementation)
+    ? `Expected a default export from ${id}.implement in ${entry}`
+    : implementation.owner !== declaration
+      ? "Expected the same compute worker declaration"
+      : implementation.issue
+  if (issue || !(implementation instanceof ComputeImplementation))
+    return yield* new PlanError({
+      message: `${id}: ${issue}`,
+      details: { code: "LAPEL_COMPUTE_CONTRACT", source: entry, resource: id },
+    })
+  for (const [action, run] of Object.entries(implementation.handlers)) {
+    const reference: unknown = Reflect.get(declaration, action.slice(id.length + 1))
+    if (reference && typeof reference === "object") handlers.set(action, reference)
+    handlers.set(`Handler/${action}`, run)
+  }
+  return { id, entry, file, actions: Object.keys(implementation.handlers).sort() }
+})
+
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 const byId = (a: { id: string }, b: { id: string }) => compare(a.id, b.id)
 
@@ -633,6 +669,9 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
       }
     }
   } while ([...graph.scripts.values()].some(needsPlan))
+  const compute: ComputePlan[] = []
+  for (const registration of graph.compute.values())
+    compute.push(yield* computePlan(registration, handlers, definition.source))
   for (const { operation, to } of graph.edges.values()) {
     if ((operation === "worker-rpc" || operation === "script-rpc") && !handlers.has(to))
       return yield* new PlanError({
@@ -665,6 +704,7 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
     ...(worker && { worker }),
     ...(popup && { popup }),
     ...(newTab && { newTab }),
+    ...(compute.length && { compute: compute.sort(byId) }),
     ...(graph.grants.size && {
       grants: Object.fromEntries([...graph.grants].sort(([a], [b]) => compare(a, b))),
     }),
