@@ -115,8 +115,21 @@ In the shortcut example, `page.ts` default-exports `Page.implement({ ... })` and
 
 ## Verify
 
+Use the Bun version in `.bun-version` and Node 24. The site has its own lockfile. From the repository root, install both sets of dependencies and run the same local checks as CI.
+
 ```sh
-bun run check
+bun install --frozen-lockfile
+bun install --cwd site --frozen-lockfile
+bun run verify
+```
+
+This runs the Effect typecheck, lint, formatting checks, local tests and a fresh documentation build with strict validation. Stop the Blume dev server in this checkout first. Use `bun lapel verify` inside an extension project to verify that extension.
+
+### Browser suites
+
+Run these separately with the browser prerequisites below.
+
+```sh
 bun run test:browser
 bun run test:runtime
 bun run test:markdown
@@ -138,6 +151,6 @@ Install Chrome for Testing with `bunx playwright install --with-deps --no-shell 
 
 ## Contribute
 
-After installing the workspace, run `bun install --cwd site --frozen-lockfile` and `bun run docs:dev` to preview the [documentation site](site/README.md). See the [contributor guide](CONTRIBUTING.md) for browser checks and [security policy](SECURITY.md) for private reporting.
+After installing the workspace, run `bun install --cwd site --frozen-lockfile` and `bun run dev:docs` to preview the [documentation site](site/README.md). See the [contributor guide](CONTRIBUTING.md) for browser checks and [security policy](SECURITY.md) for private reporting.
 
 Lapel is available under the [MIT License](LICENSE).
