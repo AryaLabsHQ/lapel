@@ -193,15 +193,18 @@ test("check reports match changes, new tab commands and unobservable scripts", a
   using temp = temporary()
   const entry = project(temp.path)
   const check = () => projectReport("check", entry, "changed")
-  expect(await check()).toMatchObject({
+  const first = await check()
+  // Scenarios cannot cover new tab commands, so they are not reported as gaps.
+  expect(first).not.toHaveProperty("coverage.unverifiedCommands")
+  expect(first).toMatchObject({
+    affected: { ids: expect.arrayContaining(["NewTab/Follow", "NewTab/Forget"]) },
     contentMatches: {
       added: [{ pattern: site, scripts: [{ id: "Probe" }, { id: "Reader" }] }],
       removed: [],
     },
     coverage: {
       unverifiedEntries: ["Reader"],
-      unverifiedCommands: ["NewTab/Follow", "NewTab/Forget"],
-      missingChrome: ["NewTab/Follow", "NewTab/Forget"],
+      missingChrome: [],
       unobservable: { ids: ["Probe"], reason: expect.stringContaining("no trace hooks") },
     },
   })

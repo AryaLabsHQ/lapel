@@ -263,11 +263,12 @@ export function impact(
     .filter((node) => node.automatic?.world === "main")
     .map(({ id }) => id)
     .sort()
+  // No scenario can cover a new tab command, so listing one would leave a permanent gap.
   const unverifiedCommands = affected
     .filter(
       (node) =>
         after.target === "chrome" &&
-        (isPageCommand(node.type) || node.type === "Chrome.ContentCommand"),
+        (node.type === "Browser.PopupCommand" || node.type === "Chrome.ContentCommand"),
     )
     .map(({ id }) => id)
     .sort()
@@ -317,7 +318,7 @@ export function impact(
         .map(({ id }) => id)
         .sort(),
       [`missing${targetLabels[after.target]}`]: affected
-        .filter((node) => isPageCommand(node.type) && !registered.has(node.id))
+        .filter((node) => node.type === "Browser.PopupCommand" && !registered.has(node.id))
         .map(({ id }) => id)
         .sort(),
     },
