@@ -5,6 +5,7 @@ import { Extension } from "@lapeljs/core"
 import { build } from "@lapeljs/core/build"
 import { Effect } from "effect"
 import { chromium } from "playwright"
+import { Direct } from "./direct.ts"
 import { Overlay } from "./fixture.ts"
 import { Prepared } from "./prepared.ts"
 import { Private } from "./shared.ts"
@@ -104,13 +105,16 @@ await page.locator('html[data-stopped="3"]').waitFor()
 const prepared = join(temp.path, "prepared")
 await Effect.runPromise(
   build(
-    Extension.at(Extension.make("Demo", { name: "Demo", version: "1" }, Prepared), import.meta.url),
+    Extension.at(
+      Extension.make("Demo", { name: "Demo", version: "1" }, Effect.all([Prepared, Direct])),
+      import.meta.url,
+    ),
     { outdir: prepared },
   ),
 )
 const original = '<p>Original</p> text <button id="keep">Keep</button>'
 /** A fresh document with its own nodes and listeners, then the compiled entry. */
-async function prepare(mode: string) {
+async function prepare(mode: string, script = "Prepared") {
   await page.goto("https://example.test/")
   await page.evaluate(
     ({ mode, original }) => {
@@ -137,7 +141,7 @@ async function prepare(mode: string) {
     },
     { mode, original },
   )
-  await page.addScriptTag({ path: join(prepared, "content/Prepared.js") })
+  await page.addScriptTag({ path: join(prepared, `content/${script}.js`) })
 }
 const intact = () => page.evaluate(() => Reflect.get(window, "intact")() as boolean)
 const overlay = page.locator("prepared-overlay")
@@ -185,6 +189,17 @@ for (const mode of ["explode", "Break"]) {
   await released.waitFor()
   assert.equal(await overlay.count(), 0, mode)
   assert.equal(await intact(), true, mode)
+}
+
+// The same holds without a preparation step.
+const direct = page.locator("direct-overlay")
+for (const mode of ["explode", "Break"]) {
+  await prepare(mode, "Direct")
+  if (mode === "Break") await direct.getByRole("button", { name: mode }).click()
+  await page.locator("#keep").waitFor()
+  assert.equal(await direct.count(), 0, mode)
+  assert.equal(await intact(), true, mode)
+  assert.equal(await activeEntries(), 0, mode)
 }
 
 // An entry that runs while the page is still loading replaces all of it, not only the start.

@@ -57,6 +57,17 @@ function describeCause(cause: Cause.Cause<unknown>) {
   return [/^[\w$./-]{1,80}$/.test(name) ? name : "Error", ...frames.slice(0, 5)].join("\n")
 }
 
+/** A broken replacement must not leave the reader with a blank page. */
+const renderOptions = (mount: ShadowMount, unmount: () => void) => ({
+  head: false as const,
+  ...(mount.placement === "page" && {
+    fallback: <A>(_: unknown, h: { text(value: string): A }) => {
+      queueMicrotask(unmount)
+      return h.text("")
+    },
+  }),
+})
+
 type Access = Bindings["Service"]
 type Services<R> = Effect.Effect<Context.Context<R>, never, Scope.Scope>
 type Renderer = ShadowRenderer["Service"]
@@ -142,16 +153,12 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
           yield* renderer.mountShadow(id, mount, access.content, (root, unmount) =>
             Effect.gen(function* () {
               yield* renderer
-                .renderComponent(component, Effect.succeed(props), root, {
-                  head: false,
-                  // A broken replacement must not leave the reader with a blank page.
-                  ...(mount.placement === "page" && {
-                    fallback: (_, h) => {
-                      queueMicrotask(unmount)
-                      return h.text("")
-                    },
-                  }),
-                })
+                .renderComponent(
+                  component,
+                  Effect.succeed(props),
+                  root,
+                  renderOptions(mount, unmount),
+                )
                 .pipe(Effect.provideContext(yield* services))
             }),
           )
@@ -182,7 +189,7 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
     if (!hasFactory(options)) panel.implement({ commands, component: options.component })
     const start = hasFactory(options) ? { uses: options.uses, run: options.component } : undefined
     return entry({ mount, commands }, start, (renderer, services, access) =>
-      renderer.mountShadow(id, mount, access.content, (root) =>
+      renderer.mountShadow(id, mount, access.content, (root, unmount) =>
         Effect.gen(function* () {
           const component = hasFactory(options)
             ? options.component(
@@ -193,7 +200,7 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
             : options.component
           const implementation = panel.implement({ commands, component })
           yield* renderer
-            .renderComponent(implementation.component, {}, root, { head: false })
+            .renderComponent(implementation.component, {}, root, renderOptions(mount, unmount))
             .pipe(Effect.provideContext(yield* services))
         }),
       ),
