@@ -19,7 +19,7 @@ import type { TargetName } from "../target.ts"
 import { publicAssets, withAssets } from "./assets.ts"
 import { BrowserBundles, BrowserInputs, type BundleInputs } from "./inputs.ts"
 import { writeOutput } from "./output.ts"
-import { splits, startupChunks } from "./split.ts"
+import { contentHashes, requirePackaged, type Script, splits, startupChunks } from "./split.ts"
 
 export class BuildError extends Data.TaggedError("BuildError")<{
   readonly outdir: string
@@ -81,8 +81,8 @@ interface Bundle {
   readonly shared?: true
   /** A dedicated worker, which has neither extension APIs nor development hooks. */
   readonly compute?: true
-  /** The page's id, when its dynamic imports go in files of their own. */
-  readonly split?: string
+  /** The id of a page that loads modules later, in files of their own where `split` is set. */
+  readonly lazy?: { readonly page: string; readonly split: boolean }
   readonly commands?: readonly string[]
   readonly relayContent?: boolean
   /** Every binding the plan grants this script. */
@@ -108,7 +108,7 @@ async function bundle(
     guard,
     shared,
     compute,
-    split,
+    lazy,
     commands = [],
     relayContent = true,
     bindings,
@@ -119,6 +119,7 @@ async function bundle(
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
   const page = host === "popup" || host === "newtab"
+  const split = lazy?.split === true
   const classic =
     compute || host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
   let source = contents
@@ -160,7 +161,7 @@ async function bundle(
       ...(classic ? { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) } : {}),
     },
     metafile: true,
-    ...(split !== undefined && {
+    ...(split && {
       splitting: true,
       naming: { entry: "[name].[ext]", chunk: `${host}/[name]-[hash].[ext]` },
     }),
@@ -176,31 +177,39 @@ async function bundle(
   const chunks = result.outputs.filter(({ kind }) => kind === "chunk")
   // The page's stylesheet already includes the styles that its lazy modules import.
   const [artifact, css, ...rest] = result.outputs.filter(
-    ({ kind, path }) =>
-      kind !== "chunk" && !(split !== undefined && /^\.\/.+\/.+\.css$/.test(path)),
+    ({ kind, path }) => kind !== "chunk" && !(split && /^\.\/.+\/.+\.css$/.test(path)),
   )
   if (
     artifact?.kind !== "entry-point" ||
     rest.length ||
     (css && (!page || !css.path.endsWith(".css"))) ||
     !result.metafile ||
-    (split === undefined &&
+    (!split &&
       (chunks.length ||
         Object.values(result.metafile.outputs).some(({ imports }) => imports.length)))
   ) {
     throw new Error(`${file} must bundle into a single self-contained script`)
   }
-  const startup =
-    split === undefined ? [] : startupChunks(result.metafile, split, artifact.path).map(local)
-  if (inputs) for (const path of Object.keys(result.metafile.inputs)) inputs.add(path)
-  files.set(file, await artifact.text())
-  for (const chunk of chunks) files.set(local(chunk.path), await chunk.text())
+  const { inputs: sources, outputs } = result.metafile
+  if (inputs) for (const path of Object.keys(sources)) inputs.add(path)
+  const scripts = await Promise.all(
+    [artifact, ...chunks].map(async (output): Promise<Script> => ({
+      path: local(output.path),
+      hash: output.hash,
+      text: await output.text(),
+    })),
+  )
+  if (lazy) requirePackaged(scripts, lazy.page, sources)
+  const startup = split ? startupChunks(result.metafile, lazy.page, artifact.path) : []
+  const rename = split ? contentHashes(scripts) : (text: string) => text
   const style = file.replace(/\.js$/, ".css")
-  if (css) files.set(style, await css.text())
   const named = (path: string) =>
-    path === artifact.path ? file : path === css?.path ? style : local(path)
+    path === artifact.path ? file : path === css?.path ? style : rename(local(path))
+  for (const { path, text } of scripts)
+    files.set(path === local(artifact.path) ? file : rename(path), rename(text))
+  if (css) files.set(style, await css.text())
   if (bundles)
-    for (const [path, { inputs: used }] of Object.entries(result.metafile.outputs)) {
+    for (const [path, { inputs: used }] of Object.entries(outputs)) {
       if (!files.has(named(path))) continue
       bundles.push({
         file: named(path),
@@ -210,7 +219,7 @@ async function bundle(
         ),
       })
     }
-  return startup
+  return startup.map(named).sort()
 }
 
 /** Bun names outputs relative to the output directory. */
@@ -234,7 +243,7 @@ async function extensionPage(
   const startup = await bundle(output, {
     file: `${name}.js`,
     host: name,
-    ...(lazyModules && splits[output.target] && { split: id }),
+    ...(lazyModules && { lazy: { page: id, split: splits[output.target] } }),
     source: `
       ${css ?? ""}
       ${native ? 'import { setupPanel } from "../browser/panel.ts"' : ""}

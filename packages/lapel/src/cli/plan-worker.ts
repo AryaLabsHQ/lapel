@@ -53,8 +53,6 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
         "Declare one new tab with valid styles and default-export its implementation.",
       LAPEL_COMPUTE_CONTRACT:
         "Declare a compute worker with at least one action and default-export its complete implementation.",
-      LAPEL_LAZY_MODULE:
-        "A page with lazyModules needs a dynamic import of a local module that it does not also import statically.",
       LAPEL_STORAGE_KEYS: "Two declarations claim the same key of one storage area.",
     }
     const symbols: Record<string, string> = {
@@ -79,7 +77,6 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_POPUP_CONTRACT: "Browser.Popup",
       LAPEL_NEW_TAB_CONTRACT: "Chrome.NewTab",
       LAPEL_COMPUTE_CONTRACT: "Browser.ComputeWorker",
-      LAPEL_LAZY_MODULE: "Browser.lazy",
       LAPEL_STORAGE_KEYS: "Browser.Storage",
     }
     const symbol =
