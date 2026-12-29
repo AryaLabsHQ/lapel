@@ -16,7 +16,7 @@ function invalidBase() {
 
 // Resolve the ref once. Only read raw objects by object ID, without checking
 // anything out, applying Git filters, invoking a diff driver or importing old code.
-function git(entry: string, args: string[], input?: string) {
+export function git(entry: string, args: string[], input?: string) {
   const executable = Bun.which("git")
   if (!executable) throw invalidBase()
   const result = Bun.spawnSync(
@@ -33,7 +33,7 @@ function git(entry: string, args: string[], input?: string) {
   return result.stdout
 }
 
-const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
+export const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 
 export function resolveBase(entry: string, ref: string) {
   if (!/^[\w][\w./-]*(?:[~^]\d*)*$/.test(ref) || ref.includes("..")) throw invalidBase()
@@ -107,6 +107,31 @@ function guideAlias(
   )
 }
 
+/** Each file's committed bytes, without filters or attributes. */
+export function* readBlobs(entry: string, blobs: ReadonlyMap<string, string>) {
+  if (!blobs.size) return
+  const bytes = git(entry, ["cat-file", "--batch"], `${[...blobs.values()].join("\n")}\n`)
+  let offset = 0
+  for (const [file, id] of blobs) {
+    const line = bytes.indexOf(10, offset)
+    if (line < 0) throw invalidBase()
+    const [object, type, length] = bytes.toString("ascii", offset, line).split(" ")
+    const size = Number(length)
+    const end = line + 1 + size
+    if (
+      object !== id ||
+      type !== "blob" ||
+      !Number.isSafeInteger(size) ||
+      size < 0 ||
+      bytes[end] !== 10
+    )
+      throw invalidBase()
+    yield [file, bytes.subarray(line + 1, end)] as const
+    offset = end + 1
+  }
+  if (offset !== bytes.length) throw invalidBase()
+}
+
 export function gitBaseline(entry: string, ref: string, inputs?: Inputs) {
   const commit = resolveBase(entry, ref)
   const source = inputs ?? snapshot(entry)
@@ -177,27 +202,6 @@ export function gitBaseline(entry: string, ref: string, inputs?: Inputs) {
     blobs.set(path, id)
   }
   const files = new Map<string, string>()
-  if (blobs.size) {
-    const bytes = git(entry, ["cat-file", "--batch"], `${[...blobs.values()].join("\n")}\n`)
-    let offset = 0
-    for (const [file, id] of blobs) {
-      const line = bytes.indexOf(10, offset)
-      if (line < 0) throw invalidBase()
-      const [object, type, length] = bytes.toString("ascii", offset, line).split(" ")
-      const size = Number(length)
-      const end = line + 1 + size
-      if (
-        object !== id ||
-        type !== "blob" ||
-        !Number.isSafeInteger(size) ||
-        size < 0 ||
-        bytes[end] !== 10
-      )
-        throw invalidBase()
-      files.set(file, digest(bytes.subarray(line + 1, end)))
-      offset = end + 1
-    }
-    if (offset !== bytes.length) throw invalidBase()
-  }
+  for (const [file, bytes] of readBlobs(entry, blobs)) files.set(file, digest(bytes))
   return { ref, commit, ...inventory(entry, files) }
 }

@@ -220,7 +220,7 @@ export class ToolbarClosed extends Error {
 
 // Forward only replies from this target. Do not surface browser error details
 // here, since evaluated data and typed text may include fixture credentials.
-function toolbarCommands(
+export function toolbarCommands(
   cdp: CDPSession,
   sessionId: string,
   nativeTargetId?: string,

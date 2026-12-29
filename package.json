@@ -25,7 +25,7 @@
     "test:installed": "bun tests/browser/installed/run.ts",
     "test:runtime": "bun packages/lapel/test/ui/browser.ts && bun packages/lapel/test/panel/browser.ts && bun packages/lapel/test/panel/state-browser.ts && bun packages/lapel/test/shadow/browser.ts && bun tests/browser/runtime-build.ts && bun tests/browser/run.ts runtime",
     "test:lifecycle": "bun packages/lapel/test/storage/durable.browser.ts && bun packages/lapel/test/cli/lifecycle.browser.ts && bun packages/lapel/test/cli/command-proof.browser.ts",
-    "test:browser": "bun run build:example && bun tests/browser/run.ts shortcut && bun tests/browser/chrome-resources/browser.ts && bun tests/browser/worker-actions/browser.ts && bun tests/browser/navigation/browser.ts && bun tests/browser/surfaces/browser.ts",
+    "test:browser": "bun run build:example && bun tests/browser/run.ts shortcut && bun tests/browser/chrome-resources/browser.ts && bun tests/browser/worker-actions/browser.ts && bun tests/browser/navigation/browser.ts && bun tests/browser/surfaces/browser.ts && bun tests/browser/benchmark/browser.ts",
     "test:firefox": "bun tests/browser/firefox-run.ts",
     "test:webkit": "bun tests/browser/webkit.ts",
     "test:offline": "bun packages/lapel/test/cli/offline-firefox.browser.ts",

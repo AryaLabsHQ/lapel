@@ -1,6 +1,7 @@
 import { type Effect, Schema, type Scope } from "effect"
 import type { TargetName } from "./target.ts"
 
+export * as Benchmark from "./testing/benchmark.ts"
 export * as BrowserTest from "./testing/browser.ts"
 export { expectChecked } from "./testing/checked.ts"
 export * as Fixture from "./testing/fixture.ts"

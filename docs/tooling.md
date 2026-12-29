@@ -189,7 +189,7 @@ await Effect.runPromise(
 
 Choose an output directory outside `public/`, including when a symbolic link points into it. Otherwise subsequent builds could copy earlier bundles and ZIPs as assets. Lapel replaces an intact generated directory on successful builds, removing stale files. The hidden `.lapel` file records the generated paths and hashes. If you add or edit output files, move your work aside or choose a fresh `--outdir` before rebuilding.
 
-Run `bun lapel size --json` to see which scripts account for the download. Compare the raw and gzip sizes, then check the largest inputs for a dependency that reached an unexpected entry, such as a rich text editor in a popup. Use `--target firefox` for the Firefox build.
+Run `bun lapel size --json` to see which scripts account for the download. Compare the raw and gzip sizes, then check the largest inputs for a dependency that reached an unexpected entry, such as a rich text editor in a popup. Use `--target firefox` for the Firefox build. To measure how long a page takes to become usable, see [Measure extension startup](benchmark.md).
 
 Zip builds again, verifies the inventory and writes a sibling file such as `dist-1.0.0-6bc294f9b1fb.zip`. The name includes the manifest version and a hash of the archive bytes. The manifest is at the root, and the inventory stays out. Identical inputs with the same toolchain produce the same archive. A changed build gets its own filename. To try the Chrome build, extract its archive to an empty folder and load it unpacked in Chrome.
 

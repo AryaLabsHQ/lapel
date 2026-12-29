@@ -207,7 +207,9 @@ export function impact(
     !before ||
     (paths.has(entry) && !owned.has(entry)) ||
     changed.some((path) => {
-      if (path === "lapel.tests.ts" || owned.has(path)) return false
+      // Benchmarks select no tests and never enter a build.
+      if (path === "lapel.tests.ts" || path === "lapel.benchmarks.ts" || owned.has(path))
+        return false
       return !path.startsWith("../") || ![...importers([path])].some((user) => owned.has(user))
     })
   const old = new Map(before?.nodes.map((node) => [node.id, node]))

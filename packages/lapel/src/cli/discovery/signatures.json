@@ -447,6 +447,22 @@
     "source": "src/compiler.ts",
     "signature": "Safari.compile(graph: Extension.Graph): Effect.Effect<Plan, PlanError, never>"
   },
+  "Test.Benchmark.content": {
+    "source": "src/testing/benchmark.ts",
+    "signature": "Test.Benchmark.content(name: string, script: Script, options: Options<\"content\">): Test.Benchmark.Scenario"
+  },
+  "Test.Benchmark.make": {
+    "source": "src/testing/benchmark.ts",
+    "signature": "Test.Benchmark.make(suite: Test.Benchmark.Suite): Test.Benchmark.Suite"
+  },
+  "Test.Benchmark.newTab": {
+    "source": "src/testing/benchmark.ts",
+    "signature": "Test.Benchmark.newTab(name: string, page: NewTabPage, options: Options<\"newTab\">): Test.Benchmark.Scenario"
+  },
+  "Test.Benchmark.popup": {
+    "source": "src/testing/benchmark.ts",
+    "signature": "Test.Benchmark.popup(name: string, panel: Panel, options: Options<\"popup\">): Test.Benchmark.Scenario"
+  },
   "Test.Fixture.Clock": {
     "source": "src/testing/browser.ts",
     "signature": "Test.Fixture.Clock: \"clock\""
