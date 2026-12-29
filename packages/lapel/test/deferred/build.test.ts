@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { build } from "@lapeljs/core/build"
@@ -173,6 +173,59 @@ test("identical modules keep a file each", async () => {
   const { error, files } = await compile(cwd)
   expect(error).toBeUndefined()
   expect(holding(files, "new Map;export{")).toEqual(["popup/a.js", "popup/b.js"])
+})
+
+/** An icon package, whose side-effect-free barrel lets Bun skip the exports a page doesn't use. */
+function icons(cwd: string, extra: Readonly<Record<string, string>> = {}) {
+  const dir = join(cwd, "node_modules/fixture-icons")
+  mkdirSync(dir, { recursive: true })
+  const names = ["Home", "Search", "Unused"]
+  const files = {
+    "package.json": JSON.stringify({
+      name: "fixture-icons",
+      type: "module",
+      sideEffects: false,
+      exports: { ".": "./index.js" },
+    }),
+    "index.js": names.map((name) => `export { ${name} } from "./${name}.js"`).join("\n"),
+    ...Object.fromEntries(
+      names.map((name) => [`${name}.js`, `export const ${name} = "icon-${name}"`]),
+    ),
+    ...extra,
+  }
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
+}
+const barrel = {
+  ...small,
+  "feature.ts": `import { Search } from "fixture-icons"\nexport const feature = Search`,
+  "popup.ts": popup(`
+    import { Home } from "fixture-icons"
+    const Feature = Browser.lazy("Feature", () => import("./feature.ts"))
+    export default Panel.mount((root) =>
+      Effect.map(Effect.orDie(Feature), ({ feature }) => void (root.textContent = Home + feature)))
+  `),
+}
+
+test("a split page and its lazy module can share a side-effect-free package barrel", async () => {
+  using temp = workspace()
+  const cwd = project(temp.path, "barrel", barrel)
+  icons(cwd)
+  const { error, files } = await compile(cwd)
+  expect(error).toBeUndefined()
+  expect(holding(files, "icon-Home")).toEqual(["popup.js"])
+  expect(holding(files, "icon-Search")).toEqual(["popup/feature.js"])
+  expect(holding(files, "icon-Unused")).toEqual([])
+})
+
+test("a package barrel cannot bring in remote code", async () => {
+  using temp = workspace()
+  const cwd = project(temp.path, "remote-barrel", barrel)
+  icons(cwd, {
+    "Search.js": `export const Search = () => import("https://cdn.example.test/search.js")`,
+  })
+  const { error } = await compile(cwd)
+  expect(error).toMatchObject({ _tag: "PlanError", details: { code: "LAPEL_LAZY_MODULE" } })
+  expect(error?.message).toContain("Cannot package https://cdn.example.test/search.js")
 })
 
 test("Safari keeps lazy modules in the page's script", async () => {

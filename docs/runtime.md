@@ -317,6 +317,8 @@ Import the feature dynamically wherever you need it. A static import would pull 
 
 Chrome and Firefox builds write each feature to its own file next to the page's script. Safari builds keep the features in the page's script. Content scripts and extension workers always stay in one file.
 
+Compare startup size with the unsplit build. Shared chunks can cost more than the code you deferred.
+
 ## Run computation in a dedicated worker
 
 Syntax highlighting can interrupt typing. Give the highlighter an action that accepts code and returns spans. The page can keep handling input while the worker computes them.
