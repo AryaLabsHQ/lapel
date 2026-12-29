@@ -194,7 +194,8 @@ export async function openBrowser(
       async scenario(test, nodes) {
         if (test && !test.installation && ownsProfile(test)) {
           const { ownedScenario } = await import("./chrome-profile.ts")
-          return ownedScenario(unpacked, menus, test.uses)
+          // Without a private display, native cases are blocked before they get here.
+          return ownedScenario(unpacked, menus, test.uses, !!display && needsNative(test))
         }
         if (!test?.installation) {
           const { id, errors } = extension()

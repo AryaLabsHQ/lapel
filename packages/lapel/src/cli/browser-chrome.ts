@@ -192,8 +192,12 @@ export async function chromeScenario(
     )
   }
   cleanup.defer(closeLeftovers)
-  if (tokens) await closePages(await tabs.restore(tokens))
-  else {
+  if (tokens) {
+    const others = await tabs.restore(tokens)
+    // Chrome with a window quits when its last page closes. Leave a blank one, as a launch does.
+    await context.newPage()
+    await closePages(others)
+  } else {
     await closeLeftovers()
     await settings.close()
   }

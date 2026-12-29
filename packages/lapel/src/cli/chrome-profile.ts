@@ -6,6 +6,7 @@ import type { BrowserStep } from "../testing/protocol.ts"
 import { chromeScenario } from "./browser-chrome.ts"
 import { guardChromeProfile, type Menus, type ScenarioDriver } from "./browser-driver.ts"
 import { observeChromeErrors } from "./browser-errors.ts"
+import { openNative } from "./chrome-native.ts"
 import { launchBrowser } from "./dev/browser.ts"
 import { duringSession, SessionFailed } from "./failure.ts"
 import type { TestRef } from "./protocol.ts"
@@ -37,26 +38,33 @@ async function loaded(context: BrowserContext, path: string) {
 }
 
 /**
- * Run one case in its own headless profile, which outlives the browser and is deleted with
- * the case. Chrome forgets an unpacked extension when it quits. Loading the same path again
- * gives it the same id and its stored data.
+ * Run one case in its own profile, which outlives the browser and is deleted with the case.
+ * Chrome forgets an unpacked extension when it quits. Loading the same path again gives it
+ * the same id and its stored data.
+ *
+ * Chrome is headless unless the case needs native input. Then every launch uses one private
+ * display that only this case has, so its keys can't reach another Chrome's window.
  */
 export async function ownedScenario(
   unpacked: string,
   menus: Menus,
   uses: TestRef["uses"],
+  native: boolean,
 ): Promise<ScenarioDriver> {
   await using cleanup = new AsyncDisposableStack()
   // Chrome reports where links lead. The macOS temporary folder is behind one.
   const extension = await realpath(unpacked)
   const directory = await mkdtemp(join(tmpdir(), "lapel-profile-"))
   cleanup.defer(() => rm(directory, { recursive: true, force: true }))
+  const display = native
+    ? cleanup.use(await duringSession("The private display did not start.", openNative))
+    : undefined
 
   async function launch(step?: Relaunch, expected?: string) {
     const started = Date.now()
     await using resources = new AsyncDisposableStack()
     const context = await duringSession("Chrome did not start.", () =>
-      launchBrowser(true, undefined, {
+      launchBrowser(!display, display?.env, {
         directory,
         extension,
         restore: step?.op === "browser.restore",
@@ -88,7 +96,7 @@ export async function ownedScenario(
           : "Chrome could not open the scenario's page.",
         () =>
           guard(() =>
-            chromeScenario(context, id, undefined, menus, {
+            chromeScenario(context, id, display, menus, {
               uses,
               quit,
               restarted: !!step,

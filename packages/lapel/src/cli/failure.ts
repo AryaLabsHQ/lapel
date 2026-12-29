@@ -83,6 +83,7 @@ export class BrowserFailure extends Error {
 
 /** Which part of preparing the browser failed. Only these strings reach a report. */
 export const SessionProblem = Schema.Literals([
+  "The private display did not start.",
   "Chrome did not start.",
   "Chrome did not enable the extension.",
   "Chrome could not open the scenario's page.",
