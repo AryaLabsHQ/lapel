@@ -1,14 +1,15 @@
 import { type Cause, Effect, Exit, type Fiber, Option, Schema, Scope } from "effect"
 import { defect, type Route } from "../chrome/channel.ts"
+import { Reply } from "../protocol.ts"
 
 const id = Schema.Int
-// The action's own schemas check a payload or reply. These only route it.
+// The action's own schemas check the payload and the value inside a reply.
 const Message = Schema.TaggedUnion({
   Call: { id, action: Schema.String, payload: Schema.Unknown },
   Cancel: { id },
 })
 type Message = typeof Message.Type
-const Answer = Schema.Struct({ id, reply: Schema.Unknown })
+const Answer = Schema.Struct({ id, reply: Reply })
 const strict = { onExcessProperty: "error" } as const
 const decodeMessage = Schema.decodeUnknownOption(Message, strict)
 const decodeAnswer = Schema.decodeUnknownOption(Answer, strict)
@@ -84,7 +85,7 @@ declare const self: {
 
 /** Answer the page that started this worker. Nothing else can reach it. */
 export function installCompute(routes: readonly Route[]) {
-  const running = new Map<number, Fiber.Fiber<unknown, Cause.NoSuchElementError>>()
+  const running = new Map<number, Fiber.Fiber<Reply, Cause.NoSuchElementError>>()
   self.addEventListener("message", ({ data }) => {
     const message = decodeMessage(data)
     if (Option.isNone(message)) return

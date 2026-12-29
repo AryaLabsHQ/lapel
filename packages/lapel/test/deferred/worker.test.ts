@@ -111,3 +111,27 @@ test("a missing file or a malformed answer fails the call instead of leaving it 
     broken,
   )
 })
+
+test("a malformed reply stops the worker for every call and the next one starts again", async () => {
+  const broken = join(temp.path, "malformed.js")
+  writeFileSync(
+    broken,
+    `let calls = 0
+    self.onmessage = ({ data: { id, action } }) => {
+      calls++
+      if (action === "count") self.postMessage({ id, reply: { _tag: "Success", value: calls } })
+      if (action === "malformed") self.postMessage({ id, reply: null })
+    }`,
+  )
+  await run(
+    (send) =>
+      Effect.gen(function* () {
+        const waiting = yield* Effect.forkDetach(send("wait", null), { startImmediately: true })
+        expect(yield* send("count", null)).toEqual({ _tag: "Success", value: 2 })
+        expect(yield* Effect.flip(send("malformed", null))).toBe("Stopped")
+        expect(yield* Effect.flip(Fiber.join(waiting))).toBe("Stopped")
+        expect(yield* send("count", null)).toEqual({ _tag: "Success", value: 1 })
+      }),
+    broken,
+  )
+})
