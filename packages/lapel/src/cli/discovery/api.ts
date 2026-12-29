@@ -514,7 +514,7 @@ describe(
   "Chrome.NewTab",
   ["newtab"],
   [],
-  "Replace Chrome’s new tab page. The page has the same commands, command, query, mutation, mount and implement methods as Chrome.Popup. An extension with only a new tab has no toolbar action, popup or worker.",
+  "Replace Chrome’s new tab page. The page has the same commands, command, query, mutation, mount and implement methods as Chrome.Popup. An extension with only a new tab has no action, popup or background worker in the manifest.",
   'Chrome.NewTab("NewTab", { title: "New Tab", entry: "./new-tab.ts", styles: ["./new-tab.css"], description: "Notes on every new tab", html: { lang: "en", class: "dark" } })',
   [
     "Chrome.Popup",

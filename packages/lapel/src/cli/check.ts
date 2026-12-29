@@ -308,7 +308,8 @@ export function impact(
       ...(unobservable.length && {
         unobservable: {
           ids: unobservable,
-          reason: "Main-world scripts have no trace hooks. No test can show that they ran.",
+          reason:
+            "Main-world scripts have no trace hooks. Assert the change you expect to see on the page.",
         },
       }),
       // A browser registration drives a popup click. Even a matching id cannot

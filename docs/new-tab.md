@@ -1,6 +1,6 @@
 # Replace Chrome's new tab page
 
-This extension opens a note on every new tab. It keeps the note on this computer and follows the reader's theme across devices. An extension with only a new tab has no toolbar button, popup or worker.
+This extension opens a note on every new tab. It keeps the note on this computer and follows the reader's theme across devices. An extension with only a new tab has no `action`, popup or background worker in the manifest.
 
 `Chrome.NewTab` requires a Chrome target. Firefox and Safari reject it. Chrome lets one extension replace the page at a time, and it asks people to confirm the change the first time they open a tab.
 
