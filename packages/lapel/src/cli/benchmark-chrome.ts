@@ -11,6 +11,7 @@ import {
   observeStartup,
 } from "./benchmark-observer.ts"
 import { guardChromeProfile } from "./browser-driver.ts"
+import { scenarioPage } from "./benchmark-size.ts"
 import { loaded } from "./chrome-profile.ts"
 import { launchBrowser } from "./dev/browser.ts"
 import { Diagnostic } from "./protocol.ts"
@@ -172,7 +173,8 @@ async function openFixture(
   page: Page,
   fixture: NonNullable<Extract<Scenario, { page?: unknown }>["page"]>,
 ) {
-  const url = fixture.url ?? "https://page.fixture.test/"
+  // Chrome requests an address without a path as the root path.
+  const { href: url } = new URL(fixture.url ?? "https://page.fixture.test/")
   // Page routes run before the profile's own, which refuses every request.
   await page.route("**/*", (route) =>
     route.request().url() === url && route.request().isNavigationRequest()
@@ -191,7 +193,12 @@ async function observePage(page: Page, scenario: Scenario, address: string) {
   )
 }
 
-async function open(context: BrowserContext, id: string, scenario: Scenario): Promise<Times> {
+async function open(
+  context: BrowserContext,
+  id: string,
+  scenario: Scenario,
+  popup: string | undefined,
+): Promise<Times> {
   // Closing at once would push the page's remaining work into the next open.
   const finished = async (times: Promise<Times>) => {
     const result = await times
@@ -214,7 +221,7 @@ async function open(context: BrowserContext, id: string, scenario: Scenario): Pr
   await page.waitForLoadState("load")
   await page.bringToFront()
   await using watched = await watchPopup(context, scenario, origin)
-  await using _popup = await openToolbar(page, id).catch(() => {
+  await using _popup = await openToolbar(page, id, popup).catch(() => {
     throw new Unopened("unopened")
   })
   return await finished(watched.times())
@@ -278,6 +285,7 @@ async function retried<A>(run: () => Promise<A>) {
 /** Measure one scenario on one unpacked build. Every profile lives under `directory`. */
 export async function benchmarkBuild(unpacked: string, scenario: Scenario, directory: string) {
   const extension = await realpath(unpacked)
+  const popup = scenarioPage(extension, "popup")
   await using cleanup = new AsyncDisposableStack()
   const profiles = await mkdtemp(join(directory, "profiles-"))
   cleanup.defer(() => rm(profiles, { recursive: true, force: true }))
@@ -303,7 +311,7 @@ export async function benchmarkBuild(unpacked: string, scenario: Scenario, direc
       guard(async () => {
         await seed(context, id, scenario)
         await Bun.sleep(quiet.seeded)
-        return open(context, id, scenario)
+        return open(context, id, scenario, popup)
       }),
     )
   }
@@ -317,7 +325,7 @@ export async function benchmarkBuild(unpacked: string, scenario: Scenario, direc
         try {
           await using chrome = await launch(extension, profile)
           await Bun.sleep(quiet.launched)
-          return await chrome.guard(() => open(chrome.context, chrome.id, scenario))
+          return await chrome.guard(() => open(chrome.context, chrome.id, scenario, popup))
         } finally {
           await rm(profile, { recursive: true, force: true })
         }

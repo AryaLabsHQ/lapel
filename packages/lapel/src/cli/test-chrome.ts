@@ -42,8 +42,13 @@ async function prepareDesktop(browser: CDPSession, page: CDPSession) {
   })
 }
 
-export async function openToolbar(page: Page, id: string) {
+/** A page can route by fragment while it loads. */
+const withoutFragment = (url: string) => url.split("#")[0]
+
+/** Another framework's build can keep its popup at a path other than Lapel's. */
+export async function openToolbar(page: Page, id: string, popup = "popup.html") {
   const context = page.context()
+  const address = withoutFragment(new URL(popup, `chrome-extension://${id}/`).href)
   const url = page.url()
   await page.bringToFront()
   const cdp = await context.newCDPSession(page)
@@ -67,7 +72,7 @@ export async function openToolbar(page: Page, id: string) {
     while (Date.now() < until) {
       const { targetInfos } = await cdp.send("Target.getTargets")
       const target = targetInfos.find(
-        (t) => t.url === `chrome-extension://${id}/popup.html` && !before.has(t.targetId),
+        (t) => withoutFragment(t.url) === address && !before.has(t.targetId),
       )
       if (!target) {
         await Bun.sleep(20)
@@ -192,7 +197,7 @@ async function openPreview(
 }
 
 async function waitForDocument(send: CDPSession["send"], url: string, options?: Preview) {
-  const expression = `location.href === ${JSON.stringify(url)} && document.readyState === "complete"`
+  const expression = `location.href.split("#")[0] === ${JSON.stringify(withoutFragment(url))} && document.readyState === "complete"`
   const viewport = options
     ? ` && innerWidth === ${options.width} && innerHeight === ${options.height}
     && Math.abs(devicePixelRatio - ${options.zoom ?? 1}) < 0.001

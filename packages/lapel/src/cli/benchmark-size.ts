@@ -34,12 +34,17 @@ function linked(html: string) {
   return files
 }
 
+/** The address in the package of the page that a scenario opens. */
+export function scenarioPage(outdir: string, kind: "newTab" | "popup") {
+  const { action, chrome_url_overrides } = readManifest(outdir)
+  return kind === "newTab" ? chrome_url_overrides?.newtab : action?.default_popup
+}
+
 /**
  * What a build loads with the scenario's page, read from the files themselves so that any build
  * can be compared. Dynamic imports and dedicated workers load later and stay out.
  */
 export function startupSize(outdir: string, { kind, id }: Pick<Scenario, "kind" | "id">) {
-  const manifest = readManifest(outdir)
   const pending: string[] = []
   // An address on another origin isn't part of the package.
   const add = (from: string, path: string) => {
@@ -47,17 +52,18 @@ export function startupSize(outdir: string, { kind, id }: Pick<Scenario, "kind" 
     if (url?.protocol === "file:") pending.push(decodeURIComponent(url.pathname.slice(1)))
   }
   if (kind === "content") {
-    const scripts = manifest.content_scripts ?? []
+    const scripts = readManifest(outdir).content_scripts ?? []
     const file = `content/${id}.js`
     const own = scripts.filter(({ js }) => js?.includes(file))
     // Another framework names its files differently. Count every script it registers.
     for (const { js = [], css = [] } of own.length ? own : scripts)
       for (const path of [...js, ...css]) add("", path)
   } else {
-    const page =
-      kind === "newTab" ? manifest.chrome_url_overrides?.newtab : manifest.action?.default_popup
+    const page = scenarioPage(outdir, kind)
     if (!page) return
-    for (const path of linked(readFileSync(join(outdir, page), "utf8"))) add(page, path)
+    // The address can carry a query or fragment for the page's own use.
+    const [file = ""] = page.split(/[?#]/)
+    for (const path of linked(readFileSync(join(outdir, file), "utf8"))) add(file, path)
   }
   const files = new Map<string, { bytes: number; gzip: number }>()
   for (const path of pending) {

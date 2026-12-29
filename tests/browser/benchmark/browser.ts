@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -58,14 +59,29 @@ async function json(cwd: string, name: string, args: string[], code: number) {
   return JSON.parse(result.stdout)
 }
 
+function replace(file: string, from: string, to: string) {
+  const text = readFileSync(file, "utf8")
+  assert.ok(text.includes(from), `${file} has no ${from}`)
+  writeFileSync(file, text.replace(from, to))
+}
+
 /** Both builds are the same, so everything but the times is known. */
 async function compares() {
   const old = join(work.path, "old")
   const built = await start(import.meta.dir, "build", ["build", "--outdir", old]).finished
   assert.equal(built.code, 0, built.stderr)
-  const reports = await Promise.all(
-    ["LongNote", "CopyPage", "ArticleOutline"].map((name) => compare(name, old)),
-  )
+  // Other frameworks choose their own popup path.
+  const moved = join(work.path, "moved")
+  cpSync(old, moved, { recursive: true })
+  mkdirSync(join(moved, "panel"))
+  renameSync(join(moved, "popup.html"), join(moved, "panel/index.html"))
+  replace(join(moved, "panel/index.html"), 'src="popup.js"', 'src="../popup.js"')
+  replace(join(moved, "manifest.json"), "popup.html", "panel/index.html?from=toolbar")
+  const reports = await Promise.all([
+    compare("LongNote", old),
+    compare("CopyPage", moved),
+    compare("ArticleOutline", old),
+  ])
   return reports[0]
 }
 
@@ -105,7 +121,7 @@ async function compare(scenario: string, old: string) {
   return report.chrome
 }
 
-function variant(name: string, edit: (source: string) => string) {
+function variant(name: string, edits: Record<string, string>) {
   const directory = join(work.path, `${name}-project`)
   cpSync(import.meta.dir, directory, { recursive: true })
   mkdirSync(join(directory, "node_modules/@lapeljs"), { recursive: true })
@@ -114,19 +130,17 @@ function variant(name: string, edit: (source: string) => string) {
     realpathSync(join(root, "packages/lapel/node_modules/effect")),
     join(directory, "node_modules/effect"),
   )
-  const suite = join(directory, "lapel.benchmarks.ts")
-  const source = readFileSync(suite, "utf8")
-  const edited = edit(source)
-  assert.notEqual(edited, source)
-  writeFileSync(suite, edited)
+  for (const [from, to] of Object.entries(edits))
+    replace(join(directory, "lapel.benchmarks.ts"), from, to)
   return directory
 }
 
 /** A page that never becomes usable names the conditions it missed. */
 async function reportsUnmet() {
-  const directory = variant("unmet", (source) =>
-    source.replace("atLeast: 240", "atLeast: 241").replace('"button", text', '"[", text'),
-  )
+  const directory = variant("unmet", {
+    "atLeast: 240": "atLeast: 241",
+    '"button", text': '"[", text',
+  })
   const open = (name: string, scenario: string) =>
     json(directory, name, ["--scenario", scenario, "--cold", "1", "--warm", "0"], 1)
   const [unmet, invalid] = await Promise.all([open("unmet", "LongNote"), open("bad", "CopyPage")])
@@ -136,6 +150,18 @@ async function reportsUnmet() {
   assert.equal(invalid.code, "LAPEL_BENCHMARK_OPEN")
   assert.equal(invalid.resource, "Panel")
   assert.match(invalid.message, /invalid selector/)
+}
+
+/** An address can leave out the root path. */
+async function opensOrigin() {
+  const directory = variant("origin", { "article.fixture.test/long": "article.fixture.test" })
+  const report = await json(
+    directory,
+    "origin",
+    ["--scenario", "ArticleOutline", "--cold", "1", "--warm", "0"],
+    0,
+  )
+  assert.equal(report.scenarios[0].cold.current.ready.samples.length, 1)
 }
 
 /** Interrupting closes Chrome and removes every profile. */
@@ -165,5 +191,5 @@ async function stops() {
   assert.deepEqual(left(), [])
 }
 
-const [chrome] = await Promise.all([compares(), reportsUnmet(), stops()])
+const [chrome] = await Promise.all([compares(), reportsUnmet(), opensOrigin(), stops()])
 console.log(`Chromium ${chrome} passed startup benchmarks, unmet conditions and interruption`)
