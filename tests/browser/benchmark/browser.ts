@@ -25,7 +25,12 @@ function start(cwd: string, name: string, args: string[]) {
   mkdirSync(temporary)
   const child = Bun.spawn([process.execPath, cli, ...args], {
     cwd,
-    env: { ...process.env, TMPDIR: temporary },
+    env: {
+      ...process.env,
+      TMPDIR: temporary,
+      // Hosted Linux runners refuse Chrome's sandbox. These pages are this folder's own fixtures.
+      ...(process.platform === "linux" && { LAPEL_TEST_NO_SANDBOX: "1" }),
+    },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
