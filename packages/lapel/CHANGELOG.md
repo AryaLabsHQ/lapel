@@ -1,3 +1,21 @@
+## @lapeljs/core@0.7.0
+
+### Start reading storage before the page mounts
+
+Declare the storage a popup or new tab needs at startup. Lapel can begin preparing it while the page loads and reuse the result when the app opens the resource. Documents still go through validation and recovery before editing begins.
+
+### Measure extension startup in Chromium
+
+Use `lapel benchmark` to measure how long a page takes to become usable. Choose a readiness check that reflects what someone can do, then compare repeated runs and set a budget for regressions.
+
+### Choose when a content script starts
+
+Run a small check before starting the full script. An extension can skip pages it cannot handle or wait for the first shortcut before starting its interface.
+
+### Move work off the startup path
+
+Load a feature when someone opens it, or send expensive computation to a dedicated worker. Lapel packages the local modules with your extension and checks worker requests and replies against their schemas.
+
 ## @lapeljs/core@0.6.0
 
 ### Keep edits when a popup or tab closes
