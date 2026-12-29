@@ -28,6 +28,7 @@
     "test:browser": "bun run build:example && bun tests/browser/run.ts shortcut && bun tests/browser/chrome-resources/browser.ts && bun tests/browser/worker-actions/browser.ts && bun tests/browser/navigation/browser.ts && bun tests/browser/surfaces/browser.ts",
     "test:firefox": "bun tests/browser/firefox-run.ts",
     "test:webkit": "bun tests/browser/webkit.ts",
+    "test:offline": "bun packages/lapel/test/cli/offline-firefox.browser.ts",
     "test:markdown": "bun tests/browser/run.ts markdown",
     "tegami": "bun scripts/tegami.mts"
   },
