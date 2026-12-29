@@ -3,6 +3,7 @@ import * as Action from "../action.ts"
 import type { AutomaticScript, ScriptRegistration } from "../registration.ts"
 import { make, PlanError, Registry, type Resource, validId } from "../resource.ts"
 import { type Automatic, automaticMethods, type WithActions } from "./automatic.ts"
+import { type MainWorld, mainWorldMethods } from "./main-world.ts"
 import { validMatches } from "./matches.ts"
 
 interface ScriptLocation {
@@ -11,13 +12,26 @@ interface ScriptLocation {
   readonly world: "isolated"
 }
 
-export type AutomaticContentScriptProps<D extends Action.Definitions = never> = AutomaticScript & {
+type Placement = Omit<AutomaticScript, "world">
+
+export type AutomaticContentScriptProps<D extends Action.Definitions = never> = Placement & {
   readonly entry: string
   readonly injection: "automatic"
   readonly world: "isolated"
 } & ([D] extends [never] ? { readonly actions?: never } : { readonly actions: D })
 
-type AutomaticProps = AutomaticContentScriptProps | AutomaticContentScriptProps<Action.Definitions>
+/** The page's own world has no extension APIs. Its scripts take no bindings and declare no actions. */
+export type MainContentScriptProps = Placement & {
+  readonly entry: string
+  readonly injection: "automatic"
+  readonly world: "main"
+  readonly actions?: never
+}
+
+type AutomaticProps =
+  | AutomaticContentScriptProps
+  | AutomaticContentScriptProps<Action.Definitions>
+  | MainContentScriptProps
 
 function scriptResource(id: string, props: ScriptLocation | AutomaticProps) {
   const host: Resource<ScriptRegistration> = make(
@@ -37,22 +51,28 @@ function scriptResource(id: string, props: ScriptLocation | AutomaticProps) {
               capability: "automatic",
             },
           })
-        const { matches, runAt } = props
+        const { matches, runAt, broadAccess, world } = props
         if (
           !validId(id) ||
           typeof props.entry !== "string" ||
           !props.entry.trim() ||
-          props.world !== "isolated" ||
+          (world !== "isolated" && world !== "main") ||
+          (world === "main" && props.actions !== undefined) ||
           (props.actions !== undefined && (!props.actions || !Object.keys(props.actions).length)) ||
-          !validMatches(matches) ||
+          !validMatches(matches, broadAccess) ||
           !["document_start", "document_end", "document_idle"].includes(runAt)
         ) {
           return yield* new PlanError({
-            message: `Invalid automatic content script ${id}. Expected an isolated entry, unique match patterns, a valid runAt and nonempty actions if specified.`,
+            message: `Invalid automatic content script ${id}. Expected a local entry, unique match patterns, a valid runAt and nonempty actions if specified. Patterns for every host or local files need a broadAccess reason, and other patterns take none. Only isolated scripts can declare actions.`,
             details: { code: "LAPEL_CONTENT_CONTRACT", resource: id },
           })
         }
-        automatic = { matches: [...matches].sort(), runAt }
+        automatic = {
+          matches: [...matches].sort(),
+          runAt,
+          ...(broadAccess !== undefined && { broadAccess }),
+          ...(world === "main" && { world }),
+        }
       } else if (!validId(id) || props.world !== "isolated" || props.injection !== "on-demand") {
         return yield* new PlanError({ message: `Invalid on-demand content script: ${id}` })
       }
@@ -95,6 +115,7 @@ export function ChromeContentScript<const Id extends string>(
   id: Id,
   props: AutomaticContentScriptProps,
 ): Automatic
+export function ChromeContentScript(id: string, props: MainContentScriptProps): MainWorld
 export function ChromeContentScript<const D extends Action.Definitions>(
   id: string,
   props: keyof D extends never ? never : AutomaticContentScriptProps<D>,
@@ -108,11 +129,17 @@ export function ChromeContentScript(
   props: ContentScriptProps | AutomaticProps,
 ): Resource<ScriptRegistration> {
   if (props.injection !== "automatic") return ContentScript(id, props)
+  if (props.world === "main") return mainWorldMethods(automaticHost(id, props))
   return automaticMethods(automaticHost(id, props), props.actions)
 }
 
 export function automaticHost(id: string, props: AutomaticProps) {
   // Keep sender authorization aligned with the match patterns used by the manifest.
   const matches = Array.isArray(props.matches) ? Object.freeze([...props.matches]) : props.matches
-  return Object.assign(scriptResource(id, { ...props, matches }), { matches })
+  const { broadAccess, world } = props
+  return Object.assign(scriptResource(id, { ...props, matches }), {
+    matches,
+    world,
+    ...(broadAccess !== undefined && { broadAccess }),
+  })
 }

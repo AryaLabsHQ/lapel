@@ -52,7 +52,10 @@ Panel.commands(
   { onDefect },
 )
 // @ts-expect-error Command defects require a message mapping.
+Panel.commands(Message, { Read: { uses: {}, run: () => Effect.never } })
+// Without commands there is no defect to report.
 Panel.commands(Message, {})
+Panel.commands(Message)
 
 const Other = Chrome.Popup("Other", { title: "Other", entry: import.meta.url })
 const view = Html.component({

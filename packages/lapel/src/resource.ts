@@ -4,6 +4,7 @@ import type { Capability, Permission, WorkerPermission } from "./capability.ts"
 import type { Edge, MenuPlan } from "./plan.ts"
 import type {
   CommandRegistration,
+  NewTabRegistration,
   PopupRegistration,
   ScriptRegistration,
   WorkerRegistration,
@@ -42,6 +43,18 @@ export interface Omission {
   readonly reason: string
 }
 
+interface StorageClaim {
+  readonly area: "local" | "sync"
+  readonly key: string
+  /** A collection owns every key that starts with this one. */
+  readonly prefix: boolean
+  readonly owner: string
+}
+
+/** A script in the page's own world has no extension APIs, so it can never be a caller. */
+export const isolated = (script: ScriptRegistration | undefined) =>
+  script?.automatic && script.automatic.world !== "main" ? script : undefined
+
 export const createRegistry = (namespace: string, target: Target = chromeTarget()) => ({
   target,
   namespace,
@@ -51,6 +64,8 @@ export const createRegistry = (namespace: string, target: Target = chromeTarget(
   identities: new Map<string, object>(),
   worker: undefined as WorkerRegistration | undefined,
   popups: new Map<string, PopupRegistration>(),
+  newTab: undefined as NewTabRegistration | undefined,
+  storage: [] as StorageClaim[],
   menus: new Map<string, MenuPlan>(),
   commands: new Map<string, CommandRegistration>(),
   scripts: new Map<string, ScriptRegistration>(),

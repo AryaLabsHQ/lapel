@@ -33,7 +33,7 @@ export const Reason = Schema.Literals([
 ])
 
 export const TraceContext = Schema.Struct({
-  host: Schema.Literals(["worker", "content", "popup"]),
+  host: Schema.Literals(["worker", "content", "popup", "newtab"]),
   revision: Revision,
 })
 export type TraceContext = typeof TraceContext.Type

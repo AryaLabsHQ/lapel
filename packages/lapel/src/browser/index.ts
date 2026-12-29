@@ -39,7 +39,7 @@ export const Command = (name: string, props: CommandProps, action: CommandAction
 
   return Object.assign(command, {
     shortcut: Binding.define(`Command/${name}/shortcut`, {
-      hosts: ["popup"],
+      hosts: ["popup", "newtab"],
       owner: command,
       run: () => lookupShortcut(name),
     }),
@@ -52,11 +52,11 @@ export const document = Binding.handle<"content", Document>(() => ({
   get: () => globalThis.document,
 }))
 
-export type ContextMenuProps = Pick<MenuPlan, "title" | "contexts">
+export type ContextMenuProps = Pick<MenuPlan, "title" | "contexts" | "frame">
 
 export const ContextMenu = (
   name: string,
-  { title, contexts }: ContextMenuProps,
+  { title, contexts, frame }: ContextMenuProps,
   action: CommandAction,
 ) =>
   make(
@@ -68,14 +68,22 @@ export const ContextMenu = (
         !title.trim() ||
         !contexts.length ||
         new Set(contexts).size !== contexts.length ||
-        contexts.some((context) => !["page", "frame", "selection"].includes(context))
+        contexts.some((context) => !["page", "frame", "selection"].includes(context)) ||
+        (frame !== undefined && frame !== "top")
       ) {
         return yield* new PlanError({ message: `Invalid context menu: ${name}` })
       }
       const graph = yield* Registry
       const target = yield* commandTarget(action)
       yield* Binding.link(name, "invoke", target.id, ["activeTab", "scripting", "contextMenus"])
-      graph.menus.set(name, { name, title, contexts, action: target.id, file: target.file })
+      graph.menus.set(name, {
+        name,
+        title,
+        contexts,
+        ...(frame && { frame }),
+        action: target.id,
+        file: target.file,
+      })
       return { name }
     }),
   )
@@ -87,6 +95,9 @@ export { navigation, type PageNavigation } from "../chrome/navigation.ts"
 export { type PanelImplementation, Popup, type PopupProps } from "../chrome/panel.ts"
 export { closePopup, openShortcuts, PopupError } from "../chrome/popup.ts"
 export type {
+  StorageArea,
+  StorageChanges,
+  StorageCollectionOptions,
   StorageField,
   StorageFields,
   StoragePatch,

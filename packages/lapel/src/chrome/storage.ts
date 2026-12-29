@@ -1,8 +1,19 @@
 import { Data, Effect, Schema } from "effect"
 import * as Binding from "../binding.ts"
-import { api } from "../browser/platform.ts"
 import { make, PlanError, validId } from "../resource.ts"
 import { persistent } from "./persistent.ts"
+import {
+  changesBinding,
+  claimKeys,
+  isStorageArea,
+  keyId,
+  type RawChanges,
+  type StorageArea,
+  storageAccess as access,
+  storageArea,
+} from "./storage-area.ts"
+
+export type { StorageArea } from "./storage-area.ts"
 
 const Version = Schema.Int.check(Schema.isGreaterThan(0))
 const validVersion = Schema.is(Version)
@@ -29,23 +40,32 @@ export interface StorageOptions<A> {
   readonly version: number
   /** Each previous version decodes its stored JSON directly to the current type. */
   readonly migrations?: Readonly<Record<number, Schema.Codec<NoInfer<A>, unknown>>>
+  /** Local by default. Sync follows a signed-in browser profile and has small quotas. */
+  readonly area?: StorageArea
 }
+
+export type StorageField<A> = Data.TaggedEnum<{
+  Present: { readonly value: A }
+  Missing: Record<never, never>
+  Malformed: Record<never, never>
+}>
+
+const Field = Data.taggedEnum<StorageField<unknown>>()
 
 /** @internal Host-independent codec shared by browser and in-memory storage. */
 export const storageCodec = Symbol("lapel/storageCodec")
 
-const access = {
-  permissions: ["storage"],
-  hosts: ["content", "popup", "worker"],
-} as const
-
 /** Read migrations never write back implicitly. An explicit write stores the current version. */
-export function Storage<A>(key: string, { schema, version, migrations = {} }: StorageOptions<A>) {
+export function Storage<A>(
+  key: string,
+  { schema, version, migrations = {}, area = "local" }: StorageOptions<A>,
+) {
+  const id = keyId(area, key)
   const owner = make(
     "Browser.Storage",
-    `Storage/${key}`,
+    id,
     Effect.gen(function* () {
-      if (!validId(key) || !validVersion(version)) {
+      if (!validId(key) || !validVersion(version) || !isStorageArea(area)) {
         return yield* new PlanError({
           message: `Invalid storage key or version: ${key}@${version}`,
         })
@@ -58,6 +78,7 @@ export function Storage<A>(key: string, { schema, version, migrations = {} }: St
           })
         }
       }
+      yield* claimKeys(id, area, [key])
       return { key, version }
     }),
   )
@@ -92,15 +113,13 @@ export function Storage<A>(key: string, { schema, version, migrations = {} }: St
       Effect.mapError(() => new StorageError({ key, reason: "EncodeFailed" })),
       Effect.map((value) => ({ version, value })),
     )
+  const store = storageArea(area, (reason) => new StorageError({ key, reason }))
   const read = Binding.define(`${owner.id}/read`, {
     owner,
     ...access,
     run: () =>
       Effect.gen(function* () {
-        const items = yield* Effect.tryPromise({
-          try: () => api().storage.local.get(key),
-          catch: () => new StorageError({ key, reason: "ReadFailed" }),
-        })
+        const items = yield* store.get(key)
         if (!Object.hasOwn(items, key)) return yield* new StorageError({ key, reason: "Missing" })
         return yield* decode(items[key])
       }),
@@ -108,16 +127,30 @@ export function Storage<A>(key: string, { schema, version, migrations = {} }: St
   const write = Binding.define(`${owner.id}/write`, {
     owner,
     ...access,
-    run: (input: A) =>
-      Effect.gen(function* () {
-        const record = yield* encode(input)
-        yield* Effect.tryPromise({
-          try: () => api().storage.local.set({ [key]: record }),
-          catch: () => new StorageError({ key, reason: "WriteFailed" }),
-        })
-      }),
+    run: (input: A) => Effect.flatMap(encode(input), (record) => store.set({ [key]: record })),
   })
-  return Object.assign(owner, { read, write, [storageCodec]: { key, version, encode, decode } })
+  const remove = Binding.define(`${owner.id}/remove`, {
+    owner,
+    ...access,
+    run: () => store.remove([key]),
+  })
+  const decodeChange = (raw: RawChanges): Effect.Effect<StorageField<A>> => {
+    const change = raw.get(key)
+    if (!change || !("value" in change)) return Effect.succeed(Field.Missing())
+    return Effect.match(decode(change.value), {
+      onFailure: () => Field.Malformed(),
+      onSuccess: (value) => ({ _tag: "Present", value }),
+    })
+  }
+  const changes = changesBinding(owner, area, (name) => name === key, decodeChange)
+  return Object.assign(owner, {
+    area,
+    read,
+    write,
+    remove,
+    changes,
+    [storageCodec]: { key, version, encode, decode, decodeChange },
+  })
 }
 
 Storage.persistent = persistent
@@ -125,17 +158,9 @@ Storage.persistent = persistent
 export type StorageFields = Readonly<Record<string, Schema.Codec<unknown, unknown>>>
 
 export interface StorageRecordOptions<F extends StorageFields> {
-  readonly area: "local"
+  readonly area: StorageArea
   readonly fields: F
 }
-
-export type StorageField<A> = Data.TaggedEnum<{
-  Present: { readonly value: A }
-  Missing: Record<never, never>
-  Malformed: Record<never, never>
-}>
-
-const Field = Data.taggedEnum<StorageField<unknown>>()
 
 export type StorageSnapshot<F extends StorageFields> = {
   readonly [K in keyof F]: StorageField<F[K]["Type"]>
@@ -144,6 +169,9 @@ export type StorageSnapshot<F extends StorageFields> = {
 export type StoragePatch<F extends StorageFields> = {
   readonly [K in keyof F]?: F[K]["Type"]
 }
+
+/** Only the fields that changed. A removed key is Missing. */
+export type StorageChanges<F extends StorageFields> = Partial<StorageSnapshot<F>>
 
 /** @internal Reuse the browser's field codecs in simulated hosts. */
 export const recordCodec = Symbol("lapel/recordCodec")
@@ -157,7 +185,22 @@ function dictionary(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null
 }
 
-/** Access existing local keys directly. A read never repairs or defaults the stored values. */
+function decodeField<A>(
+  schema: Schema.Codec<A, unknown>,
+  change: { readonly value?: unknown } | undefined,
+): Effect.Effect<StorageField<A>> {
+  if (!change || !("value" in change)) return Effect.succeed(Field.Missing())
+  if (!isJson(change.value)) return Effect.succeed(Field.Malformed())
+  return Effect.match(Schema.decodeUnknownEffect(schema, strict)(change.value), {
+    onFailure: () => Field.Malformed(),
+    onSuccess: (value) => ({ _tag: "Present", value }),
+  })
+}
+
+const own = (items: Record<string, unknown>, key: string) =>
+  Object.hasOwn(items, key) ? { value: items[key] } : undefined
+
+/** Access existing keys directly. A read never repairs or defaults the stored values. */
 Storage.record = function record<const F extends StorageFields>(
   name: string,
   { area, fields }: StorageRecordOptions<F>,
@@ -169,16 +212,17 @@ Storage.record = function record<const F extends StorageFields>(
     "Browser.Storage.record",
     `StorageRecord/${name}`,
     Effect.gen(function* () {
-      if (!validId(name) || area !== "local" || !validFields) {
-        return yield* new PlanError({ message: `Invalid local storage record: ${name}` })
+      if (!validId(name) || !isStorageArea(area) || !validFields) {
+        return yield* new PlanError({ message: `Invalid storage record: ${name}` })
       }
       for (const [key, schema] of codecs) {
         if (!validId(key) || !Schema.isSchema(schema)) {
           return yield* new PlanError({ message: `Invalid storage field in ${name}: ${key}` })
         }
         // Raw and versioned declarations share the same physical key space.
-        yield* make("Browser.Storage.field", `Storage/${key}`, Effect.void)
+        yield* make("Browser.Storage.field", keyId(area, key), Effect.void)
       }
+      yield* claimKeys(`StorageRecord/${name}`, area, keys)
       return { area, keys }
     }),
   )
@@ -187,25 +231,19 @@ Storage.record = function record<const F extends StorageFields>(
     Effect.gen(function* () {
       if (!dictionary(items)) return yield* failure("ReadFailed")
       const result: [string, StorageField<unknown>][] = []
-      for (const [key, schema] of codecs) {
-        if (!Object.hasOwn(items, key)) {
-          result.push([key, Field.Missing()])
-          continue
-        }
-        const raw = items[key]
-        if (!isJson(raw)) {
-          result.push([key, Field.Malformed()])
-          continue
-        }
-        const parse = Schema.decodeUnknownEffect(schema, strict)
-        const field = yield* Effect.match(parse(raw), {
-          onFailure: () => Field.Malformed(),
-          onSuccess: (value) => Field.Present({ value }),
-        })
-        result.push([key, field])
-      }
+      for (const [key, schema] of codecs)
+        result.push([key, yield* decodeField(schema, own(items, key))])
       // Every declared field is decoded with its own schema, including missing keys.
       return Object.fromEntries(result) as StorageSnapshot<F>
+    })
+  const decodeChanges = (raw: RawChanges) =>
+    Effect.gen(function* () {
+      const result: [string, StorageField<unknown>][] = []
+      for (const [key, change] of raw) {
+        const schema = codecs.get(key)
+        if (schema) result.push([key, yield* decodeField(schema, change)])
+      }
+      return Object.fromEntries(result) as StorageChanges<F>
     })
   const encode = (patch: StoragePatch<F>) =>
     Effect.gen(function* () {
@@ -227,32 +265,128 @@ Storage.record = function record<const F extends StorageFields>(
       return Object.fromEntries(entries)
     })
 
+  const store = storageArea(area, failure)
   const read = Binding.define(`${owner.id}/read`, {
     owner,
     ...access,
-    run: () =>
-      Effect.tryPromise({
-        try: () => api().storage.local.get([...keys]),
-        catch: () => failure("ReadFailed"),
-      }).pipe(Effect.flatMap(decode)),
+    run: () => Effect.flatMap(store.get([...keys]), decode),
   })
   const write = Binding.define(`${owner.id}/write`, {
     owner,
     ...access,
-    run: (patch: StoragePatch<F>) =>
-      Effect.gen(function* () {
-        const updates = yield* encode(patch)
-        yield* Effect.tryPromise({
-          try: () => api().storage.local.set(updates),
-          catch: () => failure("WriteFailed"),
-        })
-      }),
+    run: (patch: StoragePatch<F>) => Effect.flatMap(encode(patch), store.set),
   })
+  const checkKeys = (selected: readonly (keyof F & string)[]) =>
+    selected.every((key) => codecs.has(key))
+      ? Effect.succeed([...selected])
+      : Effect.fail(failure("EncodeFailed"))
+  const remove = Binding.define(`${owner.id}/remove`, {
+    owner,
+    ...access,
+    run: (selected: readonly (keyof F & string)[]) =>
+      Effect.flatMap(checkKeys(selected), store.remove),
+  })
+  const changes = changesBinding(owner, area, (key) => codecs.has(key), decodeChanges)
   return Object.assign(owner, {
     area,
     keys,
     read,
     write,
-    [recordCodec]: { decode, encode, failure },
+    remove,
+    changes,
+    [recordCodec]: { decode, encode, failure, checkKeys, decodeChanges },
+  })
+}
+
+export interface StorageCollectionOptions<A> {
+  readonly area: StorageArea
+  /** Every key that starts with this text belongs to the collection. */
+  readonly prefix: string
+  readonly schema: Schema.Codec<A, unknown>
+}
+
+/** @internal Reuse the browser's value codec in simulated hosts. */
+export const collectionCodec = Symbol("lapel/collectionCodec")
+
+/** Store one value per key chosen at run time, such as a page address. */
+Storage.collection = function collection<A>(
+  name: string,
+  { area, prefix, schema }: StorageCollectionOptions<A>,
+) {
+  const owner = make(
+    "Browser.Storage.collection",
+    `StorageCollection/${name}`,
+    Effect.gen(function* () {
+      if (
+        !validId(name) ||
+        !isStorageArea(area) ||
+        typeof prefix !== "string" ||
+        !prefix ||
+        !Schema.isSchema(schema)
+      )
+        return yield* new PlanError({ message: `Invalid storage collection: ${name}` })
+      yield* claimKeys(`StorageCollection/${name}`, area, [prefix], true)
+      return { area, prefix }
+    }),
+  )
+  // Collection keys can hold addresses, so errors name only the declaration.
+  const failure = (reason: StorageError["reason"]) => new StorageError({ key: name, reason })
+  const store = storageArea(area, failure)
+  const decodeAll = (raw: RawChanges) =>
+    Effect.gen(function* () {
+      const result = new Map<string, StorageField<A>>()
+      for (const [key, change] of raw)
+        if (key.startsWith(prefix))
+          result.set(key.slice(prefix.length), yield* decodeField(schema, change))
+      return result as ReadonlyMap<string, StorageField<A>>
+    })
+  const encode = (value: A) =>
+    Schema.encodeUnknownEffect(
+      schema,
+      strict,
+    )(value).pipe(
+      Effect.mapError(() => failure("EncodeFailed")),
+      Effect.flatMap((json) =>
+        isJson(json) ? Effect.succeed(json) : Effect.fail(failure("EncodeFailed")),
+      ),
+    )
+  const read = Binding.define(`${owner.id}/read`, {
+    owner,
+    ...access,
+    run: (key: string) =>
+      Effect.flatMap(store.get(prefix + key), (items) =>
+        decodeField(schema, own(items, prefix + key)),
+      ),
+  })
+  /** Read the whole area once. Prefer read for a known key. */
+  const entries = Binding.define(`${owner.id}/entries`, {
+    owner,
+    ...access,
+    run: () =>
+      Effect.flatMap(store.get(null), (items) =>
+        decodeAll(new Map(Object.entries(items).map(([key, value]) => [key, { value }]))),
+      ),
+  })
+  const write = Binding.define(`${owner.id}/write`, {
+    owner,
+    ...access,
+    run: (key: string, value: A) =>
+      Effect.flatMap(encode(value), (json) => store.set({ [prefix + key]: json })),
+  })
+  const remove = Binding.define(`${owner.id}/remove`, {
+    owner,
+    ...access,
+    run: (keys: readonly string[]) => store.remove(keys.map((key) => prefix + key)),
+  })
+  const changes = changesBinding(owner, area, (key) => key.startsWith(prefix), decodeAll)
+  return Object.assign(owner, {
+    area,
+    prefix,
+    read,
+    entries,
+    write,
+    remove,
+    changes,
+    [collectionCodec]: { encode, decodeAll, failure },
   })
 }

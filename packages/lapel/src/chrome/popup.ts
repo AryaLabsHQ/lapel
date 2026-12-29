@@ -47,10 +47,13 @@ export const lookupShortcut = (name: string) =>
       undefined,
     catch: (cause) => new PopupError({ operation: "shortcut", cause }),
   })
-export const shortcut = define("Popup/shortcut", { hosts: ["popup"], run: lookupShortcut })
+export const shortcut = define("Popup/shortcut", {
+  hosts: ["popup", "newtab"],
+  run: lookupShortcut,
+})
 
 export const openShortcuts = define("Popup/openShortcuts", {
-  hosts: ["popup"],
+  hosts: ["popup", "newtab"],
   requires: "openShortcuts",
   run: () =>
     Effect.tryPromise({

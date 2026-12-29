@@ -1,0 +1,9 @@
+@font-face {
+  font-family: Surface;
+  src: url("/fonts/surface.woff2") format("woff2");
+}
+
+html.dark body {
+  background: rgb(12, 34, 56);
+  font-family: Surface, monospace;
+}

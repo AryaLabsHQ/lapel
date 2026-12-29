@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Extension } from "@lapeljs/core"
+import { Action, Extension } from "@lapeljs/core"
 import * as Browser from "@lapeljs/core/browser"
 import { plan } from "@lapeljs/core/build"
 import * as Chrome from "@lapeljs/core/chrome"
@@ -178,13 +178,15 @@ test("invalid grants identify the field and offending key before loading the wor
   })
 })
 
-test("automatic scripts reject invalid times, main-world injection and actions", async () => {
+test("automatic scripts reject invalid times, unknown worlds and on-demand actions", async () => {
   const props = { ...automatic, entry: "./missing.ts" }
   for (const resource of [
     // @ts-expect-error JavaScript can supply a non-MV3 injection time.
     Chrome.ContentScript("BadTime", { ...props, runAt: "interactive" }),
-    // @ts-expect-error Automatic scripts run only in the isolated world.
-    Chrome.ContentScript("Main", { ...props, world: "main" }),
+    // @ts-expect-error Manifest V3 has no other world for a declared script.
+    Chrome.ContentScript("Other", { ...props, world: "USER_SCRIPT" }),
+    // @ts-expect-error The page's own world has no extension messaging.
+    Chrome.ContentScript("Main", { ...props, world: "main", actions: { Read: Action.make() } }),
     // @ts-expect-error An automatic script cannot also declare on-demand actions.
     Chrome.ContentScript("Mixed", { ...props, actions: {} }),
   ]) {

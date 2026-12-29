@@ -15,16 +15,18 @@ interface Command {
   readonly suggested_key?: NonNullable<CommandProps["shortcut"]>
 }
 
-export type Manifest = Omit<Metadata, "targets"> & {
+export type Manifest = Omit<Metadata, "targets" | "author"> & {
   readonly manifest_version: 3
   readonly permissions: readonly string[]
   readonly commands?: Readonly<Record<string, Command>>
+  readonly author?: string | { readonly email: string }
   readonly action?: { readonly default_popup?: "popup.html"; readonly default_title?: string }
 } & BrowserFields
 
 type BrowserFields =
   | ChromeFields
   | ((FirefoxFields | SafariFields) & {
+      readonly chrome_url_overrides?: never
       readonly host_permissions?: never
       readonly content_scripts?: never
     })
@@ -61,7 +63,10 @@ function invalid(target: TargetName, field: string, message: string, resource?: 
   })
 }
 
-function metadataProblem({ name, version, description, icons }: Metadata, target: TargetName) {
+function metadataProblem(
+  { name, version, description, icons, author }: Metadata,
+  target: TargetName,
+) {
   if (typeof name !== "string" || !name.trim() || name.length > 75) {
     return invalid(target, "name", "Extension name must contain 1–75 characters")
   }
@@ -74,6 +79,12 @@ function metadataProblem({ name, version, description, icons }: Metadata, target
       "description",
       "Extension description must be a string of up to 132 characters",
     )
+  }
+  if (
+    author !== undefined &&
+    (typeof author?.email !== "string" || !/^[^\s@]+@[^\s@]+$/.test(author.email))
+  ) {
+    return invalid(target, "author", "Extension author needs an email address")
   }
   if (icons !== undefined) {
     const entries = icons && Object.entries(icons)
@@ -210,6 +221,10 @@ export const compileTarget = /* @__PURE__ */ Effect.fn("Lapel.compileTarget")(fu
     ...(metadata.icons && { icons: metadata.icons }),
     version: metadata.version,
     ...(description !== undefined && { description }),
+    // Chrome reads an object. Firefox and Safari show the value as text.
+    ...(metadata.author && {
+      author: name === "chrome" ? { email: metadata.author.email } : metadata.author.email,
+    }),
     ...(view.commands.length > 0 && { commands }),
     ...((hasRoutes || popup) && {
       action: popup ? { default_popup: "popup.html", default_title: popup.title } : {},

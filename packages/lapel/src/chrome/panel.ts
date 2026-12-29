@@ -1,5 +1,5 @@
-import { Cause, Context, Duration, Effect, Layer, type Schema } from "effect"
-import { Command, Component, type View } from "effect/ui"
+import { Cause, Context, Duration, Effect, Layer, type Schema, Stream } from "effect"
+import { Command, Component, Subscription, type View } from "effect/ui"
 import type { BrowserHost, Html } from "effect/ui/html"
 import * as Binding from "../binding.ts"
 import { make, PlanError, Registry, validId } from "../resource.ts"
@@ -15,7 +15,7 @@ import type { Mount, PopupSetup } from "./popup.ts"
 
 type Empty = Record<never, never>
 type AsArgs<A> = unknown extends A ? Empty : A extends Command.ArgsInput ? A : never
-type Host = "popup" | "content"
+type Host = "popup" | "newtab" | "content"
 
 type CommandSpec<
   H extends Host,
@@ -34,6 +34,11 @@ type CommandSpec<
   ) => Effect.Effect<Message, never, Command.FrameworkService>
 }
 
+type SubscriptionSpec<H extends Host, U extends Binding.Uses<H>, Message> = {
+  readonly uses: U
+  readonly stream: (api: Binding.Resolved<U, H>) => Stream.Stream<Message>
+}
+
 // Effect UI tracks each service as a distinct requirement of the component.
 declare const identity: unique symbol
 type Service<Key extends string> = { readonly [identity]: Key }
@@ -43,6 +48,7 @@ interface Definition<H extends Host> {
   readonly uses: Binding.Uses<H>
   readonly run?: object
   readonly query?: object
+  readonly subscription?: true
   readonly invalidates?: readonly string[]
 }
 
@@ -72,6 +78,20 @@ export function commandTable<Id extends string, M extends Schema.Top, R, H exten
   return setup
 }
 
+export function componentTable<Id extends string, M extends Schema.Top, R, H extends Host>(
+  id: Id,
+  owner: object,
+  commands: Commands<Id, M, R, H>,
+  component: { readonly message: unknown },
+) {
+  const setup = commandTable(id, owner, commands)
+  if (!Component.isComponent(component) || !Object.is(component.message, setup.message))
+    throw new Error(
+      `${id} requires its own command table and a component with the same message schema`,
+    )
+  return setup
+}
+
 /** @internal Access the planned command table without instantiating its layer. */
 export function panelDefinition(commands: object, id: string) {
   if (!(wiring in commands)) return
@@ -86,7 +106,8 @@ type Services<
   K extends string,
   A extends Record<string, unknown>,
   Q,
-> = Commands<Id, M, Service<`${Id}/${K}`> | Q, H> & {
+  S extends string = never,
+> = Commands<Id, M, Service<`${Id}/${K | S}`> | Q, H> & {
   readonly [Name in K]: Command.Service<
     Service<`${Id}/${Name}`>,
     `${Id}/${Name}`,
@@ -94,6 +115,8 @@ type Services<
     M,
     false
   >
+} & {
+  readonly [Name in S]: Subscription.Subscription<M["Type"], Service<`${Id}/${Name}`>>
 }
 
 export class PanelImplementation<C, R, H extends Host = "popup"> implements Wiring<R, H> {
@@ -128,11 +151,12 @@ export interface PanelInput<
   Events,
   V extends View.Elements,
   L,
+  P = Empty,
 > {
   readonly commands: Commands<Id, M, R, H>
   readonly component: Component.Members<
     Name,
-    Empty,
+    P,
     Model,
     NoInfer<M["Type"]>,
     Events,
@@ -149,11 +173,17 @@ export function panelMethods<const Id extends string, H extends Host>(
   host: H,
 ) {
   type Uses = Binding.Uses<H>
+  /** A panel without commands needs no defect message. */
+  function commands<M extends Schema.Top>(
+    message: M,
+    table?: Readonly<Record<string, never>>,
+  ): Services<H, Id, M, never, Empty, never>
   function commands<
     M extends Schema.Top,
     const U extends Record<string, Uses> = Empty,
     const A extends Record<string, unknown> = Empty,
-    const Q extends readonly (H extends "popup" ? PanelQuery<Id> : never)[] = readonly [],
+    const Q extends readonly (H extends "content" ? never : PanelQuery<Id>)[] = readonly [],
+    const S extends Record<string, Uses> = Empty,
   >(
     message: M,
     // Infer uses and args separately so each handler sees its own decoded inputs.
@@ -163,18 +193,60 @@ export function panelMethods<const Id extends string, H extends Host>(
       readonly [K in keyof A]: { readonly uses: Uses; readonly args?: A[K]; readonly run: unknown }
     },
     options: {
-      readonly onDefect: (command: keyof U & string) => NoInfer<M["Type"]>
+      readonly onDefect: (name: (keyof U | keyof S) & string) => NoInfer<M["Type"]>
       readonly queries?: Q
+      /** Bound streams the component can list in its subscriptions. */
+      readonly subscriptions?: {
+        readonly [K in keyof S]: SubscriptionSpec<H, S[K], NoInfer<M["Type"]>>
+      }
     },
-  ): Services<H, Id, M, keyof U & string, A, Q[number]["Identifier"]> {
-    if (typeof options?.onDefect !== "function")
+  ): Services<H, Id, M, keyof U & string, A, Q[number]["Identifier"], keyof S & string>
+  function commands<
+    M extends Schema.Top,
+    const U extends Record<string, Uses>,
+    const A extends Record<string, unknown>,
+    const Q extends readonly PanelQuery<Id>[],
+    const S extends Record<string, Uses>,
+  >(
+    message: M,
+    table: {
+      readonly [K in keyof U]: CommandSpec<H, U[K], AsArgs<A[K & string]>, M["Type"]>
+    } = {} as never,
+    options: {
+      readonly onDefect?: (name: (keyof U | keyof S) & string) => M["Type"]
+      readonly queries?: Q
+      readonly subscriptions?: { readonly [K in keyof S]: SubscriptionSpec<H, S[K], M["Type"]> }
+    } = {},
+  ) {
+    type Name = (keyof U | keyof S) & string
+    const streams = options.subscriptions ?? ({} as NonNullable<typeof options.subscriptions>)
+    const onDefect =
+      options.onDefect ??
+      ((name: Name): M["Type"] => {
+        throw new Error(`Unhandled defect in ${id}/${name}`)
+      })
+    if (
+      typeof options.onDefect !== "function" &&
+      Object.keys(table).length + Object.keys(streams).length + (options.queries?.length ?? 0)
+    )
       throw new Error(`${id} needs an onDefect message handler`)
+    // Narrow each service to its own planned bindings before resolving them.
+    const granted = <const B extends Uses>(key: string, uses: B) =>
+      CommandGrants.use((grants) =>
+        Binding.resolve(uses, host).pipe(
+          Effect.updateService(Binding.Bindings, (access) =>
+            grants && access.mode === "live"
+              ? { ...access, allowed: grants.get(key) ?? new Set<string>() }
+              : access,
+          ),
+        ),
+      )
     const definitions: Definition<H>[] = []
-    const layers: Layer.Layer<Service<`${Id}/${keyof U & string}`>, never, Binding.Bindings>[] = []
+    const layers: Layer.Layer<Service<`${Id}/${Name}`>, never, Binding.Bindings>[] = []
     const queryLayers: Layer.Layer<never, never, Binding.Bindings>[] = []
     for (const query of options.queries ?? []) {
       const setup = query?.[querySetup]
-      if (host !== "popup" || setup?.owner !== owner)
+      if (host === "content" || setup?.owner !== owner)
         throw new Error(`${id} requires its own queries`)
       if (
         Object.hasOwn(table, setup.id.slice(id.length + 1)) ||
@@ -222,22 +294,14 @@ export function panelMethods<const Id extends string, H extends Host>(
         run: spec.run,
         ...(targets.length && { invalidates: targets.map((target) => target[querySetup].id) }),
       })
-      const build = CommandGrants.use((grants) =>
-        Binding.resolve(spec.uses, host).pipe(
-          Effect.updateService(Binding.Bindings, (access) =>
-            grants && access.mode === "live"
-              ? { ...access, allowed: grants.get(key) ?? new Set<string>() }
-              : access,
-          ),
-        ),
-      ).pipe(
+      const build = granted(key, spec.uses).pipe(
         Effect.map(
           (api) => (args: Command.ArgsOf<AsArgs<A[string]>>) =>
             Effect.suspend(() => spec.run(api, args)).pipe(
               Effect.catchCause((cause) =>
                 Cause.hasInterrupts(cause)
                   ? Effect.failCause(cause)
-                  : Effect.succeed(options.onDefect(name)),
+                  : Effect.succeed(onDefect(name)),
               ),
             ),
         ),
@@ -245,11 +309,44 @@ export function panelMethods<const Id extends string, H extends Host>(
       layers.push(service.toLayer(build))
       return [name, service]
     })
+    const subscriptions = Object.keys(streams).map((name) => {
+      const spec = streams[name]
+      if (!validId(name) || !spec || typeof spec.stream !== "function" || !spec.uses)
+        throw new Error(`Invalid subscription: ${id}/${name}`)
+      const key = `${id}/${name}` as const
+      if (definitions.some((item) => item.id === key))
+        throw new Error(`Duplicate panel service: ${key}`)
+      definitions.push({ id: key, uses: spec.uses, run: spec.stream, subscription: true })
+      const service = Context.Service<Service<typeof key>, Stream.Stream<M["Type"]>>(key)
+      layers.push(
+        Layer.effect(
+          service,
+          Effect.map(granted(key, spec.uses), (api) =>
+            Stream.suspend(() => spec.stream(api)).pipe(
+              Stream.catchCause((cause) =>
+                Cause.hasInterrupts(cause)
+                  ? Stream.failCause(cause)
+                  : Stream.succeed(onDefect(name)),
+              ),
+            ),
+          ),
+        ),
+      )
+      return [name, Subscription.make(key, Stream.unwrap(service))] as const
+    })
     const layer = Layer.mergeAll(Layer.empty, ...layers, ...queryLayers)
     // The loop created one service per key. Object.fromEntries loses that correspondence.
-    return Object.assign(Object.fromEntries(services), {
+    return Object.assign(Object.fromEntries([...services, ...subscriptions]), {
       [wiring]: { id, owner, message, definitions, layer },
-    }) as Services<H, Id, M, keyof U & string, A, Q[number]["Identifier"]>
+    }) as unknown as Services<
+      H,
+      Id,
+      M,
+      keyof U & string,
+      A,
+      Q[number]["Identifier"],
+      keyof S & string
+    >
   }
 
   function implement<
@@ -268,11 +365,7 @@ export function panelMethods<const Id extends string, H extends Host>(
     R,
     H
   > {
-    const setup = commandTable(id, owner, commands)
-    if (!Component.isComponent(component) || !Object.is(component.message, setup.message))
-      throw new Error(
-        `${id} requires its own command table and a component with the same message schema`,
-      )
+    const setup = componentTable(id, owner, commands, component)
     return new PanelImplementation(owner, component, commands, setup.definitions, setup.layer)
   }
 

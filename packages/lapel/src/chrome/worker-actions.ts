@@ -15,7 +15,7 @@ import {
 } from "./host.ts"
 
 type Invoke<P, S, E> = (input: P) => Effect.Effect<S, E | ActionDefect | TransportError>
-export type Method<P, S, E> = Binding.Handle<"popup" | "content", Invoke<P, S, E>> & {
+export type Method<P, S, E> = Binding.Handle<"popup" | "newtab" | "content", Invoke<P, S, E>> & {
   readonly id: string
   readonly rpc: Action.Action<P, S, E>["rpc"]
   readonly from: readonly Resource<unknown>[]
@@ -100,11 +100,11 @@ function reference<P, S, E>(
   // Invalid caller lists fail closed at dispatch and receive a diagnostic during planning.
   const from = Object.freeze(Array.isArray(schemas.from) ? [...schemas.from] : [])
   const rpc = Rpc.make(id, schemas)
-  const handle = Binding.handle<"popup" | "content", Invoke<P, S, E>>(() => ({
+  const handle = Binding.handle<"popup" | "newtab" | "content", Invoke<P, S, E>>(() => ({
     id: `Worker/${id}`,
     target: id,
     operation: "worker-rpc",
-    hosts: ["popup", "content"],
+    hosts: ["popup", "newtab", "content"],
     owner,
     callers: from,
     get: () => (payload) => invokeWorker(rpc, payload),

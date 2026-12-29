@@ -43,10 +43,23 @@ export interface WebExtension {
     query(options: { active: true; currentWindow: true }): Promise<Tab[]>
     sendMessage(tab: number, message: unknown, options: { documentId: string }): Promise<unknown>
   }
-  storage: {
-    local: {
-      get(key: string | string[]): Promise<Record<string, unknown>>
+  storage: Record<
+    "local" | "sync",
+    {
+      get(keys: string | string[] | null): Promise<Record<string, unknown>>
       set(items: Record<string, unknown>): Promise<void>
+      remove(keys: string[]): Promise<void>
+    }
+  > & {
+    onChanged: Event<
+      [changes: Readonly<Record<string, { readonly newValue?: unknown }>>, area: string]
+    > & {
+      removeListener(
+        listener: (
+          changes: Readonly<Record<string, { readonly newValue?: unknown }>>,
+          area: string,
+        ) => void,
+      ): void
     }
   }
 }

@@ -8,7 +8,7 @@ export class ClipboardError extends Schema.TaggedError<ClipboardError>()("Clipbo
 export const Clipboard = {
   write: Binding.define("Clipboard/write", {
     permissions: ["clipboardWrite"],
-    hosts: ["content", "popup"],
+    hosts: ["content", "popup", "newtab"],
     run: (text: string) =>
       Effect.gen(function* () {
         if (!globalThis.isSecureContext)

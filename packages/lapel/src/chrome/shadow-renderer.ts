@@ -7,17 +7,14 @@ import type { ShadowMount } from "./shadow.ts"
 export const renderComponent = BrowserHost.mountEffect
 
 const mounts = Symbol.for("lapel:shadow-mounts")
+type Render = (root: HTMLElement, close: () => void) => Startup
 type Page = Document & { [mounts]?: Map<string, () => void> }
 
-function attach(
-  page: Page,
-  mount: ShadowMount,
-  close: () => void,
-  render: (root: HTMLElement) => Startup,
-): Startup {
+function attach(page: Page, mount: ShadowMount, close: () => void, render: Render): Startup {
   return Effect.gen(function* () {
     const host = page.createElement(mount.host)
-    const inline = mount.placement === "inline"
+    const replaces = mount.placement === "page"
+    const inline = replaces || mount.placement === "inline"
     const style = host.style
     style.setProperty("all", "initial", "important")
     style.setProperty("display", "block", "important")
@@ -44,15 +41,20 @@ function attach(
     const observer = new MutationObserver(() => {
       if (!host.isConnected || host.parentNode !== page.body || root.parentNode !== shadow) close()
     })
+    const original = replaces ? [...page.body.childNodes] : []
     const detach = Effect.sync(() => {
       observer.disconnect()
-      host.remove()
+      // Put the page back only where the host still stands in for it. A page that
+      // has since replaced its own content keeps what it chose.
+      if (replaces && host.parentNode === page.body) host.replaceWith(...original)
+      else host.remove()
     })
-    page.body.append(host)
+    if (replaces) page.body.replaceChildren(host)
+    else page.body.append(host)
     for (const parent of [page, page.documentElement, page.body, shadow])
       observer.observe(parent, { childList: true })
     // Remove the visible host before waiting for any component finalizers.
-    yield* render(root).pipe(Effect.ensuring(Effect.addFinalizer(() => detach)))
+    yield* render(root, close).pipe(Effect.ensuring(Effect.addFinalizer(() => detach)))
   })
 }
 
@@ -61,7 +63,7 @@ export function mountShadow(
   id: string,
   mount: ShadowMount,
   lifetime: ContentLifetime["Service"] | undefined,
-  render: (root: HTMLElement) => Startup,
+  render: Render,
 ): Startup {
   return Effect.gen(function* () {
     const page: Page = document

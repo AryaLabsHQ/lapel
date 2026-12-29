@@ -1,12 +1,20 @@
 import { fileURLToPath } from "node:url"
 import { Data, Effect, Schema } from "effect"
+import type { Host } from "../binding.ts"
 import { supports } from "../capability.ts"
 import { Revision } from "../cli/trace-protocol.ts"
 import type { Definition } from "../extension.ts"
-import { type Plan, PlanError, plan, type ScriptPlan } from "../plan.ts"
+import {
+  type NewTabPlan,
+  type Plan,
+  PlanError,
+  type PopupPlan,
+  plan,
+  type ScriptPlan,
+} from "../plan.ts"
 import { directKey } from "../safari/direct.ts"
 import type { TargetName } from "../target.ts"
-import { withAssets } from "./assets.ts"
+import { publicAssets, withAssets } from "./assets.ts"
 import { BrowserInputs } from "./inputs.ts"
 import { writeOutput } from "./output.ts"
 
@@ -17,6 +25,12 @@ export class BuildError extends Data.TaggedError("BuildError")<{
 }> {}
 
 function contentEntry(script: ScriptPlan, direct: readonly string[]) {
+  if (script.automatic?.world === "main")
+    return `
+      import { startMain } from "../browser/main-world.ts"
+      import content from ${JSON.stringify(fileURLToPath(script.entry))}
+      startMain(content.setup)
+    `
   if (script.automatic) {
     const setup = `content.setup${script.entries ? `(${JSON.stringify(script.entries)})` : ""}`
     return `
@@ -54,27 +68,43 @@ function contentEntry(script: ScriptPlan, direct: readonly string[]) {
   `
 }
 
+interface Bundle {
+  readonly file: string
+  readonly source: string
+  readonly host: Host
+  /** Guard an isolated script against reinjection into the same document. */
+  readonly guard?: string
+  /** The page shares this script's globals, so it carries no development hooks. */
+  readonly shared?: true
+  readonly commands?: readonly string[]
+  readonly relayContent?: boolean
+}
+
+interface Output {
+  readonly files: Map<string, string>
+  readonly inputs: Set<string> | undefined
+  readonly target: TargetName
+  readonly publicDir: string | undefined
+  readonly revision: string | undefined
+  readonly nonce: string | undefined
+}
+
 async function bundle(
-  files: Map<string, string>,
-  inputs: Set<string> | undefined,
-  target: TargetName,
-  file: string,
-  source: string,
-  revision?: string,
-  nonce?: string,
-  scriptId?: string,
-  commands: readonly string[] = [],
-  relayContent = true,
+  output: Output,
+  { file, source: contents, host, guard, shared, commands = [], relayContent = true }: Bundle,
 ) {
+  const { files, inputs, target, nonce } = output
+  const revision = shared ? undefined : output.revision
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
-  const host = scriptId !== undefined ? "content" : file === "popup.js" ? "popup" : "worker"
+  const page = host === "popup" || host === "newtab"
   const classic =
     host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
+  let source = contents
   if (revision !== undefined) {
     if (!Schema.is(Revision)(revision)) throw new Error("Expected a SHA-256 development revision")
     const safari = target === "safari" && !!nonce
-    const output = safari
+    const trace = safari
       ? host === "content"
         ? "safariContentTrace"
         : `safariTrace(${JSON.stringify(nonce)},${relayContent})`
@@ -82,9 +112,9 @@ async function bundle(
     source = `
       import {installTrace, consoleTrace} from "../browser/trace.ts"
       ${safari ? 'import {safariTrace, safariContentTrace} from "../browser/safari-trace.ts"' : ""}
-      ${host === "popup" ? 'import { MessageLog } from "effect/ui"' : ""}
+      ${page ? 'import { MessageLog } from "effect/ui"' : ""}
       globalThis.__LAPEL_DEV_REVISION__=${JSON.stringify(revision)}
-      globalThis.__LAPEL_TRACE__=installTrace(${JSON.stringify({ host, revision })},${JSON.stringify(commands)},${host === "popup" ? "MessageLog.MessageLog" : "undefined"},${output})
+      globalThis.__LAPEL_TRACE__=installTrace(${JSON.stringify({ host, revision })},${JSON.stringify(commands)},${page ? "MessageLog.MessageLog" : "undefined"},${trace})
       ${source}
     `
   }
@@ -96,6 +126,7 @@ async function bundle(
       [platform]: `export * from "../${target}/runtime.ts"`,
     },
     target: "browser",
+    ...(page && { plugins: [publicAssets(output.publicDir)] }),
     // Effect UI selects its development and hot-reload hooks by import condition.
     ...(revision === undefined ? { conditions: ["production"] } : {}),
     minify: true,
@@ -107,10 +138,10 @@ async function bundle(
     metafile: true,
     // Even module service workers cannot use top-level await. Bundling
     // startup as an IIFE makes Bun reject it anywhere in the import graph.
-    format: host === "popup" ? "esm" : "iife",
-    ...(scriptId !== undefined && {
+    format: page ? "esm" : "iife",
+    ...(guard !== undefined && {
       // Reinjection must guard even the imported modules' initializers.
-      banner: `{const key = Symbol.for(${JSON.stringify(`lapel:loaded:${scriptId}`)}); if (!globalThis[key]) {`,
+      banner: `{const key = Symbol.for(${JSON.stringify(`lapel:loaded:${guard}`)}); if (!globalThis[key]) {`,
       footer: "globalThis[key] = true; }}",
     }),
   })
@@ -118,7 +149,7 @@ async function bundle(
   if (
     artifact?.kind !== "entry-point" ||
     result.outputs.length > 2 ||
-    (css && (host !== "popup" || !css.path.endsWith(".css"))) ||
+    (css && (!page || !css.path.endsWith(".css"))) ||
     !result.metafile ||
     Object.values(result.metafile.outputs).some((output) => output.imports.length > 0)
   ) {
@@ -126,18 +157,64 @@ async function bundle(
   }
   if (inputs) for (const path of Object.keys(result.metafile.inputs)) inputs.add(path)
   files.set(file, await artifact.text())
-  if (css) files.set("popup.css", await css.text())
+  if (css) files.set(file.replace(/\.js$/, ".css"), await css.text())
 }
 
-async function compile(
+const attribute = (name: string, value: string | undefined) =>
+  value === undefined ? "" : ` ${name}="${Bun.escapeHTML(value)}"`
+
+async function extensionPage(
+  output: Output,
   graph: Plan,
-  inputs: Set<string> | undefined,
-  revision?: string,
-  nonce?: string,
+  name: "popup" | "newtab",
+  { entry, exportName, mount, title, bindings, styles }: PopupPlan,
+  { html, description }: Partial<Pick<NewTabPlan, "html" | "description">> = {},
 ) {
+  const native = exportName === "default" && !mount
+  const captureTab =
+    name === "popup" && graph.bindings.some((edge) => edge.operation === "document-rpc")
+  const css = styles?.map((style) => `import ${JSON.stringify(fileURLToPath(style))}`).join("\n")
+  const setup = native ? "setupPanel(panel)" : "panel.setup"
+  await bundle(output, {
+    file: `${name}.js`,
+    host: name,
+    source: `
+      ${css ?? ""}
+      ${native ? 'import { setupPanel } from "../browser/panel.ts"' : ""}
+      import { installPopup } from "../browser/popup.ts"
+      import { ${exportName} as panel } from ${JSON.stringify(fileURLToPath(entry))}
+      installPopup(${setup}, ${JSON.stringify(bindings)}, ${native ? captureTab : "undefined"}, ${JSON.stringify(name)})
+    `,
+    commands: graph.bindings
+      .filter(
+        (edge) => edge.operation === "command" && (edge.host === "newtab") === (name === "newtab"),
+      )
+      .map((edge) => edge.to),
+    relayContent: !graph.manifest.background,
+  })
+  const { files } = output
+  files.set(
+    `${name}.html`,
+    `<!doctype html>
+<html${attribute("lang", html?.lang ?? "en")}${attribute("class", html?.class)}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+${description === undefined ? "" : `<meta name="description"${attribute("content", description)}>\n`}<title>${Bun.escapeHTML(title)}</title>
+${files.has(`${name}.css`) ? `<link rel="stylesheet" href="${name}.css">` : ""}
+<script type="module" src="${name}.js"></script>
+</head>
+<body><div id="root"></div></body>
+</html>
+`,
+  )
+}
+
+async function compile(graph: Plan, options: Omit<Output, "files" | "target">) {
   const files = new Map<string, string>()
-  files.set("manifest.json", `${JSON.stringify(graph.manifest, null, 2)}\n`)
   const target = graph.target.name
+  const output: Output = { ...options, files, target }
+  files.set("manifest.json", `${JSON.stringify(graph.manifest, null, 2)}\n`)
   const background = graph.manifest.background
   const workerFile = background?.service_worker ?? background?.scripts?.[0]
   if (workerFile) {
@@ -156,7 +233,7 @@ async function compile(
       start(worker.setup${graph.worker.entries ? `(${JSON.stringify(graph.worker.entries)})` : ""})
     `
       : ""
-    await bundle(files, inputs, target, workerFile, routes + worker, revision, nonce)
+    await bundle(output, { file: workerFile, host: "worker", source: routes + worker })
   }
   const invocations = new Map<string, string>()
   for (const route of [...graph.commands, ...graph.menus]) {
@@ -172,57 +249,16 @@ async function compile(
       const key = JSON.stringify(directKey(script.id))
       files.set(invocation, `globalThis[Symbol.for(${key})](${JSON.stringify(id)})\n`)
     }
-    await bundle(
-      files,
-      inputs,
-      target,
-      script.file,
-      contentEntry(script, direct),
-      revision,
-      nonce,
-      script.id,
-    )
+    await bundle(output, {
+      file: script.file,
+      host: "content",
+      source: contentEntry(script, direct),
+      // Chrome injects a main-world file once. A guard there would add a page-visible global.
+      ...(script.automatic?.world === "main" ? { shared: true } : { guard: script.id }),
+    })
   }
-  if (graph.popup) {
-    const { entry, exportName, title, bindings, styles } = graph.popup
-    const native = exportName === "default" && !graph.popup.mount
-    const captureTab = graph.bindings.some((edge) => edge.operation === "document-rpc")
-    const css = styles?.map((style) => `import ${JSON.stringify(fileURLToPath(style))}`).join("\n")
-    const setup = native ? "setupPanel(panel)" : "panel.setup"
-    await bundle(
-      files,
-      inputs,
-      target,
-      "popup.js",
-      `
-      ${css ?? ""}
-      ${native ? 'import { setupPanel } from "../browser/panel.ts"' : ""}
-      import { installPopup } from "../browser/popup.ts"
-      import { ${exportName} as panel } from ${JSON.stringify(fileURLToPath(entry))}
-      installPopup(${setup}, ${JSON.stringify(bindings)}${native ? `, ${captureTab}` : ""})
-    `,
-      revision,
-      nonce,
-      undefined,
-      graph.bindings.filter((edge) => edge.operation === "command").map((edge) => edge.to),
-      !workerFile,
-    )
-    files.set(
-      "popup.html",
-      `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${Bun.escapeHTML(title)}</title>
-${files.has("popup.css") ? '<link rel="stylesheet" href="popup.css">' : ""}
-<script type="module" src="popup.js"></script>
-</head>
-<body><div id="root"></div></body>
-</html>
-`,
-    )
-  }
+  if (graph.popup) await extensionPage(output, graph, "popup", graph.popup)
+  if (graph.newTab) await extensionPage(output, graph, "newtab", graph.newTab, graph.newTab)
   return files
 }
 
@@ -263,7 +299,7 @@ export const build = Effect.fn("Lapel.build")(function* (
   const onError = (cause: unknown) => new BuildError({ outdir, cause, message: String(cause) })
   const inputs = yield* BrowserInputs
   const files = yield* Effect.tryPromise({
-    try: () => compile(graph, inputs, devRevision, devTraceNonce),
+    try: () => compile(graph, { inputs, publicDir, revision: devRevision, nonce: devTraceNonce }),
     catch: onError,
   })
   yield* Effect.try({
