@@ -304,8 +304,9 @@ async function runScenario(
     refusal?: typeof Refusing.Type
   } = {}
   const control = controlObserver()
-  const declared = (id: string, type: string) =>
-    selection.nodes?.some((node) => node.id === id && node.type === type)
+  // Without a resource catalog the browser itself reports a missing page.
+  const absent = (id: string, type: string) =>
+    selection.nodes?.every((node) => node.id !== id || node.type !== type)
   // A standard scenario proves its own target. A successful effect from a
   // different native input cannot stand in for it.
   function restriction(step: BrowserStep): Refusal | undefined {
@@ -314,9 +315,9 @@ async function runScenario(
     if (step.op === "menu.choose" && step.menu !== ref.id)
       return "A standard scenario chooses only its target menu."
     if (installed) return
-    if (step.op === "popup.open" && !declared(step.popup, "Browser.Popup"))
+    if (step.op === "popup.open" && absent(step.popup, "Browser.Popup"))
       return "The extension has no popup with this id."
-    if (step.op === "newTab.open" && !declared(step.newTab, "Chrome.NewTab"))
+    if (step.op === "newTab.open" && absent(step.newTab, "Chrome.NewTab"))
       return "The extension has no new tab page with this id."
     if (
       (step.op === "page.open" || step.op === "page.navigate") &&
