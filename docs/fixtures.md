@@ -22,7 +22,7 @@ yield* viewer.unmount
 const remaining = yield* viewer.active
 ```
 
-Check `mounted` before interacting. A page that the overlay declines should keep its original contents. For a matching page, check the visible change through `viewer.play` and assert that `remaining.subscriptions` is zero after unmount. For browser response handling, use a [real page scenario](browser-tests.md#test-an-edit-at-the-end-of-a-page).
+Check `mounted` before interacting. A page that the overlay declines should keep its original contents. A crash in `prepare` fails the check. For an overlay that uses `Chrome.navigation`, run a browser scenario. For a matching page, check the visible change through `viewer.play` and assert that `remaining.subscriptions` is zero after unmount. For browser response handling, use a [real page scenario](browser-tests.md#test-an-edit-at-the-end-of-a-page).
 
 ## Start a case
 

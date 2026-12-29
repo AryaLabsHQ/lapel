@@ -136,7 +136,7 @@ Check `selection.scope` and `selection.reason`. A permission change or an unavai
 
 Read `status`, `revision` and `stale` before interpreting `evidenceSummary`. A plan can return `ok: true` without running a case. Compare `required` with `evidence`, inspect `receipts` for the actual inputs and outcomes, and report `unverified` separately. For a failure, check [Chrome extension errors](browser-errors.md) and [diagnostics](diagnostics.md) before using the suggested rerun. Reuse the same reviewed runner and fixture inputs.
 
-Run `bun lapel verify --offline --clean --json` for installed Chrome scenarios in Docker. Add `--target firefox` for a Firefox suite or `--all` to request every declared target. Safari still needs a macOS environment. Use [strict verification](verification.md#check-what-a-command-did) to surface commands that ran without an observed outcome.
+Run `bun lapel verify --offline --clean --json` for installed Chrome scenarios in Docker. For a Firefox suite use `bun lapel verify --offline --target firefox --json`. Use `--all` to request every declared target. Safari still needs a macOS environment. Use [strict verification](verification.md#check-what-a-command-did) to surface commands that ran without an observed outcome.
 
 For a multi-browser release, run `bun lapel verify --all --clean --json` on [prepared runners](verification.md#verify-on-prepared-runners). Read each browser's result in `results`. Report blocked interactions even when the package installed successfully.
 

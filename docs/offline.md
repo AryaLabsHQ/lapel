@@ -22,7 +22,7 @@ bun lapel browsers prune
 
 Install the pinned browser while you have network access. A project can still need a network connection to install dependencies during preparation. Once the job starts, browser traffic stays inside the disposable environment.
 
-Preview unused images with `prune`. After checking the list, run `bun lapel browsers prune --yes` to remove eligible Lapel images. A container using an image keeps it in place. Docker's shared build cache and Playwright's host browser cache have separate lifetimes.
+Preview unused images with `prune`. After checking the list, run `bun lapel browsers prune --yes` to remove eligible Lapel images. Lapel keeps current environments, images referenced by containers, and images with unrelated tags. Older unlabelled images, Docker's shared build cache and Playwright's host browser cache stay outside this cleanup.
 
 ## Upgrades and screenshots
 

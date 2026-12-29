@@ -175,7 +175,25 @@ const updates = draft.open({
 
 Map the stream to messages carrying `Draft.State`. Handle an opening error before enabling the editor. Saving an empty note after a read failure could overwrite the user's work.
 
-Call `draft.edit(text)` on each input. In a synchronous editor callback, use `Effect.runSync(draft.edit(text))` before returning. Lapel writes a recovery copy to extension-page local storage, then saves to extension storage after a pause. If `recoverable` is false, the latest edit did not fit. Keep the page open until the save succeeds. A failed save leaves the text available for `draft.retry()`.
+Expose the editor binding to the mount through the command table's `services` option. Here `content` is the text the editor opened with. Create the editor before calling `attach`. If another tab saved between rendering the page and attaching, `replace` can run immediately.
+
+```ts
+const Commands = NewTab.commands(Message, table, {
+  onDefect,
+  subscriptions,
+  services: { Editor: Draft.editor },
+})
+
+// Inside the editor mount
+const session = yield* Commands.Editor
+const { edit } = yield* session.attach({
+  content,
+  replace: (next, { undoable }) => showText(editor, next, undoable),
+})
+editor.on("update", () => Effect.runSync(edit(readText(editor))))
+```
+
+Implement `showText` and `readText` with your editor's API. Return `false` from `showText` if the editor refuses a replacement. Call `edit` before returning from the input callback. Lapel writes a recovery copy to extension-page local storage, then saves to extension storage after a pause. The stream reports the latest state. If a save completes immediately, the page may never display an intermediate warning. If `recoverable` is false, the latest edit did not fit. Keep the page open until the save succeeds. A failed save leaves the text available for `draft.retry()`.
 
 Each save takes a lock and checks the value the edit started from. A clean tab follows external edits. A tab with its own edits can enter `Conflict`. Show `content` next to `theirs` and let the user decide.
 
@@ -185,7 +203,7 @@ yield* draft.resolve("mine")
 
 Use `"theirs"` to accept the other tab or pass a function such as `(mine, theirs) => [theirs, mine].join("\n\n")` to combine them. For a rich text editor, give the editor host a stable key. Mount the editor once and destroy it when the component scope closes. Keep the selection and undo history in that instance. Changing a status message from “Saving” to “Saved” should leave the editor mounted.
 
-Bind `draft.attach({ replace })` in the editor's scope. Apply replacements without reporting a fresh edit. Honor the replacement's `undoable` flag so the user can undo a conflict decision without undoing a live update from a different tab.
+Attach in the editor's scope. Apply replacements without reporting a fresh edit. Honor the replacement's `undoable` flag so the user can undo a conflict decision without undoing a live update from a different tab.
 
 Use this API in an extension page. On an ordinary web page, local storage belongs to the site.
 
