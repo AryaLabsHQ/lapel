@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { resolve } from "node:path"
-import { chromium, type Locator, type Page } from "playwright"
+import { type BrowserContext, chromium, type Locator, type Page } from "playwright"
 
-export async function waitFor(description: string, check: () => Promise<boolean>) {
-  const deadline = Date.now() + 5000
+export async function waitFor(description: string, check: () => Promise<boolean>, limit = 5000) {
+  const deadline = Date.now() + limit
   while (!(await check())) {
     if (Date.now() >= deadline) assert.fail(`Timed out waiting for ${description}`)
     await Bun.sleep(50)
@@ -31,6 +31,28 @@ export async function openToolbarPopup() {
   await keys("alt+shift+t", "End", "Left", "Left", "Return")
   await Bun.sleep(300)
   await keys("Tab", "Tab", "Return")
+}
+
+/**
+ * Wait for Chrome to load the toolbar popup. The first one on a cold machine takes several seconds,
+ * which says nothing about the extension, so start timing its work after this.
+ */
+export async function popupLoaded(context: BrowserContext, title: string) {
+  const browser = context.browser()
+  assert.ok(browser)
+  const cdp = await browser.newBrowserCDPSession()
+  try {
+    await waitFor(
+      "the toolbar popup to load",
+      async () =>
+        (await cdp.send("Target.getTargets")).targetInfos.some(
+          (target) => target.url.endsWith("/popup.html") && target.title === title,
+        ),
+      20_000,
+    )
+  } finally {
+    await cdp.detach()
+  }
 }
 
 export async function chooseMenu(target: Locator, kind: "page" | "selection") {

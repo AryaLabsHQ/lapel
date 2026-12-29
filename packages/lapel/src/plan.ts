@@ -10,8 +10,10 @@ import {
   panelRole,
   StartupImplementation,
 } from "./chrome/host.ts"
+import type { StartupPlan } from "./browser/prepare.ts"
 import { hostsCover } from "./chrome/matches.ts"
 import { MountImplementation, PanelImplementation } from "./chrome/panel.ts"
+import { planStartup } from "./chrome/preparation.ts"
 import { compileTarget, type Manifest, undeclaredTarget } from "./compiler.ts"
 import type { Definition, Metadata } from "./extension.ts"
 import {
@@ -96,6 +98,8 @@ interface PanelCommandPlan {
 interface PanelPlan {
   readonly mount?: true
   readonly commands?: readonly PanelCommandPlan[]
+  /** What the page's startup script begins. */
+  readonly startup?: StartupPlan
   readonly exportName: string
 }
 export type PopupPlan = Omit<PopupRegistration, "declaration"> & PanelPlan
@@ -558,7 +562,15 @@ const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* <P extends 
     commands.push({ id, bindings, ...panelRole(definition) })
   }
   const bindings = [...new Set(commands.flatMap((command) => command.bindings))].sort()
-  return { ...popup, styles, exportName: "default", bindings, commands: commands.sort(byId) }
+  const startup = yield* planStartup(popup.id, panel.prepare, bindings)
+  return {
+    ...popup,
+    styles,
+    exportName: "default",
+    bindings,
+    commands: commands.sort(byId),
+    ...(startup && { startup }),
+  }
 })
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)

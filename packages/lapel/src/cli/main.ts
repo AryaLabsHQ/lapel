@@ -393,14 +393,13 @@ const trace = Command.make(
 
 // BunRuntime exits after interrupting the main fiber. Wait for the adapter's
 // shutdown handler before returning control to the caller.
-function runnerReport(
-  json: boolean,
-  run: (signal: AbortSignal) => Promise<object>,
-  command = "verify",
+function abortable<T extends object, A, E, R>(
+  run: (signal: AbortSignal) => Promise<T>,
+  use: (run: () => Promise<T>) => Effect.Effect<A, E, R>,
 ) {
   const controller = new AbortController()
-  let pending: Promise<object> | undefined
-  return report(command, json, () => {
+  let pending: Promise<T> | undefined
+  return use(() => {
     pending = run(controller.signal)
     return pending
   }).pipe(
@@ -412,6 +411,12 @@ function runnerReport(
     ),
   )
 }
+
+const runnerReport = (
+  json: boolean,
+  run: (signal: AbortSignal) => Promise<object>,
+  command = "verify",
+) => abortable(run, (start) => report(command, json, start))
 
 const verify = Command.make(
   "verify",
@@ -570,6 +575,54 @@ const size = Command.make("size", { entry, target, json }, ({ entry, target, jso
   }).pipe(Effect.scoped),
 ).pipe(Command.withDescription("Build in a temporary folder and list what each script holds"))
 
+const rounds = (name: "cold" | "warm", count: number, description: string) =>
+  Flag.Int(name).pipe(Flag.withDefault(count), Flag.withDescription(description))
+const benchmark = Command.make(
+  "benchmark",
+  {
+    entry,
+    json,
+    scenario: Flag.String("scenario").pipe(
+      Flag.optional,
+      Flag.withDescription("Measure one scenario from lapel.benchmarks.ts"),
+    ),
+    cold: rounds("cold", 5, "First opens in a newly started browser. 0 skips them"),
+    warm: rounds("warm", 15, "Opens in a running browser. 0 skips them"),
+    compare: Flag.String("compare").pipe(
+      Flag.optional,
+      Flag.withDescription(
+        "Built extension folder, ZIP or local Git ref to measure alongside this one",
+      ),
+    ),
+  },
+  ({ entry, json, scenario, cold, warm, compare }) =>
+    abortable(
+      async (signal) => {
+        const { runBenchmark } = await import("./benchmark.ts")
+        return runBenchmark(resolve(entry), {
+          scenario: Option.getOrUndefined(scenario),
+          compare: Option.getOrUndefined(compare),
+          rounds: { cold, warm },
+          json,
+          signal,
+        })
+      },
+      (run) =>
+        json
+          ? report("benchmark", json, run)
+          : Effect.tryPromise({ try: run, catch: diagnostic }).pipe(
+              Effect.flatMap((result) =>
+                Effect.promise(() => import("./benchmark-text.ts")).pipe(
+                  Effect.flatMap(({ describeBenchmark }) => {
+                    if (!result.ok) process.exitCode = 1
+                    return Console.log(describeBenchmark(result))
+                  }),
+                ),
+              ),
+            ),
+    ),
+).pipe(Command.withDescription("Measure how long Chrome pages take to become usable"))
+
 const develop = Command.make(
   "dev",
   {
@@ -639,6 +692,7 @@ const cli = Command.make("lapel").pipe(
     trace,
     verify,
     verifyRunner,
+    benchmark,
     browsers,
     compileCommand("build").pipe(Command.withDescription("Build an unpacked extension")),
     develop,
@@ -652,7 +706,7 @@ export function run(args: readonly string[]) {
   const [name] = args
   const reported = ["api", "doctor", "explain", "inspect", "check", "test", "dev", "trace"]
   const command =
-    name && [...reported, "verify", "build", "zip", "size", "browsers"].includes(name)
+    name && [...reported, "verify", "build", "zip", "size", "browsers", "benchmark"].includes(name)
       ? name
       : "lapel"
   const program = Command.runWith(cli, { version, renderErrors: !json })(args)

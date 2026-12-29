@@ -18,7 +18,8 @@ const isRelaunch = (step: BrowserStep): step is Relaunch =>
 // A clean quit writes the profile to disk, which takes several seconds on a busy machine.
 const quitLimit = 25_000
 
-async function loaded(context: BrowserContext, path: string) {
+/** Wait until Chrome runs the one extension it was started with. */
+export async function loaded(context: BrowserContext, path: string) {
   const browser = context.browser()
   if (!browser) throw new Error("Chrome closed")
   const session = await browser.newBrowserCDPSession()

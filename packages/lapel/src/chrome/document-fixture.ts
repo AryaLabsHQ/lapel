@@ -34,6 +34,11 @@ export class MemoryRecovery implements Recovery {
     },
   }
 
+  readonly own: Recovery["own"] = (prefix) => {
+    const name = prefix + crypto.randomUUID()
+    return Effect.as(this.hold(name), name)
+  }
+
   readonly hold: Recovery["hold"] = (lock) =>
     Effect.gen({ self: this }, function* () {
       let release = () => {}

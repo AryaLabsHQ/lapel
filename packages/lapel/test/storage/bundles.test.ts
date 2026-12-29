@@ -59,6 +59,7 @@ const engine = expect.toSatisfy((bytes: number) => bytes > 2500)
 /** Only the declaration, or the declaration and `read`. */
 const declaration = expect.toSatisfy((bytes: number) => bytes < 400)
 const read = expect.toSatisfy((bytes: number) => bytes > 400 && bytes < 1200)
+const startup = { documents: 0, preferences: 0, pubSub: false }
 const unused = { documents: 0, preferences: declaration, pubSub: false }
 
 test.each([{}, { devRevision: "a".repeat(64) }])(
@@ -67,7 +68,9 @@ test.each([{}, { devRevision: "a".repeat(64) }])(
     const { NewTab, Popup, Background, Badge, Probe } = Durable
     const roots = Effect.all([NewTab, Popup, Background, Badge, Probe])
     expect(await sessions(roots, "./durable/extension.ts", options)).toEqual({
+      "newtab-startup.js": startup,
       "newtab.js": { ...unused, documents: engine },
+      "popup-startup.js": startup,
       "popup.js": { ...unused, preferences: engine },
       "worker.js": { ...unused, preferences: read },
       "content/Badge.js": { ...unused, preferences: read },

@@ -44,6 +44,8 @@ export const descriptions: Record<string, string> = {
     "Check for errors in the extension even when the screen looks right. Find the browser context that reported the error.",
   "/docs/trace":
     "Trace a single command across browser contexts to see where it started, which handler ran and where the result returned.",
+  "/docs/benchmark":
+    "Measure the time until someone can use a page, set limits for startup size and time and compare a change with an earlier build.",
   "/docs/verification":
     "Choose tests for a local change, inspect the plan and run a clean verification of the packaged extension before release.",
   "/docs/offline":
