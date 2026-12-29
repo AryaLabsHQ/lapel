@@ -15,7 +15,7 @@ const machineFiles = [
 ]
 
 const localPath =
-  /file:\/\/\/|(?:\/Users|\/home|[A-Z]:\\Users)[/\\][\w.-]+|\/(?:private\/tmp|var\/folders)\//
+  /file:\/\/\/(?!\*)|(?:\/Users|\/home|[A-Z]:\\Users)[/\\][\w.-]+|\/(?:private\/tmp|var\/folders)\//
 
 export function verifyHead(url: string, html: string) {
   const { issues, canonical, robots, jsonLd } = inspectHtml(url, 200, html)

@@ -22,6 +22,8 @@ export const descriptions: Record<string, string> = {
     "Declare typed actions, connect them to handlers and decide which browser resources each part of the extension can use.",
   "/docs/chrome":
     "Run a content script automatically on matching Chrome pages and use a worker to coordinate updates as the reader navigates.",
+  "/docs/new-tab":
+    "Replace Chrome’s new tab page with an Effect UI component. Keep a note in local storage and follow a synced theme across open tabs.",
   "/docs/panel-state":
     "Connect a popup to a Chrome worker. Read the current value, send a command and refresh the view when the worker changes it.",
   "/docs/persistent-state":

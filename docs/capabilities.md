@@ -16,6 +16,8 @@ Lapel builds Manifest V3 extensions for desktop browsers. Choose a target by the
 | Clipboard writes from content                                     | `clipboardWrite`             | `clipboardWrite`                       | Requires a user gesture      |
 | Explicit worker, worker actions and automatic scripts or overlays | Yes                          | No                                     | No                           |
 | Popup queries and mutations backed by worker actions              | Yes                          | No                                     | No                           |
+| New tab page                                                      | Yes                          | No                                     | No                           |
+| Script in the page’s world                                        | Yes, from Chrome 111         | No                                     | No                           |
 | Default build directory                                           | `dist/`                      | `dist-firefox/`                        | `dist-safari/`               |
 | ZIP                                                               | Unsigned extension           | Requires a data collection declaration | Unsigned web extension files |
 
@@ -29,7 +31,7 @@ bun lapel inspect --target firefox --json
 bun lapel inspect --target safari --json
 ```
 
-Review permissions, host access and automatic script matches separately. An edit can widen the set of pages that run a script without adding a permission. For an unsupported requirement, look for `LAPEL_TARGET_UNSUPPORTED`. For an optional feature, inspect `omissions`.
+Review permissions, host access and automatic script matches separately. An edit can widen the set of pages that run a script without adding a permission. `check` lists those edits under `contentMatches`. For an unsupported requirement, look for `LAPEL_TARGET_UNSUPPORTED`. For an optional feature, inspect `omissions`.
 
 - Use [`Browser.matchCapability` or `Browser.whenSupported`](tooling.md#share-resources-and-handle-differences) to select a root declaration or omit it. A guarded binding in `uses` also checks the host. Handle `undefined` when the operation is unavailable there.
 - On Firefox, choose a stable add-on ID and describe your extension's data practices in `dataCollection` before packaging. Check for reserved shortcuts on each OS.

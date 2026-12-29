@@ -51,7 +51,7 @@ export const Visits = Chrome.Worker("Visits", {
 
 `matches` limits injection to matching top-level documents. The worker’s `webNavigation` permission can expose navigation events beyond those pages. Filter events before using them. For a page-load-only reader, omit that permission, the worker’s `events` and the reader’s `actions`. Its setup can then return `void` on both paths.
 
-Lapel infers `storage` from the bindings below. Give each explicit worker permission a nonempty reason. If direct browser calls need host access, add a worker grant such as `hosts: { "https://docs.example.test/*": "Read the current guide tab URL" }`. Host grants cover the whole host and must end in `/*`. Both lists require named HTTP or HTTPS hosts. A scheme of `*` covers both. Lapel rejects `<all_urls>`.
+Lapel infers `storage` from the bindings below. Give each explicit worker permission a nonempty reason. If direct browser calls need host access, add a worker grant such as `hosts: { "https://docs.example.test/*": "Read the current guide tab URL" }`. Host grants cover the whole host and must end in `/*`. A worker grant requires a named HTTP or HTTPS host. A scheme of `*` covers both. To run a script on every site or on local files, [state a reason](#match-every-page).
 
 ```ts extension.ts
 import { Effect } from "effect"
@@ -224,6 +224,52 @@ export default Panel.implement({ component, commands })
 
 Calls can fail with the declared error, `Browser.TransportError` or `Browser.ActionDefect`. Here all three show a failure message. See [popup commands](runtime.md#render-a-popup-with-effect-ui) to test the UI. For a renderer you already own, use `Panel.mount((root) => Effect.sync(() => root.replaceChildren("Ready")))` and add a scoped finalizer for renderer cleanup.
 
+## Match every page
+
+A script or overlay that cannot name its hosts can use `<all_urls>`, `*://*/*`, `https://*/*` or `file:///*`. State why in `broadAccess`.
+
+```ts
+export const Viewer = Chrome.Overlay("Viewer", {
+  entry: "./viewer.ts",
+  injection: "automatic",
+  world: "isolated",
+  matches: ["<all_urls>"],
+  broadAccess: "Any address can answer with JSON",
+  runAt: "document_idle",
+})
+```
+
+Planning fails without a reason, and a reason without a broad pattern is an error. `inspect` prints the reason beside the script. `check` lists the pattern under `contentMatches`. Lapel adds no host permission. Chrome still warns people at installation that the extension can read data on all websites.
+
+`<all_urls>` includes local files. Chrome runs a script there only after the user turns on **Allow access to file URLs** for the extension.
+
+## Run in the page’s world
+
+A script with `world: "main"` shares globals with the page. Use it to read or patch something only the page’s own JavaScript can reach. Default-export one scoped Effect.
+
+```ts
+export const Probe = Chrome.ContentScript("Probe", {
+  entry: "./probe.ts",
+  injection: "automatic",
+  world: "main",
+  matches: ["https://docs.example.test/*"],
+  runAt: "document_start",
+})
+```
+
+```ts
+export default Probe.implement(
+  Effect.gen(function* () {
+    window.docsVersion = "2"
+    yield* Effect.addFinalizer(() => Effect.sync(() => delete window.docsVersion))
+  }),
+)
+```
+
+The page can observe, replace or call anything this script touches. Lapel therefore gives it no `uses`, actions, storage or messaging, and a worker action cannot list it in `from`. Never put a secret in its source. If an isolated script must hear from it, use a DOM event and treat the payload as untrusted input from the page.
+
+The scope closes when the document leaves for good and survives the back-forward cache. Extension reloads cannot reach the page’s world, so a tab keeps the old script until it reloads. `lapel trace` and installed scenarios cannot observe a main-world script. Check its effect on the page. Declaring one raises the minimum Chrome version to 111.
+
 ## Test a lost reply
 
 ```ts lapel.tests.ts
@@ -300,9 +346,38 @@ export default Overlay.implement({
 
 Lapel waits for the body, attaches the host and mounts Effect UI without updating the page head. Import each stylesheet as text. Viewport mounts let clicks through by default. Set `pointer-events: auto` on interactive controls.
 
+Lapel resets the host element with inline `!important` styles, starting with `all: initial`. They win over `:host` rules in your stylesheet. Set fonts, colors and layout on the mount root, such as `#guide` here.
+
 The shadow root is closed by default. With `mode: "open"`, page scripts can use `host.shadowRoot` to read rendered text, change controls and trigger clicks. Even with a closed root, the page can remove the host and observe keystrokes. Collect sensitive input in the extension popup and keep authorization checks in the worker.
 
 A replacement under the same script ID, host removal or runtime revocation tears down the mount, subscriptions and commands. A same-document navigation can leave the widget mounted.
+
+### Decide before mounting
+
+Add `prepare` when an overlay should appear on only some matching pages or needs data for its first render. It resolves `uses` and returns the component’s props. Return `null` to close the script and leave the page untouched.
+
+```ts
+export default Viewer.implement({
+  uses: { settings: Settings.read },
+  commands,
+  mount: { type: "shadow", host: "json-viewer", root: "viewer", placement: "page" },
+  prepare: ({ settings }) =>
+    Effect.gen(function* () {
+      if (!document.contentType.includes("json")) return null
+      const text = document.querySelector("body > pre")?.textContent
+      if (!text) return null
+      const { showSizes } = yield* settings()
+      return { text, showSizes: showSizes._tag === "Present" && showSizes.value }
+    }).pipe(Effect.catch(() => Effect.succeed(null))),
+  component: Json,
+})
+```
+
+Declare matching `props` on the component as a schema, such as `Schema.Struct({ text: Schema.String, showSizes: Schema.Boolean })`. Handle typed failures in `prepare`. After an unexpected failure Lapel leaves the page alone and logs the error’s name and code locations to the page’s console. It leaves out the message, which can quote the page.
+
+`placement: "page"` shows the overlay in place of the body’s content. Closing the overlay or a failure while rendering puts the original nodes back. If the page has replaced its own content meanwhile, that content stays. The default placement covers the viewport, and `"inline"` adds the host to the end of the body.
+
+### Follow the page
 
 `navigation.urls` emits the current URL and subsequent distinct URLs. Use `yield* navigation.watch({ intent, before, after })` for a scoped observer without an initial notification. Only `after` is required.
 

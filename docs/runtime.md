@@ -159,6 +159,8 @@ export default Extension.make(
 )
 ```
 
+A menu action runs in the frame that was clicked. Add `frame: "top"` to run it in the top-level page wherever the click lands, for example to copy the article when someone right-clicks an embedded ad.
+
 To include a toolbar icon, add `icons: { 16: "icons/small.png" }` to the metadata and save the PNG at `public/icons/small.png`. The CLI copies [public assets](tooling.md#build-and-package). A missing icon stops the build before it replaces the previous output.
 
 The example uses the default Chrome target. To build the same four modules for desktop Firefox, [declare both targets](tooling.md#choose-a-browser) in the metadata. The page handlers, popup and test fixtures use the same `Browser` resources on both.
@@ -192,11 +194,11 @@ Add `{ copy: CopyAndSave }` to `uses` in either a page action or a popup command
 
 For a format change, supply decoders for earlier versions. For example, with `Browser.Storage("size", { version: 2, schema: Schema.NumberFromString, migrations: { 1: Schema.Number } })`, a call to the bound `read()` decodes either version to a number. Only an explicit `write(16)` persists the current format. Each migration decodes a single previous version directly to the current value type. Handle `StorageError.reason` to distinguish a missing record, a newer version or damaged data.
 
-## Read existing local storage keys
+## Read existing storage keys
 
 If worker callbacks need a synchronous value before the first read finishes, [wrap the record in a persistent cell](persistent-state.md) and choose a safe starting value.
 
-Use `Browser.Storage.record` for an extension that already stores individual keys without a version wrapper. The record name identifies the declaration. The field names are the actual local storage keys. Each must start with an ASCII letter and use only letters, digits, hyphens and underscores. Declare each key once, including across versioned and raw storage.
+Use `Browser.Storage.record` for an extension that already stores individual keys without a version wrapper. The record name identifies the declaration. The field names are the actual storage keys. Each must start with an ASCII letter and use only letters, digits, hyphens and underscores. Declare each key once per area, including across versioned and raw storage.
 
 ```ts
 const Preferences = Browser.Storage.record("Preferences", {
@@ -208,6 +210,36 @@ const Preferences = Browser.Storage.record("Preferences", {
 Bind `Preferences.read` and `Preferences.write` in `uses`. One `read()` decodes each field independently. A `Present` field carries its decoded `value`. A missing key yields `Missing`, and unreadable data yields `Malformed`. A failed storage call fails the Effect with `Browser.StorageError`. Decide how to handle each case before enabling work. The [reading guide](chrome.md#register-listeners-before-the-first-event) treats a missing flag as a first visit and shows an error for damaged data.
 
 A read leaves storage untouched. A nonempty patch such as `write({ size: 16 })` writes the encoded string `"16"` and leaves `paused` alone. To test a malformed size alongside a real pause, supply `BrowserTest.storageRecord(Preferences, { raw: { paused: true, size: null } })` to a popup that uses the record.
+
+Set `area: "sync"` to store the fields in Chrome’s synced storage. Sync has [small quotas](https://developer.chrome.com/docs/extensions/reference/api/storage#property-sync) and limits how often you can write. `Browser.Storage` takes the same optional `area` and defaults to local. Moving a declaration to another area leaves the old values where they were.
+
+Call the bound `Preferences.remove(["size"])` to delete fields. A versioned value’s `remove()` takes no argument.
+
+### Store values under keys chosen at run time
+
+Use a collection for one value per page, document or other ID. The prefix separates its keys from the rest of the area.
+
+```ts
+const Expansion = Browser.Storage.collection("Expansion", {
+  area: "local",
+  prefix: "expansion:",
+  schema: Schema.Struct({ open: Schema.Boolean, savedAt: Schema.Number }),
+})
+```
+
+Bind the operations you need. `read(key)` returns one `Present`, `Missing` or `Malformed` value. `write(key, value)` replaces it and `remove(keys)` deletes several at once. `entries()` returns a map of the whole collection, for example to delete the oldest values. Chrome has no prefix query, so `entries` reads the entire area first. A prefix that overlaps another declaration in the same area fails planning.
+
+### Follow changes
+
+Bind `changes` for a stream of later writes from any page or worker, including your own. A record emits only the fields that changed, a versioned value emits its new state and a collection emits a map by key. A removed key arrives as `Missing`. Unreadable data, including a newer version, arrives as `Malformed`. Read first if you need the current value.
+
+Changes that arrive faster than the consumer reads them are merged, so it sees the latest value of each key. Lapel listens only while the stream runs. In a component, put it in the command table’s [`subscriptions`](new-tab.md#build-the-page-with-effect-ui). In a worker or script, fork it in the scope.
+
+```ts
+yield* Effect.forkScoped(
+  changes.pipe(Stream.runForEach(({ paused }) => (paused ? apply(paused) : Effect.void))),
+)
+```
 
 ## Keep an overlay open after the popup closes
 

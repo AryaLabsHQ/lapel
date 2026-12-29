@@ -13,7 +13,7 @@ const chapters = {
     "agent",
     "explain",
   ],
-  Build: ["runtime", "chrome", "panel-state", "persistent-state"],
+  Build: ["runtime", "chrome", "new-tab", "panel-state", "persistent-state"],
   Test: [
     "browser-tests",
     "installed",
