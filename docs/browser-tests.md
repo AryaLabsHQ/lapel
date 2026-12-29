@@ -94,13 +94,15 @@ yield* reopened.expectText(".ProseMirror", "Plan")
 
 For a second case, keep two tabs open and edit the same document. Check the conflict controls, choose a resolution, then press `Mod+z` in the editor and verify the restored content. To exercise a browser restart, declare `BrowserTest.Browser` in `uses` and call `yield* browser.restart()`. Reopen the page with a fresh handle.
 
-For a Chrome popup, request a close in the same task as the click. This catches saves delayed until a later task. Reopen the popup and check the saved value.
+For a Chrome popup, request a close in the same task as the click. Lapel controls the page lifecycle to test whether the handler sends a write before returning. This is a stress test. It does not reproduce the timing of an ordinary close. Reopen the popup and check the saved value.
 
 ```ts
 yield* popup.click("#dark", { command: Commands.Save, close: true })
 yield* popup.open(Panel)
 yield* popup.expectText("#theme", "Dark")
 ```
+
+The browser delivers the click. Lapel then blocks later writes through the usual extension storage, messaging, local storage and IndexedDB methods while the page closes. Already captured method references, direct property assignments and an existing port can bypass those controls. Keep a second case with a separate `popup.close()` or `tab.close()` step if you flush on exit. A local recovery copy made during `pagehide` can survive a self-close even when a `chrome.storage` write started there is lost. Use a separate close step in Firefox.
 
 In Chrome, test a refused write separately. After opening the popup, install the refusal before the click. Verify the failure reached the page, check the visible error, then lift the refusal and exercise the user's retry.
 
