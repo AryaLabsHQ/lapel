@@ -78,6 +78,8 @@ interface Bundle {
   readonly guard?: string
   /** The page shares this script's globals, so it carries no development hooks. */
   readonly shared?: true
+  /** Runs before an extension page's own script, and without Effect. */
+  readonly startup?: true
   readonly commands?: readonly string[]
   readonly relayContent?: boolean
   /** Every binding the plan grants this script. */
@@ -102,16 +104,17 @@ async function bundle(
     host,
     guard,
     shared,
+    startup,
     commands = [],
     relayContent = true,
     bindings,
   }: Bundle,
 ) {
   const { files, inputs, bundles, target, nonce } = output
-  const revision = shared ? undefined : output.revision
+  const revision = shared || startup ? undefined : output.revision
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
-  const page = host === "popup" || host === "newtab"
+  const page = !startup && (host === "popup" || host === "newtab")
   const classic =
     host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
   let source = contents
@@ -194,7 +197,7 @@ async function extensionPage(
   output: Output,
   graph: Plan,
   name: "popup" | "newtab",
-  { entry, exportName, mount, title, bindings, styles }: PopupPlan,
+  { entry, exportName, mount, title, bindings, styles, startup }: PopupPlan,
   { html, description }: Partial<Pick<NewTabPlan, "html" | "description">> = {},
 ) {
   const native = exportName === "default" && !mount
@@ -220,6 +223,17 @@ async function extensionPage(
     relayContent: !graph.manifest.background,
     bindings,
   })
+  if (startup)
+    await bundle(output, {
+      file: `${name}-startup.js`,
+      host: name,
+      startup: true,
+      source: `
+        import { prepare } from "../browser/prepare.ts"
+        prepare(${JSON.stringify(startup)})
+      `,
+      bindings: [],
+    })
   const { files } = output
   files.set(
     `${name}.html`,
@@ -227,7 +241,7 @@ async function extensionPage(
 <html${attribute("lang", html?.lang ?? "en")}${attribute("class", html?.class)}>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+${startup ? `<script src="${name}-startup.js"></script>\n` : ""}<meta name="viewport" content="width=device-width, initial-scale=1">
 ${description === undefined ? "" : `<meta name="description"${attribute("content", description)}>\n`}<title>${Bun.escapeHTML(title)}</title>
 ${files.has(`${name}.css`) ? `<link rel="stylesheet" href="${name}.css">` : ""}
 <script type="module" src="${name}.js"></script>
