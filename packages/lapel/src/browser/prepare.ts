@@ -1,5 +1,6 @@
 import type { StorageArea } from "../chrome/storage-area.ts"
 import { api } from "./platform.ts"
+import { type PageLock, requestLock } from "./page-lock.ts"
 
 // Runs in a page's startup script, before the page's own. Keep Effect out of it.
 
@@ -21,12 +22,6 @@ export interface EarlyDocument {
 }
 
 type Items = Record<string, unknown>
-export interface PageLock {
-  readonly name: string
-  /** False if the browser refused the lock. */
-  readonly granted: Promise<boolean>
-  readonly release: () => void
-}
 
 /** What the page's own script takes over. Each result goes to the first that asks. */
 export interface Startup {
@@ -42,30 +37,16 @@ export interface Startup {
 }
 
 // Content scripts share the code that looks for this. A page's element can't be named like a symbol.
-const key = Symbol.for("lapel:startup")
-const scope = globalThis as { [key]?: Startup }
+const key = /* @__PURE__ */ Symbol.for("lapel:startup")
+const scope = () => globalThis as { [key]?: Startup }
+
+declare global {
+  // The builder sets this to false for a script whose page prepares nothing, and this code goes.
+  var __LAPEL_PREPARED__: boolean | undefined
+}
 
 /** Undefined where nothing was prepared. */
-export const startup = () => scope[key]
-
-function lockPage(name: string): PageLock {
-  const request = new AbortController()
-  let release = () => request.abort()
-  const granted = new Promise<boolean>((resolve) => {
-    navigator.locks
-      .request(
-        name,
-        { signal: request.signal },
-        () =>
-          new Promise<void>((done) => {
-            release = done
-            resolve(true)
-          }),
-      )
-      .catch(() => resolve(false))
-  })
-  return { name, granted, release: () => release() }
-}
+export const startup = () => (globalThis.__LAPEL_PREPARED__ === false ? undefined : scope()[key])
 
 function begin(plan: StartupPlan): Startup {
   const { storage } = api()
@@ -91,7 +72,7 @@ function begin(plan: StartupPlan): Startup {
   }
 
   for (const { id, prefix } of plan.documents) {
-    const lock = lockPage(prefix + crypto.randomUUID())
+    const lock = requestLock(prefix + crypto.randomUUID())
     const free = () => {
       lock.release()
       locks.delete(id)
@@ -112,8 +93,8 @@ function begin(plan: StartupPlan): Startup {
   // The page's script is missing or threw. Other resources fail without stopping it.
   addEventListener(
     "error",
-    (event) => {
-      if (event instanceof ErrorEvent || event.target instanceof HTMLScriptElement) release()
+    ({ target }) => {
+      if (target === window || target instanceof HTMLScriptElement) release()
     },
     { capture: true, signal: loading.signal },
   )
@@ -144,7 +125,7 @@ function begin(plan: StartupPlan): Startup {
 
 export function prepare(plan: StartupPlan) {
   try {
-    scope[key] = begin(plan)
+    scope()[key] = begin(plan)
   } catch {
     // The page does this work itself, and reports what's wrong with it.
   }

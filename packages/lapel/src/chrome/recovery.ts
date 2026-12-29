@@ -1,4 +1,5 @@
 import { Effect, type Scope, Stream } from "effect"
+import { requestLock } from "../browser/page-lock.ts"
 import { reuseLock } from "../browser/prepared.ts"
 
 /**
@@ -27,27 +28,10 @@ export interface Recovery {
 }
 
 const hold = (lock: string) =>
-  Effect.gen(function* () {
-    let release = () => {}
-    // Registered first, so an interruption can neither keep the lock nor leave the request waiting.
-    yield* Effect.addFinalizer(() => Effect.sync(() => release()))
-    yield* Effect.callback<void>((resume) => {
-      const request = new AbortController()
-      release = () => request.abort()
-      navigator.locks
-        .request(
-          lock,
-          { signal: request.signal },
-          () =>
-            new Promise<void>((done) => {
-              release = done
-              resume(Effect.void)
-            }),
-        )
-        // Nothing waits for an aborted request any more.
-        .catch((error) => resume(Effect.die(error)))
-    })
-  })
+  Effect.acquireRelease(
+    Effect.sync(() => requestLock(lock)),
+    ({ release }) => Effect.sync(release),
+  ).pipe(Effect.flatMap(({ granted }) => Effect.promise(() => granted)))
 
 export const browserRecovery = (id: string): Recovery => ({
   own: (prefix) =>

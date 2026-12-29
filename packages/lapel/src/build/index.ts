@@ -80,6 +80,8 @@ interface Bundle {
   readonly shared?: true
   /** Runs before an extension page's own script, and without Effect. */
   readonly startup?: true
+  /** A startup script has begun work that this script can take over. */
+  readonly prepared?: boolean
   readonly commands?: readonly string[]
   readonly relayContent?: boolean
   /** Every binding the plan grants this script. */
@@ -105,6 +107,7 @@ async function bundle(
     guard,
     shared,
     startup,
+    prepared = false,
     commands = [],
     relayContent = true,
     bindings,
@@ -151,6 +154,7 @@ async function bundle(
       "process.env.NODE_ENV": JSON.stringify(revision === undefined ? "production" : "development"),
       // Planning has loaded every page entry by now, and with it every query declaration.
       "globalThis.__LAPEL_NO_QUERIES__": String(!globalThis.__LAPEL_QUERIES_DECLARED__),
+      "globalThis.__LAPEL_PREPARED__": String(prepared),
       ...sessionDefines(bindings),
       ...(revision === undefined ? { "globalThis.__LAPEL_TRACE__": "undefined" } : {}),
       ...(classic ? { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) } : {}),
@@ -221,6 +225,7 @@ async function extensionPage(
       )
       .map((edge) => edge.to),
     relayContent: !graph.manifest.background,
+    prepared: !!startup,
     bindings,
   })
   if (startup)
