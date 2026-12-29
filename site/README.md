@@ -5,7 +5,7 @@ Use Bun 1.5.0 and Node 24. Run these commands from the repository root. The site
 ```sh
 bun install --frozen-lockfile
 bun install --cwd site --frozen-lockfile
-bun run docs:dev
+bun run dev:docs
 ```
 
 Open the address Blume prints. Try the Docs floppy on the home page, then search for WXT to find the Markdown It port.
@@ -34,17 +34,16 @@ Check a narrow phone and a desktop with scripts delayed. The welcome window shou
 Stop the dev server for this checkout before running a full build. Blume's isolated build omits the sitemap and agent files.
 
 ```sh
-bun test site
-bun run docs:build
-bun run docs:validate
+bun test --timeout 60000 ./site
+bun run docs:check
 bun run --cwd site wrangler dev --local
 ```
 
-The checks compare the rendered pages with the sources, follow local links and fragments, and verify the machine-readable files. The static Worker serves `site/dist` at the domain root. Test an unknown path for a 404 and a trailing slash for a redirect to the canonical page.
+Use `bun run build:docs` for a build alone. `bun run docs:check` builds the site and runs the checks. The checks compare the rendered pages with the sources, follow local links and fragments, and verify the machine-readable files. The static Worker serves `site/dist` at the domain root. Test an unknown path for a 404 and a trailing slash for a redirect to the canonical page.
 
-PageGraph checks the rendered HTML during `docs:validate`, including the custom homepage. Blume generates the sitemap, social cards and article metadata. The homepage shares the [site identity](identity.ts) and supplies its own structured data.
+PageGraph checks the rendered HTML during `docs:check`, including the custom homepage. Blume generates the sitemap, social cards and article metadata. The homepage shares the [site identity](identity.ts) and supplies its own structured data.
 
-After deploying, run `bun run --cwd site audit:live` to check how the public site serves the homepage, guides, API and CLI. This makes HTTP requests to production, so it runs separately from the local checks.
+After deploying, run `bun run --cwd site live:check` to check how the public site serves the homepage, guides, API and CLI. This makes HTTP requests to production, so it runs separately from the local checks.
 
 Start at `/llms.txt` for a guide index. Append `.md` to a page path for Markdown, or use `/llms-full.txt` for the complete text. The versioned symbol catalog is at `/api.json`.
 

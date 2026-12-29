@@ -8,8 +8,8 @@
     "dev": "bun run generate && blume dev",
     "build": "bun run generate && blume build",
     "stills": "bun stills.ts",
-    "audit:live": "pagegraph audit --probe-only https://lapel.arya.sh/ https://lapel.arya.sh/docs https://lapel.arya.sh/docs/porting https://lapel.arya.sh/api/core/browser https://lapel.arya.sh/cli",
-    "validate": "bun verify.ts && blume validate --strict && blume audit --strict"
+    "live:check": "pagegraph audit --probe-only https://lapel.arya.sh/ https://lapel.arya.sh/docs https://lapel.arya.sh/docs/porting https://lapel.arya.sh/api/core/browser https://lapel.arya.sh/cli",
+    "verify": "bun run build && bun verify.ts && blume validate --strict && blume audit --strict"
   },
   "dependencies": {
     "@ui-sdk/web": "0.1.0-beta.26",

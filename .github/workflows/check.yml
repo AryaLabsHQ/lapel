@@ -22,9 +22,7 @@ jobs:
           package-manager-cache: false
       - run: bun install --frozen-lockfile
       - run: bun install --cwd site --frozen-lockfile
-      - run: bun run check
-      - run: bun run docs:build
-      - run: bun run docs:validate
+      - run: bun run verify
   chrome:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
