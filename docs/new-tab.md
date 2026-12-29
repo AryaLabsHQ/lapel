@@ -207,6 +207,20 @@ Attach in the editor's scope. Apply replacements without reporting a fresh edit.
 
 Use this API in an extension page. On an ordinary web page, local storage belongs to the site.
 
+### Open the document sooner
+
+A document can start acquiring its own page lock early. Add its session to `prepare`, next to any [settings the page reads at once](runtime.md#prepare-storage-while-a-page-loads).
+
+```ts
+export default NewTab.implement({
+  component: Page,
+  commands: Commands,
+  prepare: [Draft.session, Settings.read],
+})
+```
+
+When the editor opens, Lapel takes the shared lock and reads the saved document under that lock. It runs recovery before editing can begin. A slow page won't block another tab from saving while the app loads.
+
 ## Call a worker
 
 An extension with a [Chrome worker](chrome.md) can list the new tab in an action’s `from` array. The worker accepts the request only from the new tab page of the same extension. A new tab has no active-tab grant, so it cannot bind actions of an on-demand content script or `Browser.closePopup`.

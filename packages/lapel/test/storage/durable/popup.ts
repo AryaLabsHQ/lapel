@@ -68,4 +68,4 @@ const component = Html.component({
   subscriptions: () => [commands.Follow],
 })
 
-export default Popup.implement({ component, commands })
+export default Popup.implement({ component, commands, prepare: [Preferences.session] })

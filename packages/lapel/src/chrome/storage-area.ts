@@ -1,6 +1,7 @@
 import { Effect, Queue, Stream } from "effect"
 import * as Binding from "../binding.ts"
 import { api } from "../browser/platform.ts"
+import { dropReads } from "../browser/prepared.ts"
 import { PlanError, Registry, type Resource } from "../resource.ts"
 
 export type StorageArea = "local" | "sync"
@@ -72,9 +73,18 @@ export function storageArea<E>(
         try: () => api().storage[area].get(keys),
         catch: () => failure("ReadFailed"),
       }),
-    set: (items: Record<string, unknown>) => write(() => api().storage[area].set(items)),
+    set: (items: Record<string, unknown>) =>
+      write(() => {
+        dropReads(area, Object.keys(items))
+        return api().storage[area].set(items)
+      }),
     remove: (keys: string[]) =>
-      keys.length ? write(() => api().storage[area].remove(keys)) : Effect.void,
+      keys.length
+        ? write(() => {
+            dropReads(area, keys)
+            return api().storage[area].remove(keys)
+          })
+        : Effect.void,
   }
 }
 
