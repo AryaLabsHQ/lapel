@@ -471,10 +471,10 @@ assert.deepEqual(unnamed.unverified, [...proven, ...missing].sort())
 assert.deepEqual(named.verified, proven)
 assert.deepEqual(named.unverified, missing)
 // Every named input was a real click, also in Chrome's popup.
-assert.deepEqual(
-  [...new Set(named.report.evidence.flatMap(({ id, grade }) => (id.includes("/") ? grade : [])))],
-  ["browser-triggered"],
+const grades = named.report.evidence.flatMap(({ required, grade }) =>
+  required?.endsWith(".command") ? grade : [],
 )
+assert.deepEqual([...new Set(grades)], ["browser-triggered"])
 // The case that named a click without a result says so.
 assert.match(
   idle.report.unverified.find(({ id }) => id === "Panel/Save")?.next ?? "",

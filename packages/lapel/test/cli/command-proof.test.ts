@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { join } from "node:path"
 import { Effect, Schema, Stream } from "effect"
 import { Action } from "../../src/index.ts"
 import * as Browser from "../../src/browser/index.ts"
@@ -6,6 +7,7 @@ import * as Chrome from "../../src/chrome/index.ts"
 import type { Inspection, VerificationPlan } from "../../src/cli/change-select.ts"
 import { strictCoverage } from "../../src/cli/command-proof.ts"
 import { validObservation } from "../../src/cli/observations.ts"
+import { automaticOverlayJourney } from "../../src/cli/page-journey.ts"
 import { assess, type GradedReceipt, type Scenario } from "../../src/cli/proof.ts"
 import { Diagnostic, type TestRef, validateResources } from "../../src/cli/protocol.ts"
 import { explainGaps, unverified } from "../../src/cli/verify-report.ts"
@@ -343,6 +345,41 @@ test("work a page does by itself needs a value seen before any input", () => {
     [page, open, text(1, 1), seed, text(2, 2)],
   ])
     expect(credit("Panel/Follow", steps)).not.toHaveProperty("followed")
+})
+
+test("an overlay's subscription shows a value once its script runs, and better one that follows", () => {
+  const script: Step = { op: "page.expectScript", resource: "Viewer", ...browser }
+  const value = (state: number, probe = 1): Step => ({
+    op: "page.control",
+    control: "expectText",
+    overlay: true,
+    ...browser,
+    probe,
+    state,
+  })
+  const clicked: Step = { op: "page.control", control: "click", overlay: true, ...browser }
+  const journey = (...steps: Step[]) => automaticOverlayJourney("Viewer/Settings", steps)
+  expect(journey(page, script, value(1))).toMatchObject({ outcome: "page.control" })
+  expect(journey(page, script, value(1))).not.toHaveProperty("followed")
+  expect(journey(page, script, value(1), seed, value(2))).toMatchObject({
+    trigger: "page.open",
+    followed: "storage.seed",
+  })
+  for (const steps of [
+    [page, script, value(1), seed, value(1)],
+    [page, script, value(1, 1), seed, value(2, 2)],
+    [page, script, value(1), seed, navigate, script, value(2)],
+    [page, script, value(1), clicked, seed, value(2)],
+  ])
+    expect(journey(...steps)).not.toHaveProperty("followed")
+  for (const steps of [
+    [page, value(1)],
+    [page, script, clicked, value(1)],
+    [page, script, { ...value(1), overlay: undefined }],
+    [page, script, { ...value(1), control: "expectVisible" }],
+    [page, { ...script, resource: "Other" }, value(1)],
+  ] as Step[][])
+    expect(journey(...steps)).toBeUndefined()
 })
 
 const lifecycle = (id: string, key: string, steps: readonly Step[]) => {
@@ -768,4 +805,53 @@ test("covers takes the page's own operations and compiles without an installatio
     BrowserTest.scenario("p", { source, target: Panel, covers: [Panel], uses, run })
   }
   expect(invalid).toBeFunction()
+})
+
+test("inspect, explain and a strict plan agree on what a page does by itself", async () => {
+  const cwd = join(import.meta.dir, "../storage/durable")
+  const run = async (...args: string[]) => {
+    const child = Bun.spawn(
+      [process.execPath, join(import.meta.dir, "../../src/cli/lapel.ts"), ...args, "--json"],
+      { cwd, stdout: "pipe", stderr: "pipe" },
+    )
+    return JSON.parse(await new Response(child.stdout).text())
+  }
+  const plan = ["verify", "--clean", "--plan"]
+  const [inspection, service, subscription, strict, relaxed, all] = await Promise.all([
+    run("inspect"),
+    run("explain", "NewTab/Note"),
+    run("explain", "NewTab/Follow"),
+    run(...plan, "--strict"),
+    run(...plan),
+    run("verify", "--all", "--clean", "--plan", "--strict"),
+  ])
+  const roles = Object.fromEntries(
+    inspection.nodes.flatMap((node: Node) => (node.role ? [[node.id, node.role]] : [])),
+  )
+  expect(roles).toEqual({
+    "NewTab/Follow": "subscription",
+    "NewTab/Note": "service",
+    "Popup/Follow": "subscription",
+  })
+  expect(service).toMatchObject({ service: true })
+  expect(subscription).toMatchObject({ subscription: true })
+  expect(strict).toMatchObject({
+    ok: true,
+    strict: true,
+    status: "planned",
+    rerun: "bun lapel verify --target chrome --clean --plan --strict --json",
+    plan: {
+      coverage: {
+        unverifiedCommands: ["NewTab/Choose", "Popup/Edit", "Popup/Retry"],
+        unverifiedAutomatic: ["NewTab/Follow", "Popup/Follow"],
+        // The new tab writes only through its mount service.
+        unverifiedPersistence: ["NewTab", "Popup"],
+        unverifiedRefusal: ["NewTab", "Popup"],
+      },
+    },
+  })
+  expect(relaxed).not.toHaveProperty("strict")
+  expect(relaxed.plan.coverage).not.toHaveProperty("unverifiedPersistence")
+  expect(all).toMatchObject({ strict: true, results: [{ target: "chrome", strict: true }] })
+  expect(all.rerun).toContain("--all --clean --plan --strict")
 })
