@@ -10,6 +10,14 @@ function contains(root: string, path: string) {
   return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
 }
 
+function decode(path: string) {
+  try {
+    return decodeURI(path)
+  } catch {
+    throw new Error(`Invalid escape in stylesheet url(${path})`)
+  }
+}
+
 /** Leave a root-relative url() in a page's stylesheet alone when public/ ships that file. */
 export const publicAssets = (publicDir: string | undefined): BunPlugin => ({
   name: "lapel-public-assets",
@@ -18,7 +26,7 @@ export const publicAssets = (publicDir: string | undefined): BunPlugin => ({
     const root = resolve(publicDir)
     build.onResolve({ filter: /^\/(?!\/)/ }, ({ path, kind }) => {
       if (kind !== "url-token") return
-      const [name = ""] = decodeURI(path).split(/[?#]/, 1)
+      const [name = ""] = decode(path).split(/[?#]/, 1)
       const file = join(root, name)
       // Hidden files stay out of the package, so a reference to one is a broken link.
       if (name.includes("/.") || !contains(root, file)) return

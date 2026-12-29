@@ -1,6 +1,18 @@
 import * as Chrome from "@lapeljs/core/chrome"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
+import { Html } from "effect/ui/html"
 import { commands, component, Message, mount, Overlay } from "./fixture.ts"
+
+const prepared = Html.component({
+  name: "Prepared",
+  props: Schema.Struct({ text: Schema.String }),
+  model: Schema.Struct({}),
+  message: Message,
+}).make({
+  init: ($) => $.set({}),
+  update: { Ready: ($) => $.model, Failed: ($) => $.model, Navigated: ($) => $.model },
+  view: (h) => h.p(h.props.text),
+})
 
 // @ts-expect-error A factory must declare its bindings.
 Overlay.implement({ component: () => component, commands, mount })
@@ -27,3 +39,20 @@ Overlay.commands(
   },
   { onDefect: () => Message.Failed() },
 )
+
+const uses = { page: Chrome.document }
+Overlay.implement({
+  uses,
+  commands,
+  mount,
+  prepare: ({ page }) => Effect.succeed(page.title ? { text: page.title } : null),
+  component: prepared,
+})
+const wrong = () => Effect.succeed({ text: 1 })
+// @ts-expect-error Preparation must produce the component's props.
+Overlay.implement({ uses, commands, mount, prepare: wrong, component: prepared })
+const failing = () => Effect.fail("offline")
+// @ts-expect-error Preparation handles its own failures.
+Overlay.implement({ uses, commands, mount, prepare: failing, component: prepared })
+// @ts-expect-error A component with props needs preparation to supply them.
+Overlay.implement({ commands, mount, component: prepared })

@@ -13,22 +13,40 @@ import type { Target } from "../target.ts"
 import { Clipboard, ClipboardError } from "./clipboard.ts"
 import type { PanelImplementation } from "./panel.ts"
 import { closePopup, openShortcuts } from "./popup.ts"
-import { readStorageRecord } from "./record-fixture.ts"
-import { type Storage, StorageError, storageCodec } from "./storage.ts"
+import {
+  type Backing,
+  backing,
+  commit,
+  follow,
+  readStorageCollection,
+  readStorageRecord,
+  rejectWrite,
+} from "./record-fixture.ts"
+import {
+  recordCodec,
+  type Storage,
+  StorageError,
+  type StorageFields,
+  storageCodec,
+} from "./storage.ts"
 import { FixtureError, workerAction } from "./worker-fixture.ts"
 
 export * from "../testing/browser.ts"
-export { storageRecord } from "./record-fixture.ts"
+export { storageCollection, storageRecord } from "./record-fixture.ts"
 export { FixtureError, worker } from "./worker-fixture.ts"
 export { scriptHost, workerHost } from "./worker-host.ts"
 
 type Store<A> = ReturnType<typeof Storage<A>>
+type RecordStore<F extends StorageFields> = ReturnType<typeof Storage.record<F>>
+type Collection<A> = ReturnType<typeof Storage.collection<A>>
+/** The extension pages a fixture can mount. */
+type Page = "popup" | "newtab"
 
 function host() {
   return {
     attempts: 0,
     writes: [] as string[],
-    records: new Map<object, unknown>(),
+    backings: new Map<object, Backing>(),
     closed: 0,
     openedShortcuts: 0,
     overrides: new Map<object, unknown>(),
@@ -43,7 +61,7 @@ export interface Fixture {
   readonly install: (state: Host) => Effect.Effect<void, StorageError | FixtureError>
 }
 
-/** Each popup gets fresh state, even when its fixture definitions are reused. */
+/** Each page gets fresh state, even when its fixture definitions are reused. */
 export const clipboard = (
   options: { readonly failWrites?: ClipboardError["reason"] } = {},
 ): Fixture => ({
@@ -65,11 +83,12 @@ export const clipboard = (
 
 function read<A>(state: Host, store: Store<A>) {
   const { key, decode } = store[storageCodec]
-  return Effect.suspend(() =>
-    state.records.has(store)
-      ? decode(state.records.get(store))
-      : Effect.fail(new StorageError({ key, reason: "Missing" })),
-  )
+  return Effect.suspend(() => {
+    const items = state.backings.get(store)?.items
+    return items?.has(key)
+      ? decode(items.get(key))
+      : Effect.fail(new StorageError({ key, reason: "Missing" }))
+  })
 }
 
 export const storage = <A>(
@@ -82,26 +101,32 @@ export const storage = <A>(
   } = {},
 ): Fixture => ({
   name: store.id,
-  targets: [store.read, store.write],
+  targets: [store.read, store.write, store.remove, store.changes],
   install: (state) =>
     Effect.gen(function* () {
-      const { key, encode } = store[storageCodec]
-      if ("initial" in options) state.records.set(store, yield* encode(options.initial))
-      state.overrides.set(store.read, () =>
-        options.failReads
-          ? Effect.fail(new StorageError({ key, reason: options.failReads }))
-          : read(state, store),
+      const { key, encode, decodeChange } = store[storageCodec]
+      const value = backing(
+        "initial" in options ? [[key, yield* encode(options.initial)]] : undefined,
       )
-      state.overrides.set(store.write, (value: A) =>
+      const failure = (reason: StorageError["reason"]) => new StorageError({ key, reason })
+      state.backings.set(store, value)
+      state.overrides.set(store.read, () =>
+        options.failReads ? Effect.fail(failure(options.failReads)) : read(state, store),
+      )
+      state.overrides.set(store.write, (next: A) =>
         Effect.gen(function* () {
-          const encoded = yield* encode(value)
-          if (options.failWrites === "Defect")
-            return yield* Effect.die(new Error("Storage host defect"))
-          if (options.failWrites)
-            return yield* new StorageError({ key, reason: options.failWrites })
-          state.records.set(store, encoded)
+          const encoded = yield* encode(next)
+          yield* rejectWrite(options.failWrites, failure)
+          commit(value, [[key, encoded]])
         }),
       )
+      state.overrides.set(store.remove, () =>
+        Effect.gen(function* () {
+          yield* rejectWrite(options.failWrites, failure)
+          commit(value, [[key, undefined]])
+        }),
+      )
+      state.overrides.set(store.changes, follow(value, decodeChange))
     }),
 })
 
@@ -180,18 +205,26 @@ function pageAction<P, S, E>(
 }
 
 const prepare = Effect.fnUntraced(function* (
-  { definitions, owner }: Pick<PanelImplementation<unknown, never>, "definitions" | "owner">,
+  {
+    definitions,
+    owner,
+  }: {
+    readonly owner: object
+    readonly definitions: readonly { readonly id: string; readonly uses: Binding.Uses<never> }[]
+  },
   fixtures: readonly Fixture[],
   state: Host,
+  page: Page,
   target?: Target,
 ) {
+  const label = page === "popup" ? "popup" : "new tab"
   const allowed = new Set<string>()
   const required = new Map<object, string>()
   const graph = createRegistry("BrowserTest", target)
   if (owner instanceof Resource) yield* owner.pipe(Effect.provideService(Registry, graph))
   for (const { id, uses } of definitions) {
     // Keep production host and resource checks while recording the exact handles to replace.
-    const setup = Binding.resolve(uses, "popup").pipe(
+    const setup = Binding.resolveUses(uses, page).pipe(
       Effect.updateService(Binding.Bindings, (access) =>
         access.mode === "plan"
           ? ({
@@ -205,7 +238,7 @@ const prepare = Effect.fnUntraced(function* (
           : access,
       ),
     )
-    const ids = yield* Binding.discover(id, "popup", setup).pipe(
+    const ids = yield* Binding.discover(id, page, setup).pipe(
       Effect.provideService(Registry, graph),
     )
     for (const name of ids) allowed.add(name)
@@ -223,22 +256,22 @@ const prepare = Effect.fnUntraced(function* (
   )
   for (const fixture of fixtures) {
     if (!fixture.targets.some((target) => required.has(target))) {
-      return yield* new FixtureError({ message: `Unplanned popup fixture: ${fixture.name}` })
+      return yield* new FixtureError({ message: `Unplanned ${label} fixture: ${fixture.name}` })
     }
     if (fixture.targets.some((target) => state.overrides.has(target))) {
-      return yield* new FixtureError({ message: `Duplicate popup fixture: ${fixture.name}` })
+      return yield* new FixtureError({ message: `Duplicate ${label} fixture: ${fixture.name}` })
     }
     yield* fixture.install(state)
   }
   for (const [target, name] of required) {
     if (!state.overrides.has(target))
-      return yield* new FixtureError({ message: `Missing popup fixture: ${name}` })
+      return yield* new FixtureError({ message: `Missing ${label} fixture: ${name}` })
   }
   return allowed
 })
 
 /** Build the production command services on the scheduler driven by HtmlPlay. */
-export const popup = Effect.fnUntraced(function* <
+const mount = Effect.fnUntraced(function* <
   Name extends string,
   Model,
   Message,
@@ -246,18 +279,21 @@ export const popup = Effect.fnUntraced(function* <
   R,
   V extends View.Elements,
   L,
+  H extends Page,
 >(
+  page: H,
   implementation: PanelImplementation<
     Component.Members<Name, Record<never, never>, Model, Message, Events, R | Html.Host, V, L>,
-    R
+    R,
+    H
   >,
   options: { readonly bindings: readonly Fixture[]; readonly target?: Target },
 ) {
   const state = host()
-  const allowed = yield* prepare(implementation, options.bindings, state, options.target)
+  const allowed = yield* prepare(implementation, options.bindings, state, page, options.target)
   const bindings = Layer.succeed(Binding.Bindings, {
     mode: "live",
-    host: "popup",
+    host: page,
     ...(options.target && { target: options.target.name }),
     allowed,
     overrides: state.overrides,
@@ -268,6 +304,19 @@ export const popup = Effect.fnUntraced(function* <
   )
   const context = yield* Layer.build(services)
   const play = yield* HtmlPlay.make(implementation.component, {}).pipe(Effect.provide(context))
+
+  /** Another context writes to storage. Resolves once the page has reacted. */
+  const inject = (
+    store: { readonly id: string },
+    updates: readonly (readonly [string, unknown])[],
+  ) =>
+    Effect.gen(function* () {
+      const target = state.backings.get(store)
+      if (!target) return yield* new FixtureError({ message: `No storage fixture: ${store.id}` })
+      commit(target, updates)
+      yield* TestHost.settle.pipe(Effect.provide(context))
+    })
+
   return {
     play,
     files: Context.get(context, TestFiles.TestFiles),
@@ -278,8 +327,42 @@ export const popup = Effect.fnUntraced(function* <
     storage: {
       read: <A>(store: Store<A>) => read(state, store),
       readRecord: readStorageRecord(state),
+      readCollection: readStorageCollection(state),
+      /** Takes the stored form, such as `{ version, value }`. Undefined removes the key. */
+      change: <A>(store: Store<A>, stored: unknown) =>
+        inject(store, [[store[storageCodec].key, stored]]),
+      /** Takes stored field values. An undefined field is removed. */
+      changeRecord: <F extends StorageFields>(
+        store: RecordStore<F> & { readonly [recordCodec]: unknown },
+        stored: Partial<Record<keyof NoInfer<F>, unknown>>,
+      ) => inject(store, Object.entries(stored)),
+      /** Takes stored values by collection key. An undefined value removes its key. */
+      changeCollection: <A>(store: Collection<A>, stored: Readonly<Record<string, unknown>>) =>
+        inject(
+          store,
+          Object.entries(stored).map(([key, value]) => [store.prefix + key, value]),
+        ),
     },
     closed: Effect.sync(() => state.closed),
     openedShortcuts: Effect.sync(() => state.openedShortcuts),
   }
 })
+
+/** Mount a popup over fixtures for every binding it uses. */
+export const popup = <Name extends string, Model, Message, Events, R, V extends View.Elements, L>(
+  implementation: PanelImplementation<
+    Component.Members<Name, Record<never, never>, Model, Message, Events, R | Html.Host, V, L>,
+    R
+  >,
+  options: { readonly bindings: readonly Fixture[]; readonly target?: Target },
+) => mount("popup", implementation, options)
+
+/** Mount a Chrome.NewTab page over fixtures for every binding it uses. */
+export const newTab = <Name extends string, Model, Message, Events, R, V extends View.Elements, L>(
+  implementation: PanelImplementation<
+    Component.Members<Name, Record<never, never>, Model, Message, Events, R | Html.Host, V, L>,
+    R,
+    "newtab"
+  >,
+  options: { readonly bindings: readonly Fixture[]; readonly target?: Target },
+) => mount("newtab", implementation, options)

@@ -45,14 +45,28 @@ function validate(id: string, mount: ShadowMount) {
     throw new Error(`Invalid shadow mount for ${id}`)
 }
 
+/** Name the error and its code locations. Its message can quote the page or stored data. */
+function describeCause(cause: Cause.Cause<unknown>) {
+  const error = Cause.squash(cause)
+  if (!(error instanceof Error)) return "unknown failure"
+  const { name, message, stack = "" } = error
+  const frames = stack
+    .slice(message ? stack.indexOf(message) + message.length : 0)
+    .split("\n")
+    .filter((line) => /^\s+at /.test(line))
+  return [/^[\w$./-]{1,80}$/.test(name) ? name : "Error", ...frames.slice(0, 5)].join("\n")
+}
+
 type Access = Bindings["Service"]
 type Services<R> = Effect.Effect<Context.Context<R>, never, Scope.Scope>
 type Renderer = ShadowRenderer["Service"]
 
 /** A document-scoped Effect UI resource with an automatic isolated entry. */
 export function Overlay<const Id extends string>(id: Id, props: AutomaticContentScriptProps) {
-  if (props.injection !== "automatic" || props.actions !== undefined)
-    throw new Error("An overlay requires automatic injection and a command table")
+  if (props.injection !== "automatic" || props.world !== "isolated" || props.actions !== undefined)
+    throw new Error(
+      "An overlay requires automatic injection in the isolated world and a command table",
+    )
   const owner = automaticHost(id, props)
   const panel = panelMethods(id, owner, "content")
 
@@ -145,7 +159,7 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
           Effect.catchCause((cause) => {
             if (Cause.hasInterruptsOnly(cause)) return Effect.void
             close()
-            return Effect.logError(`Overlay ${id} could not start`)
+            return Effect.logError(`Overlay ${id} could not start: ${describeCause(cause)}`)
           }),
         )
         // Registration ends on this turn. Preparation can wait for storage or the page.

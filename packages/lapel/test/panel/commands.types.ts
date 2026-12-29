@@ -1,5 +1,5 @@
 import * as Chrome from "@lapeljs/core/chrome"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Panel } from "./fixture.ts"
@@ -86,3 +86,69 @@ Panel.commands(
   },
   { onDefect },
 )
+
+const changes = { uses: { changes: store.changes }, stream: () => Stream.succeed(Message.Saved()) }
+const following = Panel.commands(Message, {}, { onDefect, subscriptions: { Follow: changes } })
+following.Follow.toString()
+// @ts-expect-error A misspelled subscription has no service.
+following.Missing.toString()
+Panel.commands(
+  Message,
+  {},
+  {
+    onDefect,
+    subscriptions: {
+      Follow: {
+        uses: { changes: store.changes },
+        stream: ({ changes }) =>
+          changes.pipe(
+            Stream.map((field) => (field._tag === "Present" ? Message.Saved() : Message.Failed())),
+          ),
+      },
+    },
+  },
+)
+Panel.commands(
+  Message,
+  {},
+  {
+    onDefect,
+    subscriptions: {
+      Follow: {
+        uses: {},
+        // @ts-expect-error A subscription must produce this panel's messages.
+        stream: () => Stream.succeed({ _tag: "Other" } as const),
+      },
+    },
+  },
+)
+Panel.commands(
+  Message,
+  {},
+  {
+    onDefect,
+    subscriptions: {
+      Follow: {
+        uses: {},
+        // @ts-expect-error Stream failures must be handled before they reach the component.
+        stream: () => Stream.fail("offline"),
+      },
+    },
+  },
+)
+Panel.commands(
+  Message,
+  {},
+  {
+    onDefect,
+    subscriptions: {
+      Follow: {
+        // @ts-expect-error A popup cannot follow a content-only document directly.
+        uses: { doc: Chrome.document },
+        stream: () => Stream.empty,
+      },
+    },
+  },
+)
+// @ts-expect-error Subscription defects require a message mapping.
+Panel.commands(Message, {}, { subscriptions: { Follow: changes } })

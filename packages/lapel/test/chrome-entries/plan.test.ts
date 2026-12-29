@@ -8,6 +8,7 @@ import * as Safari from "@lapeljs/core/safari"
 import { Effect } from "effect"
 import { declarations } from "../../src/plan.ts"
 import { Save } from "../graph/actions.ts"
+import { BroadReader } from "./broad-reader.ts"
 import { Invalid } from "./invalid.ts"
 import { automatic, Capture, Panel, popup, Reader, worker } from "./resources.ts"
 
@@ -195,4 +196,27 @@ test("automatic scripts reject invalid times, unknown worlds and on-demand actio
       resource: resource.id,
     })
   }
+})
+
+test("broad patterns are planned only with their reason", async () => {
+  const props = { ...automatic, entry: "./missing.ts" }
+  for (const resource of [
+    Chrome.ContentScript("NoReason", { ...props, matches: ["<all_urls>"] }),
+    Chrome.ContentScript("BlankReason", { ...props, matches: ["file:///*"], broadAccess: " " }),
+    Chrome.ContentScript("NoBroad", { ...props, broadAccess: "Reads any page" }),
+  ]) {
+    expect((await failure(resource)).details).toMatchObject({
+      code: "LAPEL_CONTENT_CONTRACT",
+      resource: resource.id,
+    })
+  }
+  const graph = await inspect(BroadReader)
+  expect(graph.scripts[0]?.automatic).toEqual({
+    matches: ["*://*/*", "file:///*"],
+    broadAccess: "Opens pages saved on this computer",
+    runAt: "document_start",
+  })
+  expect(graph.manifest.content_scripts?.[0]?.matches).toEqual(["*://*/*", "file:///*"])
+  expect(graph.manifest.host_permissions).toBeUndefined()
+  expect(graph.manifest.permissions).toEqual([])
 })

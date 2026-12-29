@@ -126,3 +126,13 @@ test("menu-only extensions charge permissions to each route without requiring co
   const invalid = Chrome.ContextMenu("bad", { title: "", contexts: ["frame"] }, Save)
   expect((await failing(invalid)).message).toContain("Invalid context menu")
 })
+
+test("a menu may target the top frame and no other", async () => {
+  const props = { title: "Copy", contexts: ["frame"] } as const
+  const top = Chrome.ContextMenu("copy", { ...props, frame: "top" }, Save)
+  const graph = await Effect.runPromise(plan(extension(top)))
+  expect(graph.menus[0]?.frame).toBe("top")
+  // @ts-expect-error JavaScript callers cannot name another frame.
+  const invalid = Chrome.ContextMenu("bad", { ...props, frame: "clicked" }, Save)
+  expect((await failing(invalid)).message).toContain("Invalid context menu")
+})

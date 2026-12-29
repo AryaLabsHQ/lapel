@@ -3,6 +3,7 @@ import { Extension } from "@lapeljs/core"
 import * as Browser from "@lapeljs/core/browser"
 import * as Chrome from "@lapeljs/core/chrome"
 import * as Firefox from "@lapeljs/core/firefox"
+import * as Safari from "@lapeljs/core/safari"
 import { Effect } from "effect"
 import * as Binding from "../../src/binding.ts"
 import { Save } from "./actions.ts"
@@ -272,5 +273,45 @@ test("compiler rejects undeclared targets and unknown or non-permission requirem
       capability: requirement,
       field: "permissions",
     })
+  }
+})
+
+const authored = (author: { readonly email: string }) =>
+  Effect.runPromise(
+    Extension.plan(
+      Extension.make(
+        "Example",
+        { name: "Example", version: "1", author, targets: [...both, Safari.Target()] },
+        Effect.void,
+      ),
+    ),
+  )
+
+test("Chrome reads the author as an object and other browsers as text", async () => {
+  const email = "author@example.org"
+  const source = await authored({ email })
+  expect(Effect.runSync(Chrome.compile(source)).manifest.author).toEqual({ email })
+  expect(Effect.runSync(Firefox.compile(source)).manifest.author).toBe(email)
+  expect(Effect.runSync(Safari.compile(source)).manifest.author).toBe(email)
+})
+
+test("an author without a usable email address fails on every target", async () => {
+  for (const author of [
+    { email: "" },
+    { email: "author" },
+    { email: "author@" },
+    { email: "@example.org" },
+    { email: "an author@example.org" },
+    { email: "a@b@example.org" },
+    {} as { email: string },
+    "author@example.org" as unknown as { email: string },
+  ]) {
+    const source = await authored(author)
+    for (const compile of [Chrome.compile, Firefox.compile, Safari.compile]) {
+      expect(Effect.runSync(Effect.flip(compile(source))).details).toMatchObject({
+        code: "LAPEL_MANIFEST",
+        field: "author",
+      })
+    }
   }
 })

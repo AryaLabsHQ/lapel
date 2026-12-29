@@ -6,6 +6,7 @@ import { build } from "@lapeljs/core/build"
 import { Effect } from "effect"
 import { chromium } from "playwright"
 import { Overlay } from "./fixture.ts"
+import { Prepared } from "./prepared.ts"
 import { Private } from "./shared.ts"
 
 using temp = mkdtempDisposableSync(join(import.meta.dir, "lifecycle-"))
@@ -100,7 +101,104 @@ await page.evaluate(() => {
   if (document.querySelector("fixture-overlay")) throw new Error("Revoked overlay still visible")
 })
 await page.locator('html[data-stopped="3"]').waitFor()
-assert.deepEqual(errors, [])
+const prepared = join(temp.path, "prepared")
+await Effect.runPromise(
+  build(
+    Extension.at(Extension.make("Demo", { name: "Demo", version: "1" }, Prepared), import.meta.url),
+    { outdir: prepared },
+  ),
+)
+const original = '<p>Original</p> text <button id="keep">Keep</button>'
+/** A fresh document with its own nodes and listeners, then the compiled entry. */
+async function prepare(mode: string) {
+  await page.goto("https://example.test/")
+  await page.evaluate(
+    ({ mode, original }) => {
+      document.documentElement.dataset.mode = mode
+      document.body.innerHTML = original
+      const nodes = [...document.body.childNodes]
+      document.querySelector("#keep")?.addEventListener("click", (event) => {
+        if (event.currentTarget instanceof HTMLElement) event.currentTarget.dataset.clicked = ""
+      })
+      Object.assign(window, {
+        intact: () =>
+          document.body.childNodes.length === nodes.length &&
+          nodes.every((node, index) => document.body.childNodes[index] === node),
+      })
+      // Each liveness check of a running entry reads the runtime once.
+      Object.defineProperty(chrome, "runtime", {
+        get() {
+          const html = document.documentElement
+          html.dataset.checks = String(1 + Number(html.dataset.checks ?? 0))
+          return { id: "active" }
+        },
+        configurable: true,
+      })
+    },
+    { mode, original },
+  )
+  await page.addScriptTag({ path: join(prepared, "content/Prepared.js") })
+}
+const intact = () => page.evaluate(() => Reflect.get(window, "intact")() as boolean)
+const overlay = page.locator("prepared-overlay")
+const released = page.locator("html[data-released]")
+const revoke = () =>
+  page.evaluate(() => {
+    Object.defineProperty(chrome, "runtime", { value: { id: "" }, configurable: true })
+    window.dispatchEvent(new PageTransitionEvent("pageshow"))
+  })
+
+// Declining or failing to prepare leaves the page alone and ends the entry.
+for (const mode of ["decline", "defect"]) {
+  await prepare(mode)
+  await released.waitFor()
+  assert.equal(await overlay.count(), 0, mode)
+  assert.equal(await intact(), true, mode)
+  assert.equal(await activeEntries(), 0, mode)
+}
+
+await prepare("pending")
+assert.equal(await activeEntries(), 1)
+assert.equal(await overlay.count(), 0)
+assert.equal(await intact(), true)
+assert.equal(await released.count(), 0)
+await revoke()
+await page.locator("html[data-interrupted][data-released]").waitFor()
+assert.equal(await overlay.count(), 0)
+assert.equal(await intact(), true)
+
+await prepare("Replaced")
+await overlay.getByRole("button", { name: "Replaced" }).waitFor()
+assert.equal(await page.evaluate(() => document.body.childNodes.length), 1)
+assert.equal(await page.locator("#keep").count(), 0)
+await revoke()
+await released.waitFor()
+assert.equal(await overlay.count(), 0)
+assert.equal(await intact(), true)
+await page.locator("#keep").click()
+assert.equal(await page.locator("#keep").getAttribute("data-clicked"), "")
+
+// A view that fails on its first render or later gives the original nodes back.
+for (const mode of ["explode", "Break"]) {
+  await prepare(mode)
+  if (mode === "Break") await overlay.getByRole("button", { name: mode }).click()
+  await released.waitFor()
+  assert.equal(await overlay.count(), 0, mode)
+  assert.equal(await intact(), true, mode)
+}
+
+// A site that rewrites its own body keeps what it wrote.
+await prepare("Rewritten")
+await overlay.getByRole("button", { name: "Rewritten" }).waitFor()
+await page.evaluate(() => {
+  document.body.innerHTML = "<p>Newer</p>"
+})
+await released.waitFor()
+assert.equal(await page.evaluate(() => document.body.innerHTML), "<p>Newer</p>")
+assert.deepEqual(
+  errors.filter(({ message }) => message !== "Broken view"),
+  [],
+)
 console.log(
-  `Chromium ${browser.version()} verified closed and open overlays, navigation, replacement, detach and revocation`,
+  `Chromium ${browser.version()} verified closed and open overlays, navigation, replacement, detach, revocation and prepared page placement`,
 )

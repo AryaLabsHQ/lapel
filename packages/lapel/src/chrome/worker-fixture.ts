@@ -46,10 +46,21 @@ const deliver = Effect.fnUntraced(function* (
 const id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const runtime = {
   id,
-  getManifest: () => ({ action: { default_popup: "popup.html" } }),
+  getManifest: () => ({
+    action: { default_popup: "popup.html" },
+    chrome_url_overrides: { newtab: "newtab.html" },
+  }),
   getURL: (path: string) => `chrome-extension://${id}/${path}`,
 }
 const popup: Sender = Object.freeze({ id, url: runtime.getURL("popup.html"), frameId: 0 })
+const newTab: Sender = Object.freeze({ id, url: runtime.getURL("newtab.html"), frameId: 0 })
+
+/** Send as the page that may call the action, and as the popup when both may. */
+const pageSender = (from: readonly Resource<unknown>[]) =>
+  from.some(({ type }) => type === "Chrome.NewTab") &&
+  !from.some(({ type }) => type === "Browser.Popup")
+    ? newTab
+    : popup
 
 export function workerAction<P, S, E>(
   rpc: Contract<P, S, E>["rpc"],
@@ -70,7 +81,7 @@ export function workerAction<P, S, E>(
     invokeWorker(
       rpc,
       input,
-      (message) => acceptWorker(routes, message, popup, runtime) ?? Effect.void,
+      (message) => acceptWorker(routes, message, pageSender(from), runtime) ?? Effect.void,
     )
 }
 
@@ -78,7 +89,7 @@ export function workerAction<P, S, E>(
  * Script a subset of an extension worker's actions. Missing handlers fail on use,
  * including when an Effect UI command catches the failure. A factory recreates
  * volatile state at each restart. Calls count authorized handler invocations.
- * A custom sender applies to direct calls. Popup bindings always use popup metadata.
+ * A custom sender applies to direct calls. Popup and new tab bindings always use their own page.
  */
 export const worker = Effect.fnUntraced(function* <M extends Methods>(
   resource: { readonly id: string; readonly [methods]: M },
@@ -169,7 +180,11 @@ export const worker = Effect.fnUntraced(function* <M extends Methods>(
     input: NoInfer<P>,
   ): ReturnType<typeof invokeWorker<P, S, E>>
   function call(action: Reference, input?: unknown) {
-    return dispatch(action, input, options.sender ? { id, ...options.sender } : popup)
+    return dispatch(
+      action,
+      input,
+      options.sender ? { id, ...options.sender } : pageSender(action.from),
+    )
   }
 
   const fixture: Fixture = {
@@ -180,7 +195,9 @@ export const worker = Effect.fnUntraced(function* <M extends Methods>(
         if (closed)
           return yield* new FixtureError({ message: `Closed worker fixture: ${resource.id}` })
         for (const action of states.keys()) {
-          state.overrides.set(action, (input: unknown) => dispatch(action, input, popup))
+          state.overrides.set(action, (input: unknown) =>
+            dispatch(action, input, pageSender(action.from)),
+          )
         }
       }),
   }

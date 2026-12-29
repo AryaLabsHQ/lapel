@@ -67,6 +67,8 @@ export function matchesPage(patterns: readonly string[], page: URL) {
   if (!["http:", "https:", "file:"].includes(page.protocol)) return false
   // URL.search drops the '?' of an empty query. Chrome keeps it when matching.
   const search = page.search || (page.href.split("#", 1)[0]?.endsWith("?") ? "?" : "")
+  // Chrome treats a fully qualified host such as example.test. as the same host.
+  const hostname = page.hostname.replace(/\.$/, "")
   return patterns.some((pattern) => {
     if (pattern === "<all_urls>") return true
     const scheme = pattern.indexOf("://")
@@ -77,8 +79,8 @@ export function matchesPage(patterns: readonly string[], page: URL) {
     } else if (pattern.slice(0, scheme + 1) !== page.protocol) return false
     const host = pattern.slice(scheme + 3, slash).toLowerCase()
     if (host.startsWith("*.")) {
-      if (page.hostname !== host.slice(2) && !page.hostname.endsWith(host.slice(1))) return false
-    } else if (host !== "*" && page.hostname !== host) return false
+      if (hostname !== host.slice(2) && !hostname.endsWith(host.slice(1))) return false
+    } else if (host !== "*" && hostname !== host) return false
     return matchesPath(pattern.slice(slash), page.pathname + search)
   })
 }

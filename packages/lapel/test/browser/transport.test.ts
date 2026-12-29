@@ -500,3 +500,37 @@ test("Chrome installs menus only on install/update and honors the clicked frame"
   expect(sendMessage).toHaveBeenCalledWith(42, request, { documentId: "child" })
   expect(badge).toHaveBeenCalledWith({ tabId: 42, text: "" })
 })
+
+test.each([
+  ["the clicked frame by default", undefined, { frameId: 17 }, 17],
+  ["the top frame for a child click", "top", { frameId: 17 }, 0],
+  ["the top frame without a frame id", "top", { frameUrl: "https://frame.example" }, 0],
+] as const)("a menu action runs in %s", async (_, frame, info, frameId) => {
+  const finished = Promise.withResolvers<void>()
+  const { executeScript } = browser({
+    executeScript: async () => [{ frameId, documentId: "target" }],
+    sendMessage: async () => ({ _tag: "Success", value: null }),
+  })
+  type Click = (info: Partial<chrome.contextMenus.OnClickData>, tab: { id: number }) => void
+  let click: Click | undefined
+  Object.assign(chrome, {
+    runtime: { onInstalled: { addListener: () => {} } },
+    contextMenus: {
+      onClicked: {
+        addListener: (listener: Click) => {
+          click = listener
+        },
+      },
+    },
+    action: { setBadgeText: async () => finished.resolve() },
+  })
+  installWorker([], [{ ...route, title: "Copy", contexts: ["frame"], ...(frame && { frame }) }])
+  if (!click) throw new Error("Missing menu listener")
+  click({ menuItemId: route.name, ...info }, { id: 42 })
+  await finished.promise
+  expect(executeScript).toHaveBeenCalledWith({
+    target: { tabId: 42, frameIds: [frameId] },
+    files: [route.file],
+    world: "ISOLATED",
+  })
+})
