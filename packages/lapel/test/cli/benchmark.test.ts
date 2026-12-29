@@ -174,8 +174,6 @@ test("startup size follows preloads and static imports and leaves later code out
 
 test("the command checks declarations and size budgets without a browser", async () => {
   using temp = project()
-  const suite = join(temp.path, "lapel.benchmarks.ts")
-  const source = readFileSync(suite, "utf8")
   const before = readdirSync(temp.path).sort()
   const report = await run(temp.path)
   expect(report).toMatchObject({
@@ -204,37 +202,47 @@ test("the command checks declarations and size budgets without a browser", async
     expected: ["LongNote", "CopyPage", "ArticleOutline"],
   })
   expect(invalid[0]).toMatchObject({ code: "LAPEL_ARGUMENTS" })
+})
 
-  const declare = async (edit: (text: string) => string) => {
-    const changed = edit(source)
-    expect(changed).not.toBe(source)
-    writeFileSync(suite, changed)
-    return run(temp.path, [], 1)
-  }
-  expect(await declare((text) => text.replace("gzip: 200_000", "gzip: 10"))).toMatchObject({
-    code: "LAPEL_BENCHMARK_LIMIT",
-    limits: [{ limit: "budget.startup.gzip", allowed: 10, ok: false }],
-    scenarios: [{ name: "LongNote" }, { name: "CopyPage" }, { name: "ArticleOutline" }],
-  })
-  expect(
-    await declare((text) => text.replace("enabled: true", 'enabled: "PRIVATE"')),
-  ).toMatchObject({
-    code: "LAPEL_BENCHMARK_INVALID",
-    field: expect.stringMatching(/^scenarios\.1/),
-  })
-  expect(await declare((text) => text.replace('"CopyPage"', '"LongNote"'))).toMatchObject({
-    code: "LAPEL_BENCHMARK_INVALID",
-    field: "scenarios",
-  })
-  expect(await declare(() => 'throw new Error("PRIVATE")')).toMatchObject({
-    code: "LAPEL_BENCHMARK_LOAD",
-    source: "lapel.benchmarks.ts",
-  })
-  expect(
-    await declare((text) =>
-      text.replace('newTab("LongNote", Editor', 'newTab("LongNote", { ...Editor, id: "Missing" }'),
-    ),
-  ).toMatchObject({ code: "LAPEL_BENCHMARK_RESOURCE", resource: "Missing" })
+const declarations: [string, (suite: string) => string, object][] = [
+  [
+    "an exceeded budget keeps the measurements",
+    (suite) => suite.replace("gzip: 200_000", "gzip: 10"),
+    {
+      code: "LAPEL_BENCHMARK_LIMIT",
+      limits: [{ limit: "budget.startup.gzip", allowed: 10, ok: false }],
+      scenarios: [{ name: "LongNote" }, { name: "CopyPage" }, { name: "ArticleOutline" }],
+    },
+  ],
+  [
+    "an invalid field is named without its value",
+    (suite) => suite.replace("enabled: true", 'enabled: "PRIVATE"'),
+    { code: "LAPEL_BENCHMARK_INVALID", field: expect.stringMatching(/^scenarios\.1/) },
+  ],
+  [
+    "scenario names are unique",
+    (suite) => suite.replace('"CopyPage"', '"LongNote"'),
+    { code: "LAPEL_BENCHMARK_INVALID", field: "scenarios" },
+  ],
+  [
+    "a file that throws is reported without its error",
+    () => 'throw new Error("PRIVATE")',
+    { code: "LAPEL_BENCHMARK_LOAD", source: "lapel.benchmarks.ts" },
+  ],
+  [
+    "a scenario targets a resource the extension declares",
+    (suite) => suite.replace('"LongNote", Editor', '"LongNote", { ...Editor, id: "Missing" }'),
+    { code: "LAPEL_BENCHMARK_RESOURCE", resource: "Missing" },
+  ],
+]
+test.each(declarations)("%s", async (_, edit, expected) => {
+  using temp = project()
+  const suite = join(temp.path, "lapel.benchmarks.ts")
+  const source = readFileSync(suite, "utf8")
+  const edited = edit(source)
+  expect(edited).not.toBe(source)
+  writeFileSync(suite, edited)
+  expect(await run(temp.path, [], 1)).toMatchObject(expected)
 })
 
 test("compares with a folder, a ZIP or a committed revision and leaves them unchanged", async () => {
@@ -284,11 +292,14 @@ test("compares with a folder, a ZIP or a committed revision and leaves them unch
 
   // Installed packages belong to the lockfile that installed them.
   writeFileSync(join(path, "bun.lock"), "two")
+  // A folder that Chrome would refuse is named as the problem.
+  files(path, { "partial/manifest.json": readFileSync(join(old, "manifest.json"), "utf8") })
   writeFileSync(join(path, "bad.zip"), zipSync({ "../PRIVATE.js": new Uint8Array([1]) }))
   const refused = await Promise.all([
     compare("HEAD", 1),
     compare("origin/PRIVATE", 1),
     compare("bad.zip", 1),
+    compare("partial", 1),
   ])
   for (const report of refused)
     expect(report).toMatchObject({ code: "LAPEL_BENCHMARK_BASELINE", phase: "benchmark" })

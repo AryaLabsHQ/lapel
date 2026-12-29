@@ -3,7 +3,7 @@ import { availableParallelism, loadavg, tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { Schema } from "effect"
 import { type Scenario, Suite } from "../testing/benchmark.ts"
-import { type BaselineBuild, baselineBuild } from "./benchmark-baseline.ts"
+import { type BaselineBuild, baselineBuild, refuse } from "./benchmark-baseline.ts"
 import { benchmarkBuild, type Times, Unopened } from "./benchmark-chrome.ts"
 import { readManifest, startupSize } from "./benchmark-size.ts"
 import { Diagnostic, DiagnosticFields } from "./protocol.ts"
@@ -99,8 +99,9 @@ function requireResources(scenarios: readonly Scenario[], { nodes }: typeof Cata
 const round = (value: number) => Math.round(value * 10) / 10
 export function median(values: readonly number[]) {
   const sorted = values.toSorted((a, b) => a - b)
-  const middle = sorted.length >> 1
-  const [low = 0, high = 0] = [sorted[Math.ceil(sorted.length / 2) - 1], sorted[middle]]
+  // The two middle values, which are the same one for an odd count.
+  const low = sorted[Math.ceil(sorted.length / 2) - 1] ?? 0
+  const high = sorted[Math.floor(sorted.length / 2)] ?? 0
   return (low + high) / 2
 }
 /** Nearest rank, so the result is always a time that was measured. */
@@ -238,6 +239,19 @@ export function turns<A>(builds: readonly A[], round: number) {
   return [...builds.slice(first), ...builds.slice(0, first)]
 }
 
+/** Someone else's folder or ZIP can lack a manifest field or a file it names. */
+function readSize(outdir: string, scenario: Scenario, build: Build["name"]) {
+  try {
+    return startupSize(outdir, scenario)
+  } catch (error) {
+    if (build === "current") throw error
+    throw refuse(
+      "The compared build has an unreadable manifest or a missing file.",
+      "Pass a complete Chrome build that loads as an unpacked extension.",
+    )
+  }
+}
+
 /** Opens that only fill Chrome's caches. */
 const discarded = 2
 
@@ -248,7 +262,7 @@ async function measureScenario(
   directory: string,
 ) {
   const sizes = builds.map(({ name, outdir }) => {
-    const size = startupSize(outdir, scenario)
+    const size = readSize(outdir, scenario, name)
     if (!size) throw unopened(new Unopened("unopened"), scenario, name)
     return size
   })

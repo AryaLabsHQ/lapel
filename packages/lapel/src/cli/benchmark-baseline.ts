@@ -22,7 +22,8 @@ export interface BaselineBuild {
     | { readonly kind: "ref"; readonly ref: string; readonly commit: string }
 }
 
-const refuse = (message: string, next: string) =>
+/** Why there is nothing to compare with. */
+export const refuse = (message: string, next: string) =>
   new Diagnostic({ code: "LAPEL_BENCHMARK_BASELINE", phase: "benchmark", message, next })
 const buildYourself =
   "Build that revision in its own checkout and pass the output folder to --compare."
