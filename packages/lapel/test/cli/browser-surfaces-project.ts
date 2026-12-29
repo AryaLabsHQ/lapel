@@ -25,11 +25,12 @@ type Report = {
     readonly name: string
     readonly status: string
     readonly failedStep?: string
+    readonly code?: string
     readonly refusal?: { readonly operation: string; readonly reason: string }
   }[]
 }
 
-/** Each scenario's refusal, failed step or status, in that order of preference. */
+/** Each scenario's refusal, code, failed step or status, in that order of preference. */
 export async function outcomes(cwd: string, id: string, target = "chrome") {
   const args = [cli, "test", "--id", id, "--layer", "browser", "--target", target, "--json"]
   const child = Bun.spawn([process.execPath, ...args], {
@@ -46,10 +47,12 @@ export async function outcomes(cwd: string, id: string, target = "chrome") {
   assert.ok(stdout.startsWith("{"), `${stdout}\n${stderr}`)
   const report: Report = JSON.parse(stdout)
   assert.ok(report.scenarios, stdout)
+  // The assertion shows one word per scenario. Keep the steps and failure for a run elsewhere.
+  if (report.scenarios.some(({ status }) => status !== "passed")) console.log(stdout)
   return Object.fromEntries(
-    report.scenarios.map(({ name, status, failedStep, refusal }) => [
+    report.scenarios.map(({ name, status, failedStep, code, refusal }) => [
       name,
-      refusal ?? failedStep ?? status,
+      refusal ?? code ?? failedStep ?? status,
     ]),
   )
 }
@@ -213,3 +216,49 @@ export const popup = `
 `
 
 export const metadata = `{ name: "Scenario surfaces", version: "1" }`
+
+/** An extension with only a new tab, driven in a shared profile and as an installed package. */
+export function newTabOnly(parent: string) {
+  return project(parent, "alone", {
+    "resources.ts": resources,
+    "new-tab.ts": newTab,
+    "extension.ts": `
+    import { Extension } from "@lapeljs/core"
+    import { NewTab } from "./resources.ts"
+    export default Extension.make("Alone", ${metadata}, NewTab)
+  `,
+    "lapel.tests.ts": `
+    import { BrowserTest } from "@lapeljs/core/testing"
+    import { Effect } from "effect"
+    import { NewTab } from "./resources.ts"
+
+    export default [
+      BrowserTest.scenario("alone", {
+        target: NewTab,
+        uses: { newTab: BrowserTest.NewTab },
+        run: ({ newTab }) =>
+          Effect.gen(function* () {
+            const tab = yield* newTab.open(NewTab)
+            yield* tab.expectText("#status", "ready")
+            yield* tab.fill("textarea", "no worker")
+            yield* tab.expectText("#status", "saved")
+          }),
+      }),
+      BrowserTest.scenario("installed", {
+        target: NewTab,
+        installation: { network: "offline", origins: ["https://site.test"] },
+        uses: { newTab: BrowserTest.NewTab, storage: BrowserTest.Storage },
+        run: ({ newTab, storage }) =>
+          Effect.gen(function* () {
+            yield* storage.seed({ theme: "light" }, { area: "sync" })
+            const tab = yield* newTab.open(NewTab)
+            yield* tab.expectText("#theme", "light")
+            yield* tab.click("button")
+            yield* tab.expectText("#theme", "dark")
+            yield* storage.expectAll({ theme: "dark" }, { area: "sync" })
+          }),
+      }),
+    ]
+  `,
+  })
+}

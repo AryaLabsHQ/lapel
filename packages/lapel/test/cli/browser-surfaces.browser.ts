@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import {
   metadata,
+  newTabOnly,
   newTab,
   outcomes,
   popup,
@@ -90,57 +91,19 @@ const full = project(tmp.path, "full", {
   `,
 })
 
-const alone = project(tmp.path, "alone", {
-  "resources.ts": resources,
-  "new-tab.ts": newTab,
-  "extension.ts": `
-    import { Extension } from "@lapeljs/core"
-    import { NewTab } from "./resources.ts"
-    export default Extension.make("Alone", ${metadata}, NewTab)
-  `,
-  "lapel.tests.ts": `
-    import { BrowserTest } from "@lapeljs/core/testing"
-    import { Effect } from "effect"
-    import { NewTab } from "./resources.ts"
-
-    export default [
-      BrowserTest.scenario("alone", {
-        target: NewTab,
-        uses: { newTab: BrowserTest.NewTab },
-        run: ({ newTab }) =>
-          Effect.gen(function* () {
-            const tab = yield* newTab.open(NewTab)
-            yield* tab.expectText("#status", "ready")
-            yield* tab.fill("textarea", "no worker")
-            yield* tab.expectText("#status", "saved")
-          }),
-      }),
-      BrowserTest.scenario("installed", {
-        target: NewTab,
-        installation: { network: "offline", origins: ["https://site.test"] },
-        uses: { newTab: BrowserTest.NewTab, storage: BrowserTest.Storage },
-        run: ({ newTab, storage }) =>
-          Effect.gen(function* () {
-            yield* storage.seed({ theme: "light" }, { area: "sync" })
-            const tab = yield* newTab.open(NewTab)
-            yield* tab.expectText("#theme", "light")
-            yield* tab.click("button")
-            yield* tab.expectText("#theme", "dark")
-            yield* storage.expectAll({ theme: "dark" }, { area: "sync" })
-          }),
-      }),
-    ]
-  `,
-})
+const alone = newTabOnly(tmp.path)
 
 assert.deepEqual(await outcomes(full, "NewTab"), { tabs: "passed" })
 assert.deepEqual(await outcomes(full, "Panel"), {
   popup: "passed",
   refused: { operation: "newTab.open", reason: "Close the popup first." },
 })
-// Installed scenarios run only in the offline container, which the runner marks with this variable.
-const installed = process.env.LAPEL_TEST_NO_SANDBOX ? "passed" : "session"
-assert.deepEqual(await outcomes(alone, "NewTab"), { alone: "passed", installed })
+// This process has a network, so the installed driver must refuse before it starts Chrome.
+// new-tab-installed.browser.ts runs the same scenario in the offline container.
+assert.deepEqual(await outcomes(alone, "NewTab"), {
+  alone: "passed",
+  installed: "LAPEL_INSTALLATION_OFFLINE",
+})
 console.log(
   "Chrome drove two new tabs, a worker-free new tab, both storage areas, popups and refusals",
 )
