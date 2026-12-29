@@ -19,5 +19,4 @@ resolve({ read: Visits.read, copy: Chrome.Clipboard.write }, "newtab")
 resolve({ read: Page.Read }, "newtab")
 // @ts-expect-error A new tab cannot be closed like a popup.
 resolve({ close: Chrome.closePopup }, "newtab")
-// @ts-expect-error A new tab has no mount escape hatch.
 NewTab.mount(() => Effect.void)

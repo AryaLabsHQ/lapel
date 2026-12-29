@@ -459,7 +459,7 @@ const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* <P extends 
       },
       message:
         host === "newtab"
-          ? `${popup.entry} must default-export ${popup.id}.implement from the same new tab declaration`
+          ? `${popup.entry} must default-export ${popup.id}.implement or ${popup.id}.mount from the same new tab declaration`
           : `${popup.entry} must default-export ${popup.id}.implement or ${popup.id}.mount from the same popup declaration`,
     })
   }

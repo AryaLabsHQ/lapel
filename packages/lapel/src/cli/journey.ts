@@ -131,7 +131,10 @@ export function commandJourney(id: string, steps: readonly Step[]) {
       op === "page.expectScript" ||
       op === "page.expectAttached" ||
       op === "page.expectAbsent" ||
-      op === "popup.expectText"
+      op === "popup.expectText" ||
+      op === "newTab.expectText" ||
+      op === "newTab.expectAttached" ||
+      op === "newTab.expectAbsent"
     )
       continue
     input = (control === "click" || control === "press") && resource === id ? step : undefined

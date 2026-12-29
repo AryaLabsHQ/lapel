@@ -58,10 +58,11 @@ export function requirements(
     if (!required) continue
     // A case owned by a different resource can still exercise this host's
     // control. The receipt must establish the host and command independently.
+    const page = required === "popup.open" || required === "newTab.open"
     const registrations = installed.filter(
       (test) =>
         matchesId(test, id) ||
-        ((required === "popup.open" || required === "page.expectScript") &&
+        ((page || required === "page.expectScript") &&
           test.covers?.some((key) => covered.has(key) && key.startsWith(`${id}/`))),
     )
     for (const test of registrations) {
@@ -74,8 +75,14 @@ export function requirements(
           browserCases: browserCases.filter((item) => item.id === test.id),
         })
     }
-    if (type !== "Browser.Popup") continue
+    if (!page) continue
     const owners = [id, ...node.uses.map((edge) => edge.id)]
+    // Another resource's scenario can open the new tab to show what it changed.
+    if (required === "newTab.open") {
+      for (const test of plan.affected.tests)
+        if (test.layer === "browser" && !test.installation && test.uses?.includes("newTab"))
+          if (!owners.includes(test.id)) owners.push(test.id)
+    }
     const ordinary = plan.affected.tests.some(
       (test) =>
         owners.includes(test.id) &&
@@ -86,7 +93,7 @@ export function requirements(
     const cases = browserCases.filter((item) => owners.includes(item.id))
     result.push({
       id,
-      required: "popup.open",
+      required,
       registrations: owners,
       ...(cases.some((item) => item.installed) && { browserCases: cases }),
     })
@@ -180,7 +187,8 @@ function observation({ id, required, installedScenario }: Requirement, scenario:
     return observed && { grade: "browser-triggered" as const, ...observed }
   }
   const steps = currentSteps(scenario)
-  const popup = required === "popup.open"
+  // A popup and a new tab are documents of their own. Opening one is its own trigger.
+  const popup = required === "popup.open" || required === "newTab.open"
   let grade: Grade | undefined
   // A probe is local to one scenario and identifies a selector in one document.
   // Freeze the last known state at the trigger. Two assertions after it prove nothing.
@@ -188,7 +196,12 @@ function observation({ id, required, installedScenario }: Requirement, scenario:
   let before = new Map<number, boolean>()
   for (const step of steps) {
     const { op, mode, resource, probe } = step
-    if (op === "keyboard.press" || op === "menu.choose" || op === "popup.open") {
+    if (
+      op === "keyboard.press" ||
+      op === "menu.choose" ||
+      op === "popup.open" ||
+      op === "newTab.open"
+    ) {
       before = probes
       probes = new Map()
       grade =
@@ -204,7 +217,7 @@ function observation({ id, required, installedScenario }: Requirement, scenario:
       op === "page.navigate" ||
       op === "page.click" ||
       op === "page.selectText" ||
-      (!popup && op === "popup.click")
+      (!popup && (op === "popup.click" || op === "newTab.click" || op === "newTab.fill"))
     ) {
       grade = undefined
       probes.clear()
@@ -221,7 +234,9 @@ function observation({ id, required, installedScenario }: Requirement, scenario:
       grade &&
       ((op === "clipboard.expectText" && native(step)) ||
         ((op === "storage.expect" || op === "storage.expectFields") && mode === "browser") ||
-        (popup && op === "popup.expectText" && mode === "browser"))
+        (required === "popup.open" && op === "popup.expectText" && mode === "browser") ||
+        (required === "newTab.open" &&
+          (op === "newTab.expectText" || op === "newTab.expectAttached")))
     ) {
       return { grade, outcome: op }
     }
@@ -302,6 +317,7 @@ const nativeGuidance =
   "Register a BrowserTest scenario for this resource. After native input, check clipboard, storage or a change in the same DOM selector."
 const guidance = {
   "popup.open": "Register a popup scenario with an observed result in lapel.tests.ts.",
+  "newTab.open": "Register a new tab scenario with an observed result in lapel.tests.ts.",
   "keyboard.press": nativeGuidance,
   "menu.choose": nativeGuidance,
   "worker.run": "Observe a cold worker restart or check an installed worker action reply.",

@@ -61,15 +61,16 @@ The focused command runs every browser scenario for the command ID. A developmen
 
 ## Pick the right assertion
 
-| Service      | Behavior to exercise                                                                                                                                                   |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Page`       | Open a local HTML fixture, select text in a frame, click a control, observe an element or navigate. Use the new document handle after navigation.                      |
-| `Keyboard`   | Deliver the registered shortcut. An explicit key expectation can catch an unintended binding change.                                                                   |
-| `Menu`       | Choose a page, frame or selection command on plain text. Avoid links, media and editable controls. For selection menus, select text in the same frame first.           |
-| `Popup`      | Activate the installed popup, interact with it and check visible text. Close and reopen to exercise restoration.                                                       |
-| `Background` | Terminate background execution and check that a subsequent real event starts it again. Forced termination tests recovery. It does not measure natural idle suspension. |
-| `Clipboard`  | Compare text from the isolated system clipboard. Use exact equality for selections.                                                                                    |
-| `Storage`    | Check an entire schema-encoded value or compare known fields of a versioned record with `expectFields` when timestamps vary.                                           |
+| Service      | Behavior to exercise                                                                                                                                                                                                                                      |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Page`       | Open a local HTML fixture, select text in a frame, click a control, observe an element or navigate. Use the new document handle after navigation.                                                                                                         |
+| `Keyboard`   | Deliver the registered shortcut. An explicit key expectation can catch an unintended binding change.                                                                                                                                                      |
+| `Menu`       | Choose a page, frame or selection command on plain text. Avoid links, media and editable controls. For selection menus, select text in the same frame first.                                                                                              |
+| `Popup`      | Activate the installed popup, interact with it and check visible text. Close and reopen to exercise restoration.                                                                                                                                          |
+| `NewTab`     | Open the [new tab page](new-tab.md) in Chrome, click and fill controls and check text. Open two tabs to check that storage changes reach both.                                                                                                            |
+| `Background` | Terminate background execution and check that a subsequent real event starts it again. Forced termination tests recovery. It does not measure natural idle suspension.                                                                                    |
+| `Clipboard`  | Compare text from the isolated system clipboard. Use exact equality for selections.                                                                                                                                                                       |
+| `Storage`    | Check an entire schema-encoded value or compare known fields of a versioned record with `expectFields` when timestamps vary. Seed and check raw keys with `seed`, `expectRaw`, `expectAll` and `expectAbsent`. Pass `{ area: "sync" }` for synced values. |
 
 Keep actions sequential within a scenario. Pair every trigger with a visible result in that scenario before another trigger or navigation. For example, a keyboard press followed by a clipboard check establishes input and output together. A test that only sends keys supplies no output evidence.
 

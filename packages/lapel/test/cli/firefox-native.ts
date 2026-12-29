@@ -78,7 +78,7 @@ const ui = await controls(firefox, id)
 {
   await using driver = await scenario(firefox, id, menus)
   const step = driver.step
-  await assert.rejects(step({ op: "popup.open", popup: "Panel" }), /Expected Firefox fixture/)
+  await assert.rejects(step({ op: "popup.open", popup: "Panel" }), /page.open first/)
   await step({
     op: "page.open",
     html: '<p>Parent</p><iframe id="frame" srcdoc="<p>Child</p>"></iframe>',

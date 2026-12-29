@@ -1,7 +1,8 @@
 import { Effect } from "effect"
 import { make, PlanError, Registry, validId } from "../resource.ts"
-import { panelMethods } from "./panel.ts"
+import { MountImplementation, panelMethods } from "./panel.ts"
 import { command, mutation, queries } from "./panel-state.ts"
+import type { Mount } from "./popup.ts"
 
 export interface NewTabProps {
   /** Shown in the tab strip and history. */
@@ -73,8 +74,11 @@ export function NewTab<const Id extends string>(id: Id, props: NewTabProps) {
     }),
   )
   return Object.assign(page, panelMethods(id, page, "newtab"), {
+    /** Tells a new tab page apart from a popup where only one is accepted. */
+    surface: "newtab" as const,
     command,
     query: queries(id, page, "newtab"),
     mutation,
+    mount: (run: Mount) => new MountImplementation(page, run),
   })
 }

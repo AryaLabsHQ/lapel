@@ -20,32 +20,33 @@ type PageStep = Extract<BrowserStep, { selector: string; op: `page.${string}` | 
 
 // Runs only in the disposable fixture. Resolve frame selectors against the
 // current document, including after navigation, and refuse ambiguous targets.
-function locate(step: PageStep, documents: WeakMap<Document, string>) {
-  const frame = step.frame === undefined ? undefined : document.querySelectorAll(step.frame)
-  const child = frame?.[0]
-  if (
-    frame &&
-    (frame.length !== 1 ||
-      !(child instanceof HTMLIFrameElement) ||
-      child.contentDocument?.URL !== "about:srcdoc")
-  )
+function frameWindow(selector: string) {
+  const frames = document.querySelectorAll(selector)
+  const [frame] = frames
+  if (frames.length !== 1 || !(frame instanceof HTMLIFrameElement) || !frame.hasAttribute("srcdoc"))
     throw new Error("Expected one srcdoc frame")
-  const doc = child instanceof HTMLIFrameElement ? child.contentDocument : document
-  if (!doc) throw new Error("Frame unavailable")
-  const matches = doc.querySelectorAll(step.selector)
+  frame.scrollIntoView({ block: "nearest" })
+  return frame.contentWindow
+}
+
+// Runs in the document that holds the target. A sandboxed frame has its own
+// opaque origin, so its parent cannot read it.
+function locate(step: PageStep, documents: WeakMap<Document, string>) {
+  const framed = step.frame !== undefined
+  if (framed && document.URL !== "about:srcdoc") throw new Error("Expected one srcdoc frame")
+  const matches = document.querySelectorAll(step.selector)
   if (matches.length > 1) throw new Error("Ambiguous fixture selector")
   const target = matches[0]
   if (step.op === "page.expectAttached" || step.op === "page.expectAbsent") {
-    const id = documents.get(doc) ?? crypto.randomUUID()
-    documents.set(doc, id)
+    const id = documents.get(document) ?? crypto.randomUUID()
+    documents.set(document, id)
     return { id, matched: !!target === (step.op === "page.expectAttached") }
   }
   if (!target) throw new Error("Fixture target missing")
-  child?.scrollIntoView({ block: "nearest" })
   target.scrollIntoView({ block: "nearest" })
-  const selection = doc.getSelection()
+  const selection = document.getSelection()
   if (step.op === "page.selectText") {
-    doc.defaultView?.focus()
+    window.focus()
     selection?.selectAllChildren(target)
     if (!selection?.toString()) throw new Error("Expected nonempty text")
     return true
@@ -57,22 +58,37 @@ function locate(step: PageStep, documents: WeakMap<Document, string>) {
       const line = selected && selection.getRangeAt(0).getClientRects()[0]
       if (!line) throw new Error("Expected a visible selection")
       rect = line
-    } else if (selected || (step.kind === "frame") !== !!child) {
+    } else if (selected || (step.kind === "frame") !== framed) {
       throw new Error("Wrong menu context")
     }
   }
   const x = rect.left + rect.width / 2
   const y = rect.top + rect.height / 2
-  if (!target.contains(doc.elementFromPoint(x, y))) throw new Error("Fixture target obscured")
-  const left = x + (child ? child.getBoundingClientRect().x + child.clientLeft : 0)
-  const top = y + (child ? child.getBoundingClientRect().y + child.clientTop : 0)
-  if (child && document.elementFromPoint(left, top) !== child)
+  if (!target.contains(document.elementFromPoint(x, y))) throw new Error("Fixture target obscured")
+  return { x, y }
+}
+
+// Translate a point in the target's document to the screen, through its frame.
+function screenPoint(x: number, y: number, selector: string | undefined) {
+  const frame = selector === undefined ? undefined : document.querySelector(selector)
+  const box = frame?.getBoundingClientRect()
+  const left = x + (frame && box ? box.x + frame.clientLeft : 0)
+  const top = y + (frame && box ? box.y + frame.clientTop : 0)
+  if (frame && document.elementFromPoint(left, top) !== frame)
     throw new Error("Fixture frame obscured")
   return {
     x: Math.round(Reflect.get(window, "mozInnerScreenX") + left),
     y: Math.round(Reflect.get(window, "mozInnerScreenY") + top),
   }
 }
+
+const Frame = Schema.Struct({
+  result: Schema.Struct({
+    type: Schema.Literal("window"),
+    value: Schema.Struct({ context: Schema.String }),
+  }),
+})
+const Local = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 
 export async function openPage(firefox: Firefox, html: string) {
   const { context } = Schema.decodeUnknownSync(Schema.Struct({ context: Schema.String }))(
@@ -83,15 +99,32 @@ export async function openPage(firefox: Firefox, html: string) {
     await firefox.send("browsingContext.close", { context })
   })
   const evaluate = (expression: string) => firefox.evaluate(context, expression)
+  const isolated = (document: string, expression: string) =>
+    firefox.evaluate(document, expression, "lapel-fixture")
+  // WebDriver BiDi names a frame's browsing context even across origins.
+  async function frameContext(selector: string) {
+    const reply = await firefox.send("script.evaluate", {
+      target: { context, sandbox: "lapel-fixture" },
+      expression: `(${frameWindow})(${JSON.stringify(selector)})`,
+      awaitPromise: false,
+    })
+    const frame = Schema.decodeUnknownOption(Frame)(reply)
+    if (frame._tag === "None") throw new Error("Expected one srcdoc frame")
+    return frame.value.result.value.context
+  }
   // The isolated BiDi realm owns the document IDs. A replaced frame or a new
   // document cannot reuse a probe even when both URL and selector match.
   const probes = new Map<string, number>()
-  const target = (step: PageStep) =>
-    firefox.evaluate(
-      context,
+  async function target(step: PageStep) {
+    const document = step.frame === undefined ? context : await frameContext(step.frame)
+    const found = await isolated(
+      document,
       `(${locate})(${JSON.stringify(step)}, globalThis.documents ??= new WeakMap())`,
-      "lapel-fixture",
     )
+    if (step.op !== "page.click" && step.op !== "menu.choose") return found
+    const { x, y } = Schema.decodeUnknownSync(Local)(found)
+    return isolated(context, `(${screenPoint})(${x}, ${y}, ${JSON.stringify(step.frame)})`)
+  }
   let url: string
   const focused = async () =>
     (await evaluate(`document.hasFocus() && document.visibilityState === "visible" &&

@@ -159,7 +159,7 @@ export default Extension.make(
 )
 ```
 
-A menu action runs in the frame that was clicked. Add `frame: "top"` to run it in the top-level page wherever the click lands, for example to copy the article when someone right-clicks an embedded ad.
+A menu action runs in the frame that was clicked. Add `frame: "top"` to run it in the top-level page wherever the click lands, for example to copy the article when someone right-clicks an embedded ad. Without it, the action needs access to the clicked frame. `activeTab` does not reach a sandboxed or cross-origin frame, so the click does nothing there.
 
 To include a toolbar icon, add `icons: { 16: "icons/small.png" }` to the metadata and save the PNG at `public/icons/small.png`. The CLI copies [public assets](tooling.md#build-and-package). A missing icon stops the build before it replaces the previous output.
 

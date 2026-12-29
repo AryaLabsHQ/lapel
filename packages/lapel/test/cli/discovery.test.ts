@@ -126,7 +126,7 @@ test("api connects Chrome entry points to their permissions, hosts and local tes
     expect(api(`Chrome.Debugger.${event}`)).toMatchObject({ permissions: ["debugger"] })
   expect(api("Chrome.Tabs.removed")).toMatchObject({ permissions: [] })
   for (const symbol of ["Browser.Storage", "Browser.Storage.record", "Binding.make"])
-    expect(api(symbol)).toMatchObject({ hosts: ["content", "popup", "worker"] })
+    expect(api(symbol)).toMatchObject({ hosts: ["content", "popup", "newtab", "worker"] })
   expect(api("Browser.Storage.record")).toMatchObject({
     permissions: ["storage"],
     testTools: expect.arrayContaining(["BrowserTest.storageRecord", "BrowserTest.Storage"]),
@@ -199,6 +199,8 @@ function scenarioDeclarations(example: (symbol: string) => string | undefined) {
     import { UiSchema } from "effect/ui"
     const Page = ${example("Browser.ContentScript")}
     const Panel = ${example("Chrome.Popup")}
+    const NewTab = ${example("Chrome.NewTab")}
+    const Expansion = ${example("Browser.Storage.collection")}
     const Reader = ${example("Chrome.ContentScript")}
     const Capture = ${example("Chrome.Worker")}
     const Overlay = ${example("Chrome.Overlay")}
@@ -345,7 +347,10 @@ test("installed TypeScript signatures and examples agree with the public API", a
   // Inspect the actual scenario receivers. The service exports themselves are just string keys.
   const services = symbols
     .filter(({ symbol }) => /^BrowserTest\.[A-Z]/.test(symbol))
-    .map(({ symbol }) => ({ symbol, name: symbol.slice("BrowserTest.".length).toLowerCase() }))
+    .map(({ symbol }) => ({
+      symbol,
+      name: symbol.slice("BrowserTest.".length).replace(/^[A-Z]/, (letter) => letter.toLowerCase()),
+    }))
   const receivers = [
     ...services.map(({ symbol, name }) => ({ symbol, name, expression: `services.${name}` })),
     { symbol: "Test.Fixture.compose", name: "fixture", expression: "fixture" },
@@ -407,6 +412,7 @@ test("installed TypeScript signatures and examples agree with the public API", a
       webNavigation: "Refresh the reader on navigation", debugger: "Observe debug sessions"
     } })
     const Preferences = ${example("Browser.Storage.record")}
+    declare const newTabEntry: Parameters<typeof BrowserTest.newTab>[0]
     declare function snapshotPage(destination: string): void
     declare function pauseReader(destination: string): void
     declare function refreshPage(url?: string): void

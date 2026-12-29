@@ -21,6 +21,7 @@ export const BrowserService = Schema.Literals([
   "fixture",
   "keyboard",
   "menu",
+  "newTab",
   "page",
   "popup",
   "storage",
@@ -49,6 +50,10 @@ const Version = Schema.Int.check(Schema.isGreaterThan(0))
 const RecordValue = Schema.Struct({ version: Version, value: Schema.Json })
 const Token = Schema.Int.check(Schema.isGreaterThan(0))
 const Index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+// Local is the default and stays off the wire.
+const area = { area: Schema.optionalKey(Schema.Literal("sync")) }
+const tab = { token: Token }
+const element = { ...tab, selector: Text }
 const rpc = { action: ActionId, payload: Schema.Json }
 // Forbid the other field even when a decoder strips unknown properties.
 const success = { ...rpc, success: Schema.Json, error: Schema.optionalKey(Schema.Never) }
@@ -121,20 +126,34 @@ const steps = [
   Schema.Struct({ op: Schema.Literal("popup.click"), selector: Text }),
   Schema.Struct({ op: Schema.Literal("popup.expectText"), selector: Text, ...match }),
   Schema.Struct({ op: Schema.Literal("popup.close") }),
+  Schema.Struct({ op: Schema.Literal("newTab.open"), newTab: Id, ...tab }),
+  Schema.Struct({ op: Schema.Literal("newTab.click"), ...element }),
+  Schema.Struct({ op: Schema.Literal("newTab.fill"), ...element, value: Schema.String }),
+  Schema.Struct({ op: Schema.Literal("newTab.expectText"), ...element, ...match }),
+  Schema.Struct({ op: Schema.Literal("newTab.expectAttached"), ...element }),
+  Schema.Struct({ op: Schema.Literal("newTab.expectAbsent"), ...element }),
+  Schema.Struct({ op: Schema.Literal("newTab.reload"), ...tab }),
+  Schema.Struct({ op: Schema.Literal("newTab.close"), ...tab }),
   Schema.Struct({ op: Schema.Literal("background.terminate") }),
   Schema.Struct({ op: Schema.Literal("background.expectRunning") }),
   Schema.Struct({ op: Schema.Literal("clipboard.expectText"), ...match }),
   Schema.Struct({
     op: Schema.Literal("storage.seed"),
     values: Schema.Record(Schema.NonEmptyString, Schema.Json).check(Schema.isMinProperties(1)),
+    ...area,
   }),
-  Schema.Struct({ op: Schema.Literal("storage.expectAll"), values: Schema.JsonObject }),
-  Schema.Struct({ op: Schema.Literal("storage.expectAbsent"), key: Schema.NonEmptyString }),
+  Schema.Struct({ op: Schema.Literal("storage.expectAll"), values: Schema.JsonObject, ...area }),
+  Schema.Struct({
+    op: Schema.Literal("storage.expectAbsent"),
+    key: Schema.NonEmptyString,
+    ...area,
+  }),
   Schema.Struct({
     op: Schema.Literal("storage.expectRaw"),
     key: Schema.NonEmptyString,
     path: Schema.Array(Schema.Union([Schema.String, Index])),
     expected: Schema.Json,
+    ...area,
   }),
   Schema.Struct({
     op: Schema.Literal("storage.checkpoint"),
@@ -146,13 +165,14 @@ const steps = [
     token: Token,
     millis: Index.check(Schema.isLessThanOrEqualTo(5000)),
   }),
-  Schema.Struct({ op: Schema.Literal("storage.expect"), key: Id, record: RecordValue }),
+  Schema.Struct({ op: Schema.Literal("storage.expect"), key: Id, record: RecordValue, ...area }),
   Schema.Struct({
     op: Schema.Literal("storage.expectFields"),
     key: Id,
     version: Version,
     fields: Fields,
     contains: Schema.Array(Schema.NonEmptyString).check(Schema.isUnique()),
+    ...area,
   }).check(
     Schema.makeFilter(
       ({ fields, contains }) =>
@@ -173,6 +193,34 @@ export const BrowserOperation = Schema.Literals([
 ])
 export type BrowserOperation = typeof BrowserOperation.Type
 
+/** Why an operation was refused. Only these strings cross a process boundary. */
+export const Refusal = Schema.Literals([
+  "This operation is not available at this point of the scenario.",
+  "This operation requires an installed scenario.",
+  "Only an installed scenario can set a fixture url or responses.",
+  "Open a fixture page with page.open first.",
+  "Open the popup first.",
+  "Close the popup first.",
+  "End the popup preview first.",
+  "This new tab is not open.",
+  "Close every new tab before upgrading.",
+  "Declare this operation's service in uses.",
+  "A scenario can record at most 256 operations.",
+  "A standard scenario presses only its target shortcut.",
+  "A standard scenario chooses only its target menu.",
+  "The extension has no popup with this id.",
+  "The extension has no new tab page with this id.",
+  "New tab pages require Chrome.",
+  "Main-world scripts have no trace hooks, so page.expectScript cannot observe them.",
+])
+export type Refusal = typeof Refusal.Type
+
+export class Refused extends Error {
+  constructor(readonly reason: Refusal) {
+    super(reason)
+  }
+}
+
 /** Bind the decoded document and every response to a declared offline origin. */
 export function isFixturePage(
   step: Extract<BrowserStep, { op: "page.open" | "page.navigate" }>,
@@ -190,7 +238,7 @@ export function isFixturePage(
 const decodeRecord = Schema.decodeUnknownOption(RecordValue, { onExcessProperty: "error" })
 const isObject = Schema.is(Schema.JsonObject)
 
-/** Compare the raw storage.local record, including its version, inside the driver. */
+/** Compare the raw stored record, including its version, inside the driver. */
 export function matchesStorage(
   step: Extract<BrowserStep, { op: "storage.expect" | "storage.expectFields" }>,
   raw: unknown,
@@ -207,4 +255,33 @@ export function matchesStorage(
       ? typeof actual === "string" && typeof expected === "string" && actual.includes(expected)
       : actual === expected
   })
+}
+
+type StorageRead = Extract<
+  BrowserStep,
+  {
+    op:
+      | "storage.expect"
+      | "storage.expectFields"
+      | "storage.expectAll"
+      | "storage.expectAbsent"
+      | "storage.expectRaw"
+  }
+>
+
+/** Judge an expectation against everything a driver read from the step's storage area. */
+export function matchesArea(step: StorageRead, values: Readonly<Record<string, unknown>>) {
+  if (step.op === "storage.expectAll") return Equal.equals(values, step.values)
+  if (step.op === "storage.expectAbsent") return !Object.hasOwn(values, step.key)
+  if (!Object.hasOwn(values, step.key)) return false
+  if (step.op !== "storage.expectRaw") return matchesStorage(step, values[step.key])
+  let current = values[step.key]
+  for (const segment of step.path) {
+    if (current === null || typeof current !== "object" || !Object.hasOwn(current, segment))
+      return false
+    if (Array.isArray(current) !== (typeof segment === "number") && segment !== "length")
+      return false
+    current = Reflect.get(current, segment)
+  }
+  return Equal.equals(current, step.expected)
 }

@@ -161,6 +161,36 @@ If you already own a renderer, use `NewTab.mount((root) => setup)` as you would 
 
 An extension with a [Chrome worker](chrome.md) can list the new tab in an action’s `from` array. The worker accepts the request only from the new tab page of the same extension. A new tab has no active-tab grant, so it cannot bind actions of an on-demand content script or `Browser.closePopup`.
 
+## Test it in Chrome
+
+This scenario opens two tabs through Chrome’s own new tab URL and checks that a change in one reaches the other. Export it from `lapel.tests.ts`.
+
+```ts
+import { BrowserTest } from "@lapeljs/core/testing"
+import { Effect } from "effect"
+import { NewTab } from "./resources.ts"
+
+export default [
+  BrowserTest.scenario("theme", {
+    target: NewTab,
+    uses: { newTab: BrowserTest.NewTab, storage: BrowserTest.Storage },
+    run: ({ newTab, storage }) =>
+      Effect.gen(function* () {
+        yield* storage.seed({ theme: "light" }, { area: "sync" })
+        const first = yield* newTab.open(NewTab)
+        const second = yield* newTab.open(NewTab)
+        yield* second.expectText("button", "Theme: light")
+        yield* first.expectText("output", "Ready")
+        yield* first.click("button")
+        yield* second.expectText("button", "Theme: dark")
+        yield* storage.expectAll({ theme: "dark" }, { area: "sync" })
+      }),
+  }),
+]
+```
+
+Run `bun lapel test --layer browser --id NewTab`. New tab scenarios need no native display. See [browser tests](browser-tests.md) for the other services.
+
 ## Check the package
 
 ```sh
