@@ -83,6 +83,10 @@ interface Bundle {
   readonly compute?: true
   /** The id of a page that loads modules later, in files of their own where `split` is set. */
   readonly lazy?: { readonly page: string; readonly split: boolean }
+  /** Runs before an extension page's own script, and without Effect. */
+  readonly startup?: true
+  /** A startup script has begun work that this script can take over. */
+  readonly prepared?: boolean
   readonly commands?: readonly string[]
   readonly relayContent?: boolean
   /** Every binding the plan grants this script. */
@@ -109,16 +113,18 @@ async function bundle(
     shared,
     compute,
     lazy,
+    startup,
+    prepared = false,
     commands = [],
     relayContent = true,
     bindings,
   }: Bundle,
 ) {
   const { files, inputs, bundles, target, nonce } = output
-  const revision = shared || compute ? undefined : output.revision
+  const revision = shared || compute || startup ? undefined : output.revision
   const entry = `${import.meta.dir}/generated.ts`
   const platform = fileURLToPath(new URL("../browser/platform.ts", import.meta.url))
-  const page = host === "popup" || host === "newtab"
+  const page = !startup && (host === "popup" || host === "newtab")
   const split = lazy?.split === true
   const classic =
     compute || host === "content" || (host === "worker" && supports({ name: target }, "eventPage"))
@@ -156,6 +162,7 @@ async function bundle(
       "process.env.NODE_ENV": JSON.stringify(revision === undefined ? "production" : "development"),
       // Planning has loaded every page entry by now, and with it every query declaration.
       "globalThis.__LAPEL_NO_QUERIES__": String(!globalThis.__LAPEL_QUERIES_DECLARED__),
+      "globalThis.__LAPEL_PREPARED__": String(prepared),
       ...sessionDefines(bindings),
       ...(revision === undefined ? { "globalThis.__LAPEL_TRACE__": "undefined" } : {}),
       ...(classic ? { "import.meta": JSON.stringify({ url: `lapel:///${file}` }) } : {}),
@@ -200,7 +207,7 @@ async function bundle(
     })),
   )
   if (lazy) requirePackaged(scripts, lazy.page, sources)
-  const startup = split ? startupChunks(result.metafile, lazy.page, artifact.path) : []
+  const preloads = split ? startupChunks(result.metafile, lazy.page, artifact.path) : []
   const rename = split ? contentHashes(scripts) : (text: string) => text
   const style = file.replace(/\.js$/, ".css")
   const named = (path: string) =>
@@ -219,7 +226,7 @@ async function bundle(
         ),
       })
     }
-  return startup.map(named).sort()
+  return preloads.map(named).sort()
 }
 
 /** Bun names outputs relative to the output directory. */
@@ -232,7 +239,7 @@ async function extensionPage(
   output: Output,
   graph: Plan,
   name: "popup" | "newtab",
-  { id, entry, exportName, mount, title, bindings, styles, lazyModules }: PopupPlan,
+  { id, entry, exportName, mount, title, bindings, styles, startup, lazyModules }: PopupPlan,
   { html, description }: Partial<Pick<NewTabPlan, "html" | "description">> = {},
 ) {
   const native = exportName === "default" && !mount
@@ -240,7 +247,7 @@ async function extensionPage(
     name === "popup" && graph.bindings.some((edge) => edge.operation === "document-rpc")
   const css = styles?.map((style) => `import ${JSON.stringify(fileURLToPath(style))}`).join("\n")
   const setup = native ? "setupPanel(panel)" : "panel.setup"
-  const startup = await bundle(output, {
+  const preloads = await bundle(output, {
     file: `${name}.js`,
     host: name,
     ...(lazyModules && { lazy: { page: id, split: splits[output.target] } }),
@@ -257,8 +264,20 @@ async function extensionPage(
       )
       .map((edge) => edge.to),
     relayContent: !graph.manifest.background,
+    prepared: !!startup,
     bindings,
   })
+  if (startup)
+    await bundle(output, {
+      file: `${name}-startup.js`,
+      host: name,
+      startup: true,
+      source: `
+        import { prepare } from "../browser/prepare.ts"
+        prepare(${JSON.stringify(startup)})
+      `,
+      bindings: [],
+    })
   const { files } = output
   files.set(
     `${name}.html`,
@@ -266,10 +285,10 @@ async function extensionPage(
 <html${attribute("lang", html?.lang ?? "en")}${attribute("class", html?.class)}>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+${startup ? `<script src="${name}-startup.js"></script>\n` : ""}<meta name="viewport" content="width=device-width, initial-scale=1">
 ${description === undefined ? "" : `<meta name="description"${attribute("content", description)}>\n`}<title>${Bun.escapeHTML(title)}</title>
 ${files.has(`${name}.css`) ? `<link rel="stylesheet" href="${name}.css">` : ""}
-${startup.map((chunk) => `<link rel="modulepreload" href="${chunk}">\n`).join("")}<script type="module" src="${name}.js"></script>
+${preloads.map((chunk) => `<link rel="modulepreload" href="${chunk}">\n`).join("")}<script type="module" src="${name}.js"></script>
 </head>
 <body><div id="root"></div></body>
 </html>

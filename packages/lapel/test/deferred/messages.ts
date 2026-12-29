@@ -7,6 +7,7 @@ export const Message = UiSchema.TaggedEnum({
   Typed: { code: Schema.String },
   Clicked: { command: Schema.Literals(["highlight", "export", "details", "wait", "die", "crash"]) },
   Showed: { result: Schema.String },
+  Loaded: { exported: Schema.Int },
 })
 
 const Exporter = Browser.lazy("Exporter", () => import("./exporter.ts"))
@@ -15,6 +16,17 @@ const failed = (error: { readonly _tag: string }) => Message.Showed({ result: er
 export const Commands = Page.commands(
   Message,
   {
+    Load: {
+      uses: { read: Notes.read },
+      run: ({ read }) =>
+        read().pipe(
+          Effect.match({
+            onSuccess: ({ exported }) =>
+              Message.Loaded({ exported: exported._tag === "Present" ? exported.value : 0 }),
+            onFailure: failed,
+          }),
+        ),
+    },
     Highlight: {
       args: { code: Schema.String },
       uses: { highlight: Highlighter.highlight },

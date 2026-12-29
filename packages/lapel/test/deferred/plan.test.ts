@@ -54,10 +54,13 @@ test("a compute worker is planned with its callers and asks for no permission", 
       field: "Check.uses.highlight",
     },
   ])
-  // The command that hands a client to a lazy module is the one charged for it.
+  // A command that hands a client to a lazy module is charged for it like any other.
   const { manifest, permissions } = await Effect.runPromise(plan(define(Page)))
   expect(manifest.permissions).toEqual(["storage"])
-  expect(permissions.storage?.every((reason) => reason.startsWith("Page/Export"))).toBe(true)
+  expect(permissions.storage?.map((reason) => reason.split(" → ")[0])).toEqual([
+    "Page/Export",
+    "Page/Load",
+  ])
   const firefox = await Effect.runPromise(
     plan(Extension.at(extension, new URL("./extension.ts", import.meta.url).href), "firefox"),
   )

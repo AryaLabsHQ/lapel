@@ -97,7 +97,7 @@ export function documentPage<A>({
   read,
   write,
   changes,
-  recovery: { copies, hold, held, visible },
+  recovery: { copies, own, hold, held, visible },
 }: DocumentAccess<A>): DocumentPage<A> {
   const parseCopy = Schema.decodeUnknownOption(
     Schema.fromJsonString(
@@ -472,11 +472,10 @@ export function documentPage<A>({
   const drive = (options: DocumentOptions<A>): Effect.Effect<never, StorageError> =>
     Effect.scoped(
       Effect.gen(function* () {
-        const key = prefix + crypto.randomUUID()
         const signal = yield* Queue.sliding<void>(1)
         const signalled = Queue.take(signal)
         let heard: Version<A> | null = null
-        yield* hold(key)
+        const key = yield* own(prefix)
         yield* Effect.addFinalizer(() => Effect.sync(close))
         const context = yield* Effect.context<never>()
         let timer: Fiber.Fiber<void> | null = null

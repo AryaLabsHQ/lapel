@@ -240,6 +240,24 @@ Bind the same session in a subscription and map `settings.states` to messages wi
 
 If `unsaved` has keys, keep the edits visible. A failed write can identify a limit in `failure?.limit`. For `WriteRate`, let the user retry later. For `ItemSize`, `ItemCount` or `Space`, reduce the data first. Offer an explicit `settings.retry()` command. The session protects keys changed elsewhere since the failed write. For text that needs to survive a closed page, use a [recoverable document](new-tab.md#recover-an-unfinished-edit).
 
+### Prepare storage while a page loads
+
+A popup can start reading the last clip before the main script runs. List the bindings the page already uses in `prepare` on the page implementation.
+
+```ts
+export default Panel.implement({
+  component: PanelView,
+  commands: Commands,
+  prepare: [LastClip.read],
+})
+```
+
+`Browser.Popup`, `Chrome.Popup` and `Chrome.NewTab` accept `prepare`. It takes the `read` of a versioned value or record, the `session` or `read` of preferences and the `session` of a [document](new-tab.md#open-the-document-sooner). A binding that no command or subscription uses fails planning with `LAPEL_PREPARE`. A page built with `mount` has no commands to check, so it can't prepare anything.
+
+For ordinary records and preferences, the first matching read can use the early result. Lapel discards it if the read failed, the page wrote a key or Lapel observed a change to one of the keys. Later reads go to storage. The page still decodes and validates values. Preparation doesn't grant permissions or make a read a transaction.
+
+The build adds `popup-startup.js` or `newtab-startup.js`, which the page loads ahead of its stylesheet and main script. It holds key names and none of your code. If the main script is missing, throws or can't mount, Lapel drops the early work.
+
 ### Store values under keys chosen at run time
 
 Use a collection for one value per page, document or other ID. The prefix separates its keys from the rest of the area.

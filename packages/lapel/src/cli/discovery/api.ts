@@ -549,7 +549,7 @@ describe(
   "Panel.commands",
   popup,
   [],
-  "Call commands on a Browser.Popup or Chrome.Popup. Pass the returned table to Panel.implement and dispatch Commands.Read.make() from the component. Each entry can declare its own uses, args and run or use Panel.command. Add subscriptions: { Name: { uses, stream } } to the options and list Commands.Name in the component’s subscriptions to follow a bound stream. Set automatic: true on a command the page runs without input. Add services: { Name: Document.editor } so a mount can yield* Commands.Name.",
+  "Call commands on a Browser.Popup or Chrome.Popup. Pass the returned table to Panel.implement and dispatch Commands.Read.make() from the component. Each entry can declare its own uses, args and run or use Panel.command. Add subscriptions: { Name: { uses, stream } } to the options and list Commands.Name in the component’s subscriptions to follow a bound stream. Set automatic: true on a command the page runs without input. Add services: { Name: Document.editor } so a mount can yield* Commands.Name. Pass prepare: [Settings.read, Note.session] to Panel.implement to begin that work while the page’s script loads.",
   `Panel.commands(Message, {
   Read: Panel.command(Page.Read, {
     onSuccess: title => Message.Loaded({ title }),
@@ -557,7 +557,10 @@ describe(
   })
 }, { onDefect: () => Message.Failed() })`,
   ["Browser.Popup", "Chrome.Popup", "Panel.command", "Panel.query", "Panel.mutation"],
-  ["Use the same popup declaration and message schema for the component and its commands."],
+  [
+    "Use the same popup declaration and message schema for the component and its commands.",
+    "prepare accepts only storage reads, preferences and document sessions that the page’s commands or subscriptions use.",
+  ],
   ["BrowserTest.popup", "BrowserTest.Popup"],
 )
 describe(

@@ -3,7 +3,7 @@ import { Component } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { words } from "./count.ts"
 import { Commands, Message } from "./messages.ts"
-import { Page } from "./resources.ts"
+import { Notes, Page } from "./resources.ts"
 
 const Details = Component.lazy("Details", () =>
   import("./details.ts").then((module) => module.Details),
@@ -11,12 +11,21 @@ const Details = Component.lazy("Details", () =>
 
 const Editor = Html.component({
   name: "Editor",
-  model: Schema.Struct({ code: Schema.String, result: Schema.String, details: Schema.Boolean }),
+  model: Schema.Struct({
+    code: Schema.String,
+    result: Schema.String,
+    details: Schema.Boolean,
+    exported: Schema.Int,
+  }),
   message: Message,
 }).make({
-  init: ($) => $.set({ code: 'const a = "b"', result: "ready", details: false }),
+  init: ($) =>
+    $.set({ code: 'const a = "b"', result: "ready", details: false, exported: 0 }).run(
+      Commands.Load.make(),
+    ),
   update: {
     Typed: ($, { code }) => $.evolve({ code }),
+    Loaded: ($, { exported }) => $.evolve({ exported }),
     Showed: ($, { result }) => $.evolve({ result, details: false }),
     Clicked: ($, { command }) => {
       const { code, details } = $.model
@@ -35,7 +44,7 @@ const Editor = Html.component({
       }
     },
   },
-  view: (h, { code, result, details }) =>
+  view: (h, { code, result, details, exported }) =>
     h.main.children(
       h.textarea
         .attr("aria-label", "Code")
@@ -46,6 +55,7 @@ const Editor = Html.component({
       ),
       h.output.id("count").children(words(code)),
       h.output.id("result").children(result),
+      h.output.id("exported").children(`exported ${exported}`),
       details &&
         Details(h, {
           props: { code },
@@ -55,4 +65,5 @@ const Editor = Html.component({
     ),
 })
 
-export default Page.implement({ component: Editor, commands: Commands })
+// The saved record is read while this script loads. Nothing else on the page waits for it.
+export default Page.implement({ component: Editor, commands: Commands, prepare: [Notes.read] })

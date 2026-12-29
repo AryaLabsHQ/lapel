@@ -42,7 +42,7 @@ const edit = (cwd: string, file: string, from: string, to: string) => {
   expect(text).toContain(from)
   writeFileSync(path, text.replaceAll(from, to))
 }
-const plain = (name: string) => name.replace(/-\w+\.js$/, ".js")
+const plain = (name: string) => name.replace(/-[0-9a-f]{8}\.js$/, ".js")
 /** The files that contain some text, without content hashes. */
 const holding = (files: ReadonlyMap<string, string>, text: string) =>
   [...files].flatMap(([name, body]) => (body.includes(text) ? [plain(name)] : []))
@@ -55,6 +55,7 @@ test("a split page packages optional modules apart from what it loads first", as
   expect([...files.keys()].map(plain)).toEqual([
     "compute/Highlighter.js",
     "manifest.json",
+    "newtab-startup.js",
     "newtab.css",
     "newtab.html",
     "newtab.js",
@@ -78,6 +79,9 @@ test("a split page packages optional modules apart from what it loads first", as
     ["newtab/generated.js", true],
   ])
   expect(files.get("newtab.css")).toContain("#details")
+  // Preparation comes first and brings in none of the split page's scripts.
+  expect(files.get("newtab.html")).toMatch(/startup\.js.*stylesheet.*modulepreload.*newtab\.js/s)
+  expect(files.get("newtab-startup.js")).not.toMatch(/\bimport\b/)
 
   // Size reports and the dev watcher see every packaged file and its sources.
   expect(new Set(bundles.map(({ file }) => file))).toEqual(
@@ -99,7 +103,7 @@ test("the same sources give the same files in any directory", async () => {
   expect(second?.files).toEqual(first?.files as Map<string, string>)
 })
 
-test("a page without lazyModules stays one script", async () => {
+test("a page without lazyModules keeps its modules in one script", async () => {
   using temp = workspace()
   const cwd = deferredProject(temp.path)
   edit(cwd, "resources.ts", "  lazyModules: true,\n", "")
@@ -108,6 +112,7 @@ test("a page without lazyModules stays one script", async () => {
   expect([...files.keys()]).toEqual([
     "compute/Highlighter.js",
     "manifest.json",
+    "newtab-startup.js",
     "newtab.css",
     "newtab.html",
     "newtab.js",

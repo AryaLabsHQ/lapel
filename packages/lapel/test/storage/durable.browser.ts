@@ -1,102 +1,26 @@
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempDisposableSync, realpathSync } from "node:fs"
+import { cpSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { build } from "@lapeljs/core/build"
 import { Effect } from "effect"
 import type { Page } from "playwright"
-import { launchBrowser } from "../../src/cli/dev/browser.ts"
+import { type Browser, eventually, launch as open, shows, text } from "./durable/browser.ts"
 import extension from "./durable/extension.ts"
 
 using temp = mkdtempDisposableSync(join(realpathSync(tmpdir()), "lapel-durable-"))
-const dist = join(temp.path, "dist")
-await Effect.runPromise(build(extension, { outdir: dist }))
-// Chrome names an unpacked extension after its path.
-const id = [...createHash("sha256").update(dist).digest("hex").slice(0, 32)]
-  .map((digit) => String.fromCharCode(97 + Number.parseInt(digit, 16)))
-  .join("")
-
-/** Poll, since other pages and processes answer in their own time. */
-async function eventually<T>(read: () => Promise<T>, expected: T) {
-  const deadline = Date.now() + 10_000
-  while (true) {
-    const found = await read()
-    try {
-      return assert.deepEqual(found, expected)
-    } catch (error) {
-      if (Date.now() > deadline) throw error
-      await Bun.sleep(25)
-    }
-  }
+const prepared = join(temp.path, "prepared")
+await Effect.runPromise(build(extension, { outdir: prepared }))
+// The same pages without their startup scripts, as an extension that prepares nothing has them.
+const plain = join(temp.path, "plain")
+cpSync(prepared, plain, { recursive: true })
+for (const name of ["newtab", "popup"]) {
+  const file = join(plain, `${name}.html`)
+  const html = readFileSync(file, "utf8")
+  const without = html.replace(`<script src="${name}-startup.js"></script>\n`, "")
+  assert.notEqual(without, html)
+  writeFileSync(file, without)
 }
-
-async function launch(name: string) {
-  const directory = join(temp.path, name)
-  mkdirSync(directory, { recursive: true })
-  const context = await launchBrowser(true, undefined, { directory, extension: dist })
-  const errors: string[] = []
-  // An extension page that runs none of the extension's code.
-  const observer = await context.newPage()
-  await observer.goto(`chrome-extension://${id}/manifest.json`)
-
-  async function open(file: string) {
-    const [page] = await Promise.all([
-      context.waitForEvent("page"),
-      // A page may close itself only if a script opened it. With an opener it would reuse a window
-      // that has no extension APIs.
-      observer.evaluate(
-        (url) => void window.open(url, "_blank", "noopener"),
-        `chrome-extension://${id}/${file}`,
-      ),
-    ])
-    page.on("pageerror", ({ message }) => errors.push(message))
-    return page
-  }
-  async function note(hash = "") {
-    const page = await open(`newtab.html${hash}`)
-    await page.locator("#state", { hasText: /^(Saved|Unsaved)$/ }).waitFor()
-    await page.locator("textarea").waitFor()
-    return page
-  }
-  return {
-    observer,
-    open,
-    note,
-    stored: () =>
-      observer.evaluate(async () => (await chrome.storage.local.get("note")).note as unknown),
-    store: (note: string) => observer.evaluate((note) => chrome.storage.local.set({ note }), note),
-    synced: () => observer.evaluate(() => chrome.storage.sync.get()),
-    drafts: () =>
-      observer.evaluate(() =>
-        Object.entries(localStorage).flatMap(([key, copy]) =>
-          key.startsWith("draft:") ? [JSON.parse(String(copy)).content as unknown] : [],
-        ),
-      ),
-    /** Keep every page from saving, so edits made meanwhile are certain to overlap. */
-    async pauseSaves() {
-      await observer.evaluate(
-        () =>
-          new Promise<void>((held) => {
-            void navigator.locks.request("lapel:document:Saved:note", () => {
-              held()
-              return new Promise<void>((release) => Object.assign(window, { release }))
-            })
-          }),
-      )
-      return () => observer.evaluate(() => (window as unknown as { release: () => void }).release())
-    },
-    async quit() {
-      await context.close()
-      assert.deepEqual(errors, [])
-    },
-  }
-}
-type Browser = Awaited<ReturnType<typeof launch>>
-
-const text = (page: Page) => page.locator("textarea").inputValue()
-const shows = (page: Page, selector: string, expected: string) =>
-  eventually(() => page.locator(selector).innerText(), expected)
 
 /** Edit, then leave in the same task, before the page can finish anything asynchronous. */
 const editAndLeave = (page: Page, content: string, how: "close" | "reload" | "navigate") =>
@@ -113,7 +37,8 @@ const editAndLeave = (page: Page, content: string, how: "close" | "reload" | "na
     { content, how },
   )
 
-async function leaving() {
+async function leaving(dist: string) {
+  const launch = (name: string) => open(dist, join(temp.path, `${name}-${basename(dist)}`))
   let browser = await launch("leaving")
   let page = await browser.note()
   await eventually(browser.stored, "Welcome")
@@ -161,8 +86,8 @@ async function collide(browser: Browser, pages: readonly [Page, Page], round: st
     : { page: pages[1], other: pages[0], mine: second, theirs: first }
 }
 
-async function together() {
-  const browser = await launch("together")
+async function together(dist: string) {
+  const browser = await open(dist, join(temp.path, `together-${basename(dist)}`))
   const pages = [await browser.note(), await browser.note()] as const
   await pages[0].locator("textarea").fill("Shared")
   await eventually(() => text(pages[1]), "Shared")
@@ -244,8 +169,8 @@ async function together() {
   await browser.quit()
 }
 
-async function preferences() {
-  const browser = await launch("preferences")
+async function preferences(dist: string) {
+  const browser = await open(dist, join(temp.path, `preferences-${basename(dist)}`))
   let page = await browser.open("popup.html")
   await shows(page, "#values", '{"theme":"system","size":1}')
   await Promise.all([
@@ -297,5 +222,7 @@ async function preferences() {
 }
 
 // Separate profiles, so they can run at once.
-await Promise.all([leaving(), together(), preferences()])
+await Promise.all(
+  [prepared, plain].flatMap((dist) => [leaving(dist), together(dist), preferences(dist)]),
+)
 console.log("durable storage: ok")

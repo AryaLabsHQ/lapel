@@ -12,6 +12,7 @@ import {
   querySetup,
 } from "./panel-state.ts"
 import type { Mount, PopupSetup } from "./popup.ts"
+import type { Preparable } from "./preparation.ts"
 
 type Empty = Record<never, never>
 type AsArgs<A> = unknown extends A ? Empty : A extends Command.ArgsInput ? A : never
@@ -138,6 +139,7 @@ export class PanelImplementation<C, R, H extends Host = "popup"> implements Wiri
     readonly commands: object,
     readonly definitions: readonly Definition<H>[],
     readonly layer: Layer.Layer<R, never, Binding.Bindings>,
+    readonly prepare: readonly Preparable<H>[] = [],
   ) {}
 }
 
@@ -401,13 +403,17 @@ export function panelMethods<const Id extends string, H extends Host>(
   >({
     commands,
     component,
-  }: PanelInput<Id, H, M, R, Name, Model, Events, V, L>): PanelImplementation<
-    typeof component,
-    R,
-    H
-  > {
+    prepare,
+  }: PanelInput<Id, H, M, R, Name, Model, Events, V, L> & {
+    /**
+     * Storage the page needs at once. A startup script begins this work while the page's own script
+     * loads. List only bindings that the page's commands, subscriptions or services use.
+     */
+    readonly prepare?: readonly Preparable<H>[]
+  }): PanelImplementation<typeof component, R, H> {
     const setup = componentTable(id, owner, commands, component)
-    return new PanelImplementation(owner, component, commands, setup.definitions, setup.layer)
+    const { definitions, layer } = setup
+    return new PanelImplementation(owner, component, commands, definitions, layer, prepare)
   }
 
   return { commands, implement }

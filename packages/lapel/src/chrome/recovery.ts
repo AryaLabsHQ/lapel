@@ -1,4 +1,6 @@
 import { Effect, type Scope, Stream } from "effect"
+import { requestLock } from "../browser/page-lock.ts"
+import { reuseLock } from "../browser/prepared.ts"
 
 /**
  * What a page keeps outside chrome.storage for its documents. localStorage writes finish before the
@@ -12,6 +14,11 @@ export interface Recovery {
     readonly set: (key: string, copy: string) => boolean
     readonly remove: (key: string) => void
   }
+  /**
+   * Hold a lock of this page's own until the scope closes. Returns its name, `prefix` and a random
+   * part. The startup script may have asked for it already.
+   */
+  readonly own: (prefix: string) => Effect.Effect<string, never, Scope.Scope>
   /** Wait for a lock and hold it until the scope closes. */
   readonly hold: (lock: string) => Effect.Effect<void, never, Scope.Scope>
   /** The locks that some page of this extension holds now. */
@@ -21,29 +28,20 @@ export interface Recovery {
 }
 
 const hold = (lock: string) =>
-  Effect.gen(function* () {
-    let release = () => {}
-    // Registered first, so an interruption can neither keep the lock nor leave the request waiting.
-    yield* Effect.addFinalizer(() => Effect.sync(() => release()))
-    yield* Effect.callback<void>((resume) => {
-      const request = new AbortController()
-      release = () => request.abort()
-      navigator.locks
-        .request(
-          lock,
-          { signal: request.signal },
-          () =>
-            new Promise<void>((done) => {
-              release = done
-              resume(Effect.void)
-            }),
-        )
-        // Nothing waits for an aborted request any more.
-        .catch((error) => resume(Effect.die(error)))
-    })
-  })
+  Effect.acquireRelease(
+    Effect.sync(() => requestLock(lock)),
+    ({ release }) => Effect.sync(release),
+  ).pipe(Effect.flatMap(({ granted }) => Effect.promise(() => granted)))
 
-export const browserRecovery = (): Recovery => ({
+export const browserRecovery = (id: string): Recovery => ({
+  own: (prefix) =>
+    Effect.gen(function* () {
+      const early = yield* reuseLock(id)
+      if (early !== null) return early
+      const name = prefix + crypto.randomUUID()
+      yield* hold(name)
+      return name
+    }),
   copies: {
     keys: () => Object.keys(localStorage),
     get: (key) => localStorage.getItem(key),

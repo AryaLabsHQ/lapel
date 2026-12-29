@@ -4,7 +4,7 @@ import { Html } from "effect/ui/html"
 import type { Clip } from "./Clip.ts"
 import { Commands as C, Download, Expire } from "./PanelCommands.ts"
 import { PanelMessage as M, PanelModel, restoreWarning } from "./PanelModel.ts"
-import { Panel } from "./Resources.ts"
+import { LastClip, Panel } from "./Resources.ts"
 
 const begin = { busy: true, copied: false, problem: null, showShortcutHelp: false } as const
 
@@ -237,4 +237,8 @@ function counts(h: Html.H<typeof M.Type>, { markdown }: Clip) {
     .children(`${count(words, "word")} · ${count(characters, "char")} · ≈${count(tokens, "token")}`)
 }
 
-export default Panel.implement({ component: PanelView, commands: C })
+export default Panel.implement({
+  component: PanelView,
+  commands: C,
+  prepare: [LastClip.read],
+})
