@@ -71,6 +71,8 @@ export const createRegistry = (namespace: string, target: Target = chromeTarget(
   menus: new Map<string, MenuPlan>(),
   commands: new Map<string, CommandRegistration>(),
   scripts: new Map<string, ScriptRegistration>(),
+  /** Loaded activation entries by script id. */
+  activations: new Map<string, object>(),
   permissions: new Map<Permission | WorkerPermission, Set<string>>(),
   edges: new Map<string, Edge>(),
 })

@@ -12,6 +12,7 @@
     "./firefox": "./src/firefox/index.ts",
     "./safari": "./src/safari/index.ts",
     "./chrome": "./src/chrome/index.ts",
+    "./chrome/activation": "./src/chrome/activation.ts",
     "./chrome/testing": "./src/chrome/testing.ts",
     "./build": "./src/build/index.ts",
     "./testing": "./src/testing.ts"

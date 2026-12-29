@@ -22,6 +22,8 @@ interface Constraints {
   readonly target?: string
   readonly callers?: readonly Resource<unknown>[]
   readonly operation?: "worker-rpc" | "script-rpc"
+  /** The activation whose value this binding reads. */
+  readonly activation?: object
 }
 
 interface Capability extends Constraints {
@@ -52,7 +54,10 @@ type Access = {
       readonly endpoints?: ReadonlyMap<string, Endpoint>
       readonly tab?: Effect.Effect<number | undefined, unknown>
       readonly sender?: Sender
-      readonly content?: { readonly active: () => boolean }
+      readonly content?: {
+        readonly active: () => boolean
+        readonly activation?: { readonly value: unknown }
+      }
       readonly overrides?: ReadonlyMap<object, unknown>
     }
 )
@@ -406,6 +411,16 @@ export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, n
               expected: capability.callers?.map((resource) => resource.id) ?? [],
               actual: caller,
             },
+          })
+      }
+      if (capability.activation && scriptId) {
+        const planned = graph.activations.get(scriptId)
+        // A fixture plans the script without loading the activation it declares.
+        const declared = planned === undefined && graph.scripts.get(scriptId)?.activation
+        if (!declared && planned !== capability.activation)
+          return yield* new PlanError({
+            message: `${id} reads an activation that ${scriptId} does not declare at ${field}`,
+            details: { ...details, code: "LAPEL_ACTIVATION" },
           })
       }
       if (owner) yield* owner

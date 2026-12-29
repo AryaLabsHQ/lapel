@@ -84,3 +84,24 @@ export function matchesPage(patterns: readonly string[], page: URL) {
     return matchesPath(pattern.slice(slash), page.pathname + search)
   })
 }
+
+/** Whether host permissions reach every page of a pattern. Chrome ignores a permission's path. */
+export function hostsCover(hosts: readonly string[], pattern: string) {
+  const parse = (value: string) => {
+    const [scheme = "", rest = ""] = value.split("://")
+    const host = rest.slice(0, rest.indexOf("/")).toLowerCase()
+    return { schemes: scheme === "*" ? ["http", "https"] : [scheme], host }
+  }
+  if (isBroadPattern(pattern)) return false
+  const page = parse(pattern)
+  const granted = hosts.map(parse)
+  return page.schemes.every((scheme) =>
+    granted.some(({ schemes, host }) => {
+      if (!schemes.includes(scheme)) return false
+      if (host === page.host) return true
+      return (
+        host.startsWith("*.") && (page.host === host.slice(2) || page.host.endsWith(host.slice(1)))
+      )
+    }),
+  )
+}

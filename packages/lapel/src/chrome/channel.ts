@@ -187,6 +187,34 @@ function extensionPage(caller: Resource<unknown>, runtime: Identity) {
 const sameOrigin = (origin: string, page: URL) =>
   origin === page.origin || (page.protocol === "file:" && origin === "file://")
 
+/** Whether Chrome's own metadata places the sender in a top frame the script is declared for. */
+export function onDeclaredPage(
+  matches: unknown,
+  broadAccess: unknown,
+  { url, origin, tab, frameId }: Sender,
+) {
+  if (
+    !url ||
+    !validMatches(matches, broadAccess) ||
+    frameId !== 0 ||
+    !isIndex(tab?.id) ||
+    typeof tab?.incognito !== "boolean"
+  )
+    return false
+  const loaded = new URL(url)
+  if ((origin !== undefined && !sameOrigin(origin, loaded)) || !matchesPage(matches, loaded))
+    return false
+  // Chrome can withhold tab.url without host permissions. A policy requiring
+  // the current route must check that it is present, even after same-site navigation.
+  if (tab.url === undefined) return true
+  const current = new URL(tab.url)
+  return (
+    loaded.origin === current.origin &&
+    loaded.protocol === current.protocol &&
+    matchesPage(matches, current)
+  )
+}
+
 function allowed(caller: Resource<unknown>, sender: Sender, runtime: Identity) {
   const { url, origin, tab, frameId } = sender
   if (!url) return false
@@ -204,27 +232,11 @@ function allowed(caller: Resource<unknown>, sender: Sender, runtime: Identity) {
         (caller.type === "Chrome.NewTab" && tab.url === "chrome://newtab/"))
     )
   }
-  if (
-    caller.type !== "Browser.ContentScript" ||
-    !("matches" in caller) ||
-    ("world" in caller && caller.world === "main") ||
-    !validMatches(caller.matches, "broadAccess" in caller ? caller.broadAccess : undefined) ||
-    frameId !== 0 ||
-    !isIndex(tab?.id) ||
-    typeof tab?.incognito !== "boolean"
-  )
-    return false
-  const loaded = new URL(url)
-  if ((origin !== undefined && !sameOrigin(origin, loaded)) || !matchesPage(caller.matches, loaded))
-    return false
-  // Chrome can withhold tab.url without host permissions. A policy requiring
-  // the current route must check that it is present, even after same-site navigation.
-  if (tab.url === undefined) return true
-  const current = new URL(tab.url)
   return (
-    loaded.origin === current.origin &&
-    loaded.protocol === current.protocol &&
-    matchesPage(caller.matches, current)
+    caller.type === "Browser.ContentScript" &&
+    "matches" in caller &&
+    !("world" in caller && caller.world === "main") &&
+    onDeclaredPage(caller.matches, "broadAccess" in caller ? caller.broadAccess : undefined, sender)
   )
 }
 

@@ -127,6 +127,8 @@ export function sources(plan: Plan, entry: string) {
           : undefined
     const entryPlan = operation?.entry ?? page?.commands?.find((item) => item.id === id)
     const module = host ?? script ?? page ?? (worker?.id === id ? worker : undefined)
+    const activation = script?.id === id ? script.activation : undefined
+    const activationEntry = activation && localPath(root, activation.entry)
     const menu = type === "Browser.ContextMenu" && plan.menus.find(({ name }) => name === id)
     const implementation = module && localPath(root, module.entry)
     const rpc =
@@ -143,6 +145,8 @@ export function sources(plan: Plan, entry: string) {
       ...stored,
       ...(menu && menu.frame && { frame: menu.frame }),
       ...(script?.automatic && { automatic: script.automatic }),
+      ...(activation &&
+        activationEntry && { activation: { entry: activationEntry, load: activation.load } }),
       ...(entryPlan?.role && { role: entryPlan.role }),
       ...(page?.id === id && page.mount && { mount: true as const }),
       ...(action && { remote: action.remote }),

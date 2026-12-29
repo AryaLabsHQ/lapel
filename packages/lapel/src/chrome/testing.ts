@@ -10,9 +10,11 @@ import * as Browser from "../browser/index.ts"
 import { clientCodec } from "../protocol.ts"
 import type { Resource } from "../resource.ts"
 import type { Target } from "../target.ts"
+import type { Activation } from "./activation.ts"
 import { Clipboard, ClipboardError } from "./clipboard.ts"
 import { documentControls } from "./document-fixture.ts"
 import { type Fixture, host, pageControls, prepare, read } from "./mount-fixture.ts"
+import { activated as activationValue } from "./navigation.ts"
 import type { PanelImplementation } from "./panel.ts"
 import { backing, commit, follow, rejectWrite } from "./record-fixture.ts"
 import { type Storage, storageCodec, storageFailure } from "./storage.ts"
@@ -37,6 +39,16 @@ export const document = (page: Document): Fixture => ({
   install: (state) =>
     Effect.sync(() => {
       state.overrides.set(Browser.document, page)
+    }),
+})
+
+/** What an overlay's activation passed to `start`. The activation itself does not run. */
+export const activated = <A>(activation: Activation<A>, value: NoInfer<A>): Fixture => ({
+  name: "Activation",
+  targets: [activationValue(activation)],
+  install: (state) =>
+    Effect.sync(() => {
+      state.overrides.set(activationValue(activation), value)
     }),
 })
 

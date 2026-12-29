@@ -28,6 +28,9 @@ const Node = Schema.Struct({
       world: Schema.optionalKey(Schema.Literal("main")),
     }),
   ),
+  activation: Schema.optionalKey(
+    Schema.Struct({ entry: Schema.String, load: Schema.Literals(["inline", "worker"]) }),
+  ),
   role: Schema.optionalKey(Schema.Literals(["automatic", "subscription", "service"])),
   mount: Schema.optionalKey(Schema.Literal(true)),
   hostPermissions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
@@ -195,7 +198,10 @@ export function impact(
   for (const path of paths) {
     const owners = nodes.filter(
       (node) =>
-        node.definition === path || node.implementation === path || node.handler?.file === path,
+        node.definition === path ||
+        node.implementation === path ||
+        node.activation?.entry === path ||
+        node.handler?.file === path,
     )
     const suites = tests.filter((test) => test.file === path)
     if (owners.length + suites.length) owned.add(path)
@@ -418,6 +424,7 @@ export function projectBaseline(
       ...(node.from && { from: node.from }),
       ...(node.source && { source: node.source }),
       ...(node.automatic && { automatic: node.automatic }),
+      ...(node.activation && { activation: node.activation }),
       ...(node.role && { role: node.role }),
       ...(node.mount && { mount: node.mount }),
       ...(node.hostPermissions && { hostPermissions: node.hostPermissions }),
