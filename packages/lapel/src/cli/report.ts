@@ -63,6 +63,8 @@ export async function projectReport(
       ...(filter === undefined ? [] : [filter]),
     ],
     {
+      // Bun's default is the environment this process started with.
+      env: process.env,
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",

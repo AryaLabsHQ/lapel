@@ -251,7 +251,9 @@ function offlineOptions(
       throw required("Chrome for --previous-zip, --artifacts, --baselines and --capture-failures")
     return {}
   }
-  const zip = Option.getOrUndefined(previousZip) ?? process.env.LAPEL_PREVIOUS_ZIP
+  // A catalog can register an upgrade only where its ZIP is available. Let it see the flag too.
+  if (Option.isSome(previousZip)) process.env.LAPEL_PREVIOUS_ZIP = resolve(previousZip.value)
+  const zip = process.env.LAPEL_PREVIOUS_ZIP
   return {
     ...(zip && { previousZip: resolve(zip) }),
     ...(captureFailures && { captureFailures }),

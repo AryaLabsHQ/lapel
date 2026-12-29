@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempDisposableSync,
   readdirSync,
+  renameSync,
   writeFileSync,
 } from "node:fs"
 import { join, resolve } from "node:path"
@@ -247,4 +248,28 @@ test("offline plans default to a full selection without running a container", ()
   expect(
     report.required.some((item: { required: string }) => item.required === "popup.command"),
   ).toBe(true)
+})
+
+test("a catalog sees --previous-zip where it registers an upgrade only with its ZIP", () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "previous-"))
+  cpSync(fixture, temp.path, { recursive: true })
+  writeFileSync(join(temp.path, "old.zip"), "not the pinned ZIP")
+  const tests = join(temp.path, "lapel.tests.ts")
+  renameSync(tests, join(temp.path, "installed.ts"))
+  writeFileSync(
+    tests,
+    `
+import cases from "./installed.ts"
+const [first] = cases
+const previous = { sha256: "${"a".repeat(64)}" }
+export default process.env.LAPEL_PREVIOUS_ZIP
+  ? [...cases, { ...first, name: "Upgrade", uses: [...first.uses, "extension"], installation: { ...first.installation, previous } }]
+  : cases
+`,
+  )
+  // Only a registered upgrade makes the runner look at the ZIP, before it needs Docker.
+  expect(invoke(temp.path, "verify", "--offline", "--previous-zip", "old.zip")).toMatchObject({
+    ok: false,
+    diagnostics: [{ code: "LAPEL_PREVIOUS_ZIP" }],
+  })
 })
