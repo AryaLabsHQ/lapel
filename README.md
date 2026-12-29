@@ -142,9 +142,9 @@ bun run test:firefox
 Install Chrome for Testing with `bunx playwright install --with-deps --no-shell chromium`. The browser checks use disposable profiles. Native input runs in a fresh Linux display. Install Docker for `test:native`, `test:installed` and `test:firefox` on all hosts. The other native checks use Docker on macOS. On Linux install Xvfb, xauth, xclip and xdotool.
 
 - `test:browser` restarts the extension worker, exercises cold and warm shortcuts and checks which actions accept messages.
-- `test:runtime` covers popup and overlay lifetimes, storage upgrades, frame targeting and navigation during delivery.
+- `test:runtime` covers popup and overlay lifetimes, lazy modules, compute workers, storage upgrades, frame targeting and navigation during delivery.
 - `test:markdown` extracts a fresh ZIP and exercises the installed popup, menus, picker, clipboard, storage and download.
-- `test:dev` exercises development reload and the generated starter in Chrome. It also builds the runtime guide outside the workspace, traces a failed save and checks the verification workflow.
+- `test:dev` exercises development reload, including edits to lazy modules and compute workers, and the generated starter in Chrome. It also builds the runtime guide outside the workspace, traces a failed save and checks the verification workflow.
 - `test:native` exercises the [Markdown It scenarios](examples/markdown-it/test/Browser.cases.ts) in Chrome with an isolated system clipboard.
 - `test:installed` exercises [installed scenarios](docs/installed.md) in offline Chrome. It checks upgrades, script execution, storage, action replies, cold worker startup, command outcomes and screenshots.
 - `test:firefox` runs those scenarios on Firefox 153 and on a newer pinned release. It also checks live reload, popup traces and [verification across declared targets](docs/verification.md#verify-every-declared-target).

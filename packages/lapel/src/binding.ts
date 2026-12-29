@@ -1,4 +1,4 @@
-import { Context, Effect } from "effect"
+import { Context, Effect, type Scope } from "effect"
 import { target as runtimeTarget } from "./browser/platform.ts"
 import {
   isCapability,
@@ -21,7 +21,7 @@ interface Constraints {
   readonly hosts?: readonly Host[]
   readonly target?: string
   readonly callers?: readonly Resource<unknown>[]
-  readonly operation?: "worker-rpc" | "script-rpc"
+  readonly operation?: "worker-rpc" | "script-rpc" | "compute-rpc"
 }
 
 interface Capability extends Constraints {
@@ -53,6 +53,8 @@ type Access = {
       readonly tab?: Effect.Effect<number | undefined, unknown>
       readonly sender?: Sender
       readonly content?: { readonly active: () => boolean }
+      /** An extension page's lifetime. */
+      readonly scope?: Scope.Scope
       readonly overrides?: ReadonlyMap<object, unknown>
     }
 )

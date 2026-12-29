@@ -9,7 +9,7 @@
   },
   "Browser.Capability": {
     "source": "src/capability.ts",
-    "signature": "Browser.Capability: Readonly<{ readonly activeTab: \"activeTab\"; readonly scripting: \"scripting\"; readonly storage: \"storage\"; readonly clipboardWrite: \"clipboardWrite\"; readonly contextMenus: \"contextMenus\"; readonly openShortcuts: \"openShortcuts\"; readonly chromeosShortcut: \"chromeosShortcut\"; readonly serviceWorker: \"serviceWorker\"; readonly eventPage: \"eventPage\"; }>"
+    "signature": "Browser.Capability: Readonly<{ readonly activeTab: \"activeTab\"; readonly scripting: \"scripting\"; readonly storage: \"storage\"; readonly clipboardWrite: \"clipboardWrite\"; readonly contextMenus: \"contextMenus\"; readonly openShortcuts: \"openShortcuts\"; readonly chromeosShortcut: \"chromeosShortcut\"; readonly serviceWorker: \"serviceWorker\"; readonly eventPage: \"eventPage\"; readonly computeWorker: \"computeWorker\"; }>"
   },
   "Browser.Clipboard.write": {
     "source": "src/chrome/clipboard.ts",
@@ -18,6 +18,10 @@
   "Browser.Command": {
     "source": "src/browser/index.ts",
     "signature": "Browser.Command(name: string, props: Browser.CommandProps, action: CommandAction)"
+  },
+  "Browser.ComputeWorker": {
+    "source": "src/compute.ts",
+    "signature": "Browser.ComputeWorker<const D extends Definitions>(id: string, { entry, actions }: Browser.ComputeWorkerProps<D>): Browser.ComputeWorker<D>"
   },
   "Browser.ContentScript": {
     "source": "src/chrome/script.ts",
@@ -66,6 +70,10 @@
   "Browser.document": {
     "source": "src/browser/index.ts",
     "signature": "Browser.document: Handle<\"content\", Document, Document>"
+  },
+  "Browser.lazy": {
+    "source": "src/lazy.ts",
+    "signature": "Browser.lazy<A>(name: string, load: () => Promise<A>): Effect.Effect<A, Browser.LazyModuleError>"
   },
   "Browser.matchCapability": {
     "source": "src/browser/index.ts",

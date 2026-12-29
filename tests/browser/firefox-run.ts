@@ -8,6 +8,7 @@ const commands = custom.length
       ["bun", "packages/lapel/test/cli/firefox-native.ts"],
       ["bun", "packages/lapel/test/cli/browser-native-surfaces.ts"],
       ["bun", "packages/lapel/test/cli/command-proof.browser.ts"],
+      ["bun", "packages/lapel/test/deferred/firefox.ts"],
       ["bun", "tests/browser/firefox.ts"],
     ]
 

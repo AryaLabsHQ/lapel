@@ -11,7 +11,7 @@ export function resourceIndex(plan: Plan, entry: string) {
   const source = sources(plan, entry)
   const { root, metadata, entries } = source
   function transport(edge: Edge) {
-    if (edge.operation === "worker-rpc" || edge.operation === "script-rpc") return edge.operation
+    if (["worker-rpc", "script-rpc", "compute-rpc"].includes(edge.operation)) return edge.operation
     if (edge.operation === "invoke" && plan.target.name === "safari") return "script-injection"
     return edge.operation === "document-rpc" || edge.operation === "invoke"
       ? "document-rpc"
@@ -59,6 +59,9 @@ export function resourceIndex(plan: Plan, entry: string) {
       case "Browser.ContextMenu":
       case "Chrome.Worker":
         return "worker"
+      case "Browser.ComputeWorker":
+      case "Browser.ComputeAction":
+        return "compute"
     }
   }
 
@@ -174,7 +177,7 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
   const nodes = id === undefined || installed.length ? ids.map((key) => node(key)) : []
   if (installed.length) validateResources(nodes, installed, target)
   if (id === undefined) {
-    const { popup, newTab, worker } = plan
+    const { popup, newTab, worker, compute } = plan
     const page = <P extends { readonly entry: string; readonly styles?: readonly string[] }>(
       declared: P,
     ) => ({
@@ -187,6 +190,9 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
       target,
       scripts: plan.scripts.map((script) => ({ ...script, entry: localPath(root, script.entry) })),
       ...(worker && { worker: { ...worker, entry: localPath(root, worker.entry) } }),
+      ...(compute && {
+        compute: compute.map((item) => ({ ...item, entry: localPath(root, item.entry) })),
+      }),
       ...(popup && { popup: page(popup) }),
       ...(newTab && { newTab: page(newTab) }),
       nodes,

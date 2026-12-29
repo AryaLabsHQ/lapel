@@ -154,6 +154,8 @@ export default NewTab.implement({ component: Page, commands: Commands })
 
 Changing the theme in one tab updates the others through [the change stream](runtime.md#follow-changes). The stream also reports the page’s own writes. Closing the page removes the storage listener.
 
+To shorten startup, [load optional features on demand](runtime.md#load-a-feature-on-demand) and [move heavy computation to a dedicated worker](runtime.md#run-computation-in-a-dedicated-worker).
+
 If you already own a renderer, use `NewTab.mount((root) => setup)` as you would for a popup.
 
 ## Recover an unfinished edit

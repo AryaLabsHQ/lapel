@@ -65,11 +65,11 @@ export type WorkerExchange = (request: WorkerRequest) => Effect.Effect<unknown, 
 type Rpc<P, S, E> = Action<P, S, E>["rpc"]
 const decodeReply = Schema.decodeUnknownEffect(Reply, strict)
 const defectMessage = "Action execution or encoding failed"
-const defect = () => Reply.cases.Defect.make({ message: defectMessage })
+export const defect = () => Reply.cases.Defect.make({ message: defectMessage })
 
 // Neither parse errors nor Chrome failures are safe to surface. They can contain
 // the original payload, an unexpected response, or URLs with credentials.
-function invoke<P, S, E>(
+export function invoke<P, S, E>(
   rpc: Rpc<P, S, E>,
   payload: P,
   send: (input: Schema.Json) => Effect.Effect<unknown, unknown>,

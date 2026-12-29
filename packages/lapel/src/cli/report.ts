@@ -150,6 +150,7 @@ export const Catalog = Schema.Struct({
   popup: Schema.optionalKey(BrowserEntry),
   newTab: Schema.optionalKey(BrowserEntry),
   worker: Schema.optionalKey(BrowserEntry),
+  compute: Schema.optionalKey(Schema.Array(BrowserEntry)),
   manifest: Schema.JsonObject,
 })
 

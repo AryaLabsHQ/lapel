@@ -284,6 +284,123 @@ yield* Effect.forkScoped(
 )
 ```
 
+## Load a feature on demand
+
+A new tab needs its editor right away. The backup exporter can wait until someone chooses **Download**. Set `lazyModules: true` on the popup or new tab, then load the exporter with `Browser.lazy`.
+
+```ts
+export const NewTab = Chrome.NewTab("NewTab", {
+  title: "New Tab",
+  entry: "./new-tab.ts",
+  lazyModules: true,
+})
+```
+
+```ts
+const Backup = Browser.lazy("Backup", () => import("./backup.ts"))
+
+const Commands = NewTab.commands(
+  Message,
+  {
+    Download: {
+      uses: { read: Note.read },
+      run: ({ read }) =>
+        Effect.flatMap(Backup, ({ download }) => download(read)).pipe(
+          Effect.match({
+            onSuccess: () => Message.Downloaded(),
+            onFailure: () => Message.Failed(),
+          }),
+        ),
+    },
+  },
+  { onDefect: () => Message.Failed() },
+)
+```
+
+Keep the command's bindings in `uses` and pass the resolved clients to the exporter. Lapel can then check the extension's permissions before the module runs. If the file can't load, the Effect fails with `Browser.LazyModuleError`. For a view, use `Component.lazy` from Effect UI and supply a fallback for loading and failure.
+
+```ts
+const History = Component.lazy("History", () =>
+  import("./history.ts").then((module) => module.History),
+)
+
+// Inside the page's view
+History(h, {
+  props: { note: model.note },
+  fallback: ({ _tag }) => h.p(_tag === "Failure" ? "Couldn't load the history." : "Loading…"),
+})
+```
+
+Import the feature dynamically wherever you need it. A static import would pull it back into startup, so the build rejects it with `LAPEL_LAZY_MODULE`. Type-only imports are fine. Shared code can still load with the page, and the page stylesheet includes the feature's CSS. All these files ship in the extension. A remote import fails the build.
+
+Chrome and Firefox builds write each feature to its own file next to the page's script. Safari builds keep the features in the page's script. Content scripts and extension workers always stay in one file.
+
+Compare startup size with the unsplit build. Shared chunks can cost more than the code you deferred.
+
+## Run computation in a dedicated worker
+
+Syntax highlighting can interrupt typing. Give the highlighter an action that accepts code and returns spans. The page can keep handling input while the worker computes them.
+
+```ts
+export const Highlighter = Browser.ComputeWorker("Highlighter", {
+  entry: "./highlighter.ts",
+  actions: {
+    highlight: Action.make({
+      payload: Schema.Struct({ code: Schema.String }),
+      success: Schema.Array(Schema.Struct({ from: Schema.Int, to: Schema.Int })),
+    }),
+  },
+})
+```
+
+In `highlighter.ts`, default-export one function per action.
+
+```ts
+export default Highlighter.implement({
+  highlight: ({ code }) =>
+    Effect.sync(() =>
+      [...code.matchAll(/\b(?:const|return)\b/g)].map(({ 0: word, index }) => ({
+        from: index,
+        to: index + word.length,
+      })),
+    ),
+})
+```
+
+Bind the action in a page command.
+
+```ts
+const Commands = NewTab.commands(
+  Message,
+  {
+    Highlight: {
+      uses: { highlight: Highlighter.highlight },
+      args: { code: Schema.String },
+      run: ({ highlight }, { code }) =>
+        highlight({ code }).pipe(
+          Effect.match({
+            onSuccess: (spans) => Message.Highlighted({ spans }),
+            onFailure: () => Message.Failed(),
+          }),
+        ),
+    },
+  },
+  { onDefect: () => Message.Failed() },
+)
+```
+
+The first call starts the worker. Calls from the same page share it until the page closes. Lapel checks requests and replies against the action schemas. Send the data the worker needs in the payload. Its handler has no page DOM or Lapel bindings.
+
+If the worker crashes, calls in progress fail with `TransportError`. Lapel won't replay them. A later call can start a fresh worker. Interrupting a call can't stop synchronous computation already in progress.
+
+In a page test, supply the result with `BrowserTest.action`.
+
+```ts
+BrowserTest.action(Highlighter.highlight, () => Effect.succeed([{ from: 0, to: 5 }]))
+```
+
+Popups and new tabs can call a compute worker on Chrome and Firefox. A content script can't, because it runs on the website's origin. A Safari target rejects the declaration with `LAPEL_TARGET_UNSUPPORTED`. In a popup shared with Safari, bind `Browser.whenSupported(Browser.Capability.computeWorker, Highlighter.highlight)` and handle `undefined`.
+
 ## Keep an overlay open after the popup closes
 
 A content action can start a document-owned session. Call `ready()` once the page can handle input. The caller can then close its popup while the session keeps running.

@@ -9,6 +9,8 @@ export interface NewTabProps {
   readonly title: string
   readonly entry: string
   readonly styles?: readonly string[]
+  /** Put modules that the page imports dynamically in files of their own. */
+  readonly lazyModules?: boolean
   readonly description?: string
   /** Attributes of the page's root element, applied before any script runs. */
   readonly html?: { readonly lang?: string; readonly class?: string }
@@ -66,6 +68,7 @@ export function NewTab<const Id extends string>(id: Id, props: NewTabProps) {
         title,
         entry,
         styles,
+        ...(props.lazyModules && { lazyModules: true }),
         ...(description !== undefined && { description }),
         html: { lang, ...(html.class !== undefined && { class: html.class }) },
         declaration: page,
