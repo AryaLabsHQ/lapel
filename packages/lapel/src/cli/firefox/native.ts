@@ -69,13 +69,8 @@ export async function controls(firefox: Firefox, id: string) {
   const selected = (page: Page) =>
     `(ChromeUtils.importESModule("chrome://remote/content/shared/NavigableManager.sys.mjs")
       .NavigableManager.getIdForBrowser(gBrowser.selectedBrowser) === ${JSON.stringify(page.context)})`
-  // A popup can render the page target before closing itself. Wait only
-  // for the same tab to regain focus. Neither focus nor input is replayed.
-  async function foreground(page: Page, surface: "page" | "menu" | "popup") {
-    const check = async () => {
-      const focused = surface !== "page" || (await page.focused())
-      if (surface !== "page") await page.verify()
-      const ready = await ui(`(()=>{
+  // Runs in one task of Firefox's own process, so the state it finds cannot change under it.
+  const ready = (page: Page, surface: "page" | "menu" | "popup") => `(()=>{
         if (!${selected(page)})
           throw new Error("Firefox fixture is not in the foreground")
         if (Services.focus.activeWindow !== window) return false
@@ -83,19 +78,26 @@ export async function controls(firefox: Firefox, id: string) {
         if (${surface !== "page"} && (allowed?.state !== "open" || allowed.ownerDocument !== document)) return false
         return ![...document.querySelectorAll("panel, menupopup")].some(el =>
           (el.state === "open" || el.state === "showing") && !allowed?.contains(el))
-      })()`)
-      return focused && ready === true
+      })()`
+  // A popup can render the page target before closing itself. Wait only
+  // for the same tab to regain focus. Neither focus nor input is replayed.
+  async function foreground(page: Page, surface: "page" | "menu" | "popup") {
+    const check = async () => {
+      const focused = surface !== "page" || (await page.focused())
+      if (surface !== "page") await page.verify()
+      return focused && (await ui(ready(page, surface))) === true
     }
     if (surface !== "popup") return observe(`${surface} foreground`, check)
     if (!(await check())) throw new Error("Unexpected Firefox foreground target")
   }
-  async function dismissPopup(required: boolean) {
+  /** Hide the popup if it is still open and the allowed expression holds. */
+  async function dismissPopup(allowed = "true") {
     const closed = await ui(`(()=>{
       if (!panel) return false
+      if (!${allowed}) throw new Error("Unexpected Firefox foreground target")
       panel.hidePopup()
       return true
     })()`)
-    if (required && !closed) throw new Error("No Firefox action popup")
     if (closed) await observe("Firefox popup close", async () => !(await hasPopup()))
   }
   let registered = false
@@ -112,7 +114,7 @@ export async function controls(firefox: Firefox, id: string) {
     },
     display,
     hasPopup,
-    dismissPopup: () => dismissPopup(false),
+    dismissPopup: () => dismissPopup(),
     async dismissMenu() {
       await ui("menu?.hidePopup()")
     },
@@ -139,12 +141,10 @@ export async function controls(firefox: Firefox, id: string) {
     },
     // As in Chrome, closing succeeds after the popup has closed itself. Firefox also
     // keeps a popup open behind a tab that its click opened, such as shortcut settings.
+    // The popup may close itself at any moment, so check and hide it in one task.
     async closePopup() {
       if (!popupPage) throw new Error("No Firefox action popup")
-      if (await hasPopup()) {
-        if ((await ui(selected(popupPage))) === true) await requirePopup()
-        await dismissPopup(false)
-      }
+      await dismissPopup(`(!${selected(popupPage)} || ${ready(popupPage, "popup")})`)
       popupPage = undefined
     },
     shortcutsOpen: async () => (await ui(`${shortcuts}.length > 0`)) === true,

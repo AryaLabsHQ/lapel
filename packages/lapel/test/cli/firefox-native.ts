@@ -184,6 +184,27 @@ const ui = await controls(firefox, id)
     [{}, {}],
   )
   await ui.closePopup()
+  // A popup can close itself at any moment, also right after a check found it open.
+  let race = false
+  const racing = await controls(
+    {
+      ...firefox,
+      async evaluate(context, expression) {
+        const result = await firefox.evaluate(context, expression)
+        if (race) {
+          race = false
+          await ui.dismissPopup()
+        }
+        return result
+      },
+    },
+    id,
+  )
+  await racing.openPopup(page)
+  race = true
+  await racing.closePopup()
+  assert.equal(race, false)
+  assert.equal(await ui.hasPopup(), false)
 }
 console.log(
   `Firefox ${firefox.version} rejected invalid targets and recorded a trusted popup click`,
