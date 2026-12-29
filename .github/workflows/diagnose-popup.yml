@@ -1,0 +1,27 @@
+name: Diagnose popup
+on:
+  pull_request:
+    paths: [.github/workflows/diagnose-popup.yml]
+permissions:
+  contents: read
+jobs:
+  popup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: |
+          bunx playwright install --with-deps --no-shell chromium
+          sudo apt-get install -y --no-install-recommends xdotool xauth xvfb xclip
+      - run: bun packages/lapel/test/ui/browser.ts && bun packages/lapel/test/panel/browser.ts && bun packages/lapel/test/panel/state-browser.ts && bun packages/lapel/test/shadow/browser.ts && bun tests/browser/runtime-build.ts
+      - run: xvfb-run -a env LAPEL_XVFB=1 bun tests/browser/diagnose-popup.ts
