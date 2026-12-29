@@ -204,6 +204,8 @@ async function failures() {
   const browser = await profile("failures")
   for (const file of ["newtab-missing.html", "newtab.html?throws", "newtab-rootless.html"]) {
     const page = await browser.open(file)
+    // Chrome can report the page before its first script has run.
+    await page.waitForFunction(() => "calls" in globalThis)
     if (file === "newtab-rootless.html") {
       await page.waitForFunction(() => "load" in globalThis)
       assert.equal((await locks(browser)).held.length, 1)
