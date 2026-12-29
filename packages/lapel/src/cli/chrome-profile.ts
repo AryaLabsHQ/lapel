@@ -11,6 +11,11 @@ import { duringSession, SessionFailed } from "./failure.ts"
 import type { TestRef } from "./protocol.ts"
 
 type Relaunch = Extract<BrowserStep, { op: "browser.restart" | "browser.restore" }>
+const isRelaunch = (step: BrowserStep): step is Relaunch =>
+  step.op === "browser.restart" || step.op === "browser.restore"
+
+// A clean quit writes the profile to disk, which takes several seconds on a busy machine.
+const quitLimit = 25_000
 
 async function loaded(context: BrowserContext, path: string) {
   const browser = context.browser()
@@ -68,6 +73,7 @@ export async function ownedScenario(
     })
     await context.route(/^https?:/, (route) => route.abort())
     const guard = guardChromeProfile(quit)
+    const guardQuit = guardChromeProfile(quit, quitLimit)
     const errors = await observeChromeErrors(context, started)
     const id = await duringSession("Chrome did not enable the extension.", () =>
       guard(() => loaded(context, extension)),
@@ -98,7 +104,8 @@ export async function ownedScenario(
     const owned = resources.move()
     return {
       id,
-      step: (input: BrowserStep) => guard(() => driver.step(input)),
+      step: (input: BrowserStep) =>
+        (isRelaunch(input) ? guardQuit : guard)(() => driver.step(input)),
       [Symbol.asyncDispose]: () => owned.disposeAsync(),
     }
   }
@@ -109,16 +116,11 @@ export async function ownedScenario(
   return {
     async step(step) {
       if (!current) throw new Error("Chrome did not start again")
-      const relaunch = step.op === "browser.restart" || step.op === "browser.restore"
-      const { step: run } = current
-      const result = relaunch
-        ? await duringSession("Chrome did not quit.", () => run(step))
-        : await run(step)
-      if (relaunch) {
-        const { id } = current
-        current = undefined
-        current = await launch(step, id)
-      }
+      const { id, step: run } = current
+      if (!isRelaunch(step)) return run(step)
+      const result = await duringSession("Chrome did not quit.", () => run(step))
+      current = undefined
+      current = await launch(step, id)
       return result
     },
     [Symbol.asyncDispose]: () => owned.disposeAsync(),
