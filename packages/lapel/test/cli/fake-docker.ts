@@ -9,6 +9,7 @@ export interface FakeImage {
   tags: string[]
   labels: Record<string, string>
   size: number
+  created?: string
 }
 
 export interface FakeContainer {
@@ -146,6 +147,7 @@ export async function run(file: string, log: string, argv: string[]) {
           Id: image.id,
           RepoTags: image.tags,
           Size: image.size,
+          ...(image.created && { Created: image.created }),
           Config: { Labels: image.labels },
         }),
       )

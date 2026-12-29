@@ -92,6 +92,7 @@ const Image = Schema.Struct({
   Id: Schema.String,
   RepoTags: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   Size: Schema.Number,
+  Created: Schema.optionalKey(Schema.String),
   Config: Schema.Struct({
     Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
   }),
@@ -132,6 +133,32 @@ export function lapelImage(image: Image) {
     kind === "environment" ? tag !== name : !tag.startsWith(`${repositories[kind]}:`),
   )
   return { kind, target, inputs, version, tags, foreign }
+}
+
+// Longer than any build, and than the step from a finished build to its container.
+const grace = 3_600_000
+const isRecent = (time: number) => Math.abs(Date.now() - time) < grace
+
+// A run's name is a UUIDv7, which starts with the time the run asked for its image. The
+// engine's own date is no substitute: a build from cache keeps the first build's date.
+function startedAt(name: string) {
+  const [, time] = /:([\da-f]{8}-[\da-f]{4})-7[\da-f]{3}-[\da-f]{4}-[\da-f]{12}$/.exec(name) ?? []
+  return time ? Number.parseInt(time.replace("-", ""), 16) : Number.NaN
+}
+
+/** A run may be about to start a container from this image, or still be building on it. */
+export async function recentlyUsed(docker: readonly string[], image: Image) {
+  const recent = ({ Created = "", RepoTags }: Image) =>
+    isRecent(Date.parse(Created)) || !!RepoTags?.some((name) => isRecent(startedAt(name)))
+  if (recent(image)) return true
+  const info = lapelImage(image)
+  if (info?.kind !== "environment") return false
+  const layers = await imageIds(
+    docker,
+    `label=${imageLabel}=project`,
+    `label=${imageLabel}.inputs=${info.inputs}`,
+  )
+  return (await inspectImages(docker, layers)).some(recent)
 }
 
 // Containers inherit image labels. The second query finds containers of images built
@@ -227,7 +254,7 @@ export async function runImage(
   onLeft: () => void = () => {},
 ) {
   const existed = new Set(await imageIds(docker, `label=${imageLabel}`))
-  const name = `${repositories[identity.kind]}:${crypto.randomUUID()}`
+  const name = `${repositories[identity.kind]}:${Bun.randomUUIDv7()}`
 
   async function release() {
     try {

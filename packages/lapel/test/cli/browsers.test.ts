@@ -180,6 +180,44 @@ test("prune drops the extra names of interrupted runs before removing the ID", (
   ])
 })
 
+const minutes = (count: number) => Date.now() - count * 60_000
+const run = (started: number) => `lapel-project:${Bun.randomUUIDv7("hex", started)}`
+
+test("prune keeps an image that a run has just built and not started yet", () => {
+  using temp = scratch()
+  const old = new Date(minutes(9_000)).toISOString()
+  const layer = (character: string, inputs: string, ...tags: string[]) => ({
+    ...image(character, tags, labels("project", "chrome", inputs)),
+    created: old,
+  })
+  // A build from cache keeps the date of the first build. Only the run's name is new.
+  const cached = layer("1", outdated, run(minutes(300)), run(minutes(5)))
+  const past = layer("2", current.chrome, run(minutes(61)))
+  const unnamed = { ...layer("3", current.chrome), created: new Date(minutes(5)).toISOString() }
+  const under = environment("4", "chrome", outdated)
+  const other = environment("5", "firefox", outdated.replace("0", "1"))
+  const docker = fakeDocker(temp.path, { images: [cached, past, unnamed, under, other] })
+  const report = invoke(temp.path, ["prune", "--yes"])
+  expect(report).toMatchObject({ ok: true, failed: [] })
+  expect(report.removed.map((item: { id: string }) => item.id)).toEqual([past.id, other.id])
+  expect(report.kept.map((item: { id: string; reason: string }) => [item.id, item.reason])).toEqual(
+    [cached, unnamed, under].map(({ id }) => [id, "recent"]),
+  )
+  assertNarrow(docker.log())
+})
+
+test("prune keeps an image that a run builds again between list and remove", () => {
+  using temp = scratch()
+  const layer = leftover("c", "project")
+  const docker = fakeDocker(temp.path, {
+    images: [layer],
+    hooks: [{ on: `{{json .}} ${layer.id}`, nth: 2, tag: [layer.id, run(Date.now())] }],
+  })
+  const report = invoke(temp.path, ["prune", "--yes"])
+  expect(report.kept).toContainEqual(expect.objectContaining({ id: layer.id, reason: "recent" }))
+  expect(removals(docker.log())).toEqual([])
+})
+
 const target = environment("b", "chrome", outdated)
 // The second inspection that names this image first is the recheck before removal.
 const recheck = `{{json .}} ${target.id}`

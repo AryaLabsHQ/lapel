@@ -12,6 +12,7 @@ import {
   inspectImages,
   lapelImage,
   localDocker,
+  recentlyUsed,
   removeImage,
 } from "./offline/images.ts"
 import { Diagnostic } from "./protocol.ts"
@@ -100,6 +101,7 @@ async function describe(docker: readonly string[], image: Image) {
     bytes: image.Size,
     current: kind === "environment" && environmentDigest(target) === digest,
     inUse: await containersUsing(docker, image.Id, info),
+    recent: await recentlyUsed(docker, image),
     tags,
     tagged: foreign.length > 0,
   }
@@ -155,10 +157,11 @@ export async function listBrowsers(signal?: AbortSignal) {
   }
 }
 
-function keepReason({ current, inUse, tagged }: Entry) {
+function keepReason({ current, inUse, tagged, recent }: Entry) {
   if (current) return "current"
   if (inUse) return "in-use"
   if (tagged) return "tagged"
+  if (recent) return "recent"
 }
 
 type Removal =
