@@ -25,7 +25,7 @@ export const BrowserScenario = Schema.Struct({
           (service) => service === "keyboard" || service === "menu" || service === "clipboard",
         ) &&
         (!installation.previous || uses.includes("extension"))
-      : covers === undefined &&
+      : (!covers || uses.includes("popup") || uses.includes("newTab")) &&
         !uses.some(
           (service) =>
             service === "extension" ||

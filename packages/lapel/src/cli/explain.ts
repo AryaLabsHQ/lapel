@@ -47,13 +47,12 @@ export function explain(plan: Plan, entry: string, catalog: readonly TestRef[], 
       commandHandler: lookup.exported(spec.run),
       invalidates: spec.invalidates ?? [],
       query: !!spec.query,
-      subscription: !!spec.subscription,
     }
   }
   const panel = isPageCommand(current.type) ? pageCommand(id) : undefined
   if (isPageCommand(current.type) && !panel) unknowns.push(`${id} command metadata`)
-  if (panel && !panel.query && !panel.handlers.length)
-    unknowns.push(`${id} ${panel.subscription ? "subscription" : "UI dispatch"} site`)
+  if (panel && !panel.query && current.role !== "service" && !panel.handlers.length)
+    unknowns.push(`${id} ${current.role === "subscription" ? "subscription" : "UI dispatch"} site`)
   const invalidates = panel?.invalidates ?? []
   const roots = [current, ...invalidates.map((query) => node(query))]
   const seen = new Set<string>()
@@ -137,7 +136,9 @@ export function explain(plan: Plan, entry: string, catalog: readonly TestRef[], 
     entry: safeFile(current.implementation),
     commandHandler: panel?.commandHandler,
     uiHandlers: panel?.handlers ?? [],
-    ...(panel?.subscription && { subscription: true as const }),
+    ...(current.role === "automatic" && { automatic: true as const }),
+    ...(current.role === "subscription" && { subscription: true as const }),
+    ...(current.role === "service" && { service: true as const }),
     invalidates,
     bindings,
     actions,

@@ -7,9 +7,8 @@ import { type BrowserStep, Installation } from "./protocol.ts"
 export { Clock, type Fault, Faults, Network } from "./browser.ts"
 
 /** A synthetic, installed document suitable for page.open or page.navigate. */
-export type Page = Omit<Extract<BrowserStep, { op: "page.open" }>, "op" | "url"> & {
-  readonly url: string
-}
+export type Page = Installed<Extract<BrowserStep, { op: "page.open" }>>
+type Installed<S> = S extends unknown ? Omit<S, "op" | "url"> & { readonly url: string } : never
 export type Service = typeof ServiceRoute.Type
 
 const part = Schema.Struct({

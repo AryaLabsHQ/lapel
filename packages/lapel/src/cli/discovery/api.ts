@@ -161,6 +161,19 @@ describe(
 )
 describe(
   "@lapeljs/core/chrome",
+  "Chrome.Permissions",
+  ["plan"],
+  [],
+  "Declare Chrome permissions with a reason for each, without a worker. Yield it next to the extension’s other resources.",
+  'Chrome.Permissions("Access", { permissions: { activeTab: "Granted since the first release" } })',
+  ["Chrome.Worker", "Extension.make", "Chrome.Target"],
+  [
+    "Bindings add the permissions they need by themselves. Declare only what no binding uses.",
+    "Chrome only. Host permissions still belong to the worker that uses them.",
+  ],
+)
+describe(
+  "@lapeljs/core/chrome",
   "Chrome.Worker.action",
   ["worker"],
   [],
@@ -536,7 +549,7 @@ describe(
   "Panel.commands",
   popup,
   [],
-  "Call commands on a Browser.Popup or Chrome.Popup. Pass the returned table to Panel.implement and dispatch Commands.Read.make() from the component. Each entry can declare its own uses, args and run or use Panel.command. Add subscriptions: { Name: { uses, stream } } to the options and list Commands.Name in the component’s subscriptions to follow a bound stream.",
+  "Call commands on a Browser.Popup or Chrome.Popup. Pass the returned table to Panel.implement and dispatch Commands.Read.make() from the component. Each entry can declare its own uses, args and run or use Panel.command. Add subscriptions: { Name: { uses, stream } } to the options and list Commands.Name in the component’s subscriptions to follow a bound stream. Set automatic: true on a command the page runs without input. Add services: { Name: Document.editor } so a mount can yield* Commands.Name.",
   `Panel.commands(Message, {
   Read: Panel.command(Page.Read, {
     onSuccess: title => Message.Loaded({ title }),
@@ -649,6 +662,35 @@ describe(
     "Check each value’s _tag. Changes report a removed key as Missing.",
   ],
   ["BrowserTest.storageCollection", "BrowserTest.Storage"],
+)
+describe(
+  browser,
+  "Browser.Storage.preferences",
+  both,
+  ["storage"],
+  "Edit a record’s fields as preferences with defaults. Bind session in a page’s commands and subscriptions: edit(patch) sends only those fields before returning, states follows this page and every other one, and retry() writes refused fields again. Bind read for one snapshot on any host. Use State in a component’s model.",
+  "Browser.Storage.preferences(Preferences, { defaults: { enabled: false, size: 14 } })",
+  ["Browser.Storage.record", "Browser.Storage.document", "Panel.commands"],
+  [
+    "Run edit from a command in the default concurrent mode. A queued or switched command can start too late for a closing popup.",
+    "Show unsaved edits and failure. Its limit is Space, ItemSize, ItemCount or WriteRate when the browser named one. Lapel never retries by itself.",
+  ],
+  ["BrowserTest.storageRecord", "BrowserTest.popup"],
+)
+describe(
+  browser,
+  "Browser.Storage.document",
+  ["popup", "newtab"],
+  ["storage"],
+  "Edit one field of a local record as a document whose unsaved edits survive closing the page. Bind session for open, retry and resolve. Give editor to the mount through the command table’s services option. It attaches the editor and returns edit. Two pages with different edits end in Conflict, never in a silent overwrite.",
+  'Browser.Storage.document(Preferences, "size", { recovery: "draft:" })',
+  ["Browser.Storage.record", "Browser.Storage.preferences", "Panel.commands", "Chrome.NewTab"],
+  [
+    "Extension pages and the local area only. A content script’s localStorage belongs to the website.",
+    "Create the editor before attach, which can call replace at once. Pass the content the editor was opened with.",
+    "When recoverable is false, the latest edit is lost if the page closes before it’s saved.",
+  ],
+  ["BrowserTest.documentRecovery", "BrowserTest.newTab", "BrowserTest.Browser"],
 )
 describe(
   browser,
@@ -769,6 +811,39 @@ describe(
   "BrowserTest.newTab(newTabEntry, { bindings: [BrowserTest.storageRecord(Preferences)] })",
   ["Chrome.NewTab", "BrowserTest.popup", "BrowserTest.storageRecord", "Test.play"],
   ["Pass the default export of the new tab entry. A popup implementation is rejected."],
+)
+describe(
+  harness,
+  "BrowserTest.overlay",
+  ["test"],
+  [],
+  "Run an overlay’s own prepare, commands and subscriptions with simulated bindings. mounted is false when prepare declined the page. Use play for its UI, unmount to leave the page and active to check that nothing still listens.",
+  "BrowserTest.overlay(overlayEntry, { bindings: [BrowserTest.storageRecord(Preferences)] })",
+  ["Chrome.Overlay", "BrowserTest.document", "BrowserTest.storageRecord", "Test.play"],
+  [
+    "Pass the default export of the overlay entry. Await mounted before reading play.root.",
+    "Navigation has no fixture. Test an overlay that uses it in a browser scenario.",
+  ],
+)
+describe(
+  harness,
+  "BrowserTest.document",
+  ["test"],
+  [],
+  "Supply Browser.document to an overlay from the test’s own DOM.",
+  "BrowserTest.document(globalThis.document)",
+  ["BrowserTest.overlay"],
+  ["Lapel includes no DOM. Bring one, such as linkedom or happy-dom."],
+)
+describe(
+  harness,
+  "BrowserTest.documentRecovery",
+  ["test"],
+  [],
+  "Simulate the recovery copies of a storage document. app.document(Note) then acts as the page’s editor with attach, reads copies, leaves one as a closed page would and hides or shows the page.",
+  'BrowserTest.documentRecovery(Browser.Storage.document(Preferences, "size"))',
+  ["Browser.Storage.document", "BrowserTest.storageRecord", "BrowserTest.newTab"],
+  ["Add it next to the record’s own fixture. Advance the test clock to reach a save."],
 )
 describe(
   harness,
@@ -1149,6 +1224,24 @@ const services = [
     "Open the Chrome page that replaces the new tab and check that this extension serves it. Each open returns its own handle, so one scenario can compare several tabs.",
     "Chrome only. The extension must declare the new tab passed to open. Pass { contains: true } to expectText for a substring.",
     ["Chrome.NewTab", "BrowserTest.Storage", "BrowserTest.newTab"],
+  ],
+  [
+    "BrowserTest.Browser",
+    `BrowserTest.scenario("KeepNote", {
+  target: NewTab,
+  source: import.meta.url,
+  uses: { browser: BrowserTest.Browser, newTab: BrowserTest.NewTab },
+  run: ({ browser, newTab }) => Effect.gen(function* () {
+    const tab = yield* newTab.open(NewTab)
+    yield* tab.locator("textarea").type("Buy tea")
+    yield* browser.restart()
+    const reopened = yield* newTab.open(NewTab)
+    yield* reopened.expectText("textarea", "Buy tea")
+  })
+})`,
+    "Quit Chrome and open it again with the same profile and extension ID, or restore the session’s tabs. The scenario gets a profile of its own.",
+    "Chrome only. Handles opened before a restart are closed.",
+    ["Chrome.NewTab", "BrowserTest.NewTab", "Browser.Storage.document"],
   ],
   [
     "BrowserTest.Popup",

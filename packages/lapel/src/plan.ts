@@ -2,7 +2,13 @@ import { Cause, Effect, Exit } from "effect"
 import { Table } from "./action.ts"
 import * as Binding from "./binding.ts"
 import { isWorkerPermission } from "./capability.ts"
-import { type EntryPlan, HostImplementation, StartupImplementation } from "./chrome/host.ts"
+import {
+  type EntryPlan,
+  HostImplementation,
+  type PanelRole,
+  panelRole,
+  StartupImplementation,
+} from "./chrome/host.ts"
 import { MountImplementation, PanelImplementation } from "./chrome/panel.ts"
 import { compileTarget, type Manifest, undeclaredTarget } from "./compiler.ts"
 import type { Definition, Metadata } from "./extension.ts"
@@ -72,9 +78,15 @@ export interface Edge {
   readonly to: string
 }
 
+interface PanelCommandPlan {
+  readonly id: string
+  readonly bindings: readonly string[]
+  readonly role?: PanelRole
+}
+
 interface PanelPlan {
   readonly mount?: true
-  readonly commands?: readonly { readonly id: string; readonly bindings: readonly string[] }[]
+  readonly commands?: readonly PanelCommandPlan[]
   readonly exportName: string
 }
 export type PopupPlan = Omit<PopupRegistration, "declaration"> & PanelPlan
@@ -90,6 +102,8 @@ export interface TargetGraph {
   readonly worker?: Omit<WorkerRegistration, "declaration"> & {
     readonly entries?: readonly EntryPlan[]
   }
+  /** Permissions declared without a worker, by resource id. */
+  readonly grants?: Readonly<Record<string, Readonly<Record<string, string>>>>
   readonly omissions: readonly Omission[]
   readonly target: Target
   readonly metadata: Metadata
@@ -362,6 +376,7 @@ export function* planEntries(
       bindings,
       ...(source && { source }),
       ...(from && { from: from.map((r) => r.id).sort() }),
+      ...panelRole(definition),
     })
   }
   return result.sort(byId)
@@ -474,8 +489,9 @@ const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* <P extends 
   if (panel instanceof MountImplementation) {
     return { ...popup, styles, exportName: "default", mount: true as const }
   }
-  const commands: { id: string; bindings: readonly string[] }[] = []
-  for (const { id, uses } of panel.definitions) {
+  const commands: PanelCommandPlan[] = []
+  for (const definition of panel.definitions) {
+    const { id, uses } = definition
     const command = make(
       host === "newtab" ? "Chrome.NewTabCommand" : "Browser.PopupCommand",
       id,
@@ -489,7 +505,7 @@ const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* <P extends 
       Object.assign(command, { commands: panel.commands }),
       popup.entry,
     )
-    commands.push({ id, bindings })
+    commands.push({ id, bindings, ...panelRole(definition) })
   }
   const bindings = [...new Set(commands.flatMap((command) => command.bindings))].sort()
   return { ...popup, styles, exportName: "default", bindings, commands: commands.sort(byId) }
@@ -586,6 +602,9 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
     ...(worker && { worker }),
     ...(popup && { popup }),
     ...(newTab && { newTab }),
+    ...(graph.grants.size && {
+      grants: Object.fromEntries([...graph.grants].sort(([a], [b]) => compare(a, b))),
+    }),
     metadata,
     target,
     omissions: graph.omissions,

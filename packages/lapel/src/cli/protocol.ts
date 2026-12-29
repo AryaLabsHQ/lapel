@@ -22,7 +22,7 @@ export const TestRef = Schema.Struct({
 })
 export type TestRef = typeof TestRef.Type
 
-// A coverage declaration associates one installed case with several operations.
+// A coverage declaration associates one case with several operations.
 // The test retains its own ID for dispatch and verification.
 export function matchesId(test: Pick<TestRef, "id" | "layer" | "covers">, id: string) {
   return test.id === id || (test.layer === "browser" && !!test.covers?.includes(id))
@@ -103,11 +103,17 @@ export const safariSetup =
   "Use a fresh macOS guest with Safari 27+ closed and Remote Automation enabled. Finish any other WebDriver session. If Safari reopened at login, save your work and quit Safari yourself before retrying. See docs/dev.md#safari."
 
 export function validateResources(
-  nodes: readonly { readonly id: string; readonly type: string; readonly automatic?: unknown }[],
+  nodes: readonly {
+    readonly id: string
+    readonly type: string
+    readonly automatic?: unknown
+    readonly role?: string
+  }[],
   tests: readonly TestRef[],
   target: typeof TargetName.Type,
 ) {
   const types = new Map(nodes.map(({ id, type }) => [id, type]))
+  const services = new Set(nodes.flatMap(({ id, role }) => (role === "service" ? [id] : [])))
   const inMainWorld = new Set(
     nodes.flatMap(({ id, automatic }) =>
       typeof automatic === "object" &&
@@ -148,7 +154,15 @@ export function validateResources(
         message: "A test references an unreachable resource.",
         next: `Run bun lapel inspect --target ${target} --json and select a reachable nodes[].id, or restrict this registration with Test.forTargets.`,
       })
-    if (installation || covers || uses?.includes("extension")) {
+    const mounted = covers?.find((key) => services.has(key))
+    if (mounted)
+      throw refuse(
+        "LAPEL_INSTALLATION_TARGET",
+        mounted,
+        "A mount service isn't a command, so no scenario can cover it.",
+        "Remove it from covers. Check what the mounted element does in the scenario itself.",
+      )
+    if (installation || uses?.includes("extension")) {
       for (const key of [id, ...(covers ?? [])]) {
         if (types.get(key) === "Chrome.NewTabCommand")
           throw refuse(
@@ -252,5 +266,22 @@ export function validateResources(
         message: "A browser scenario must declare the service for its target trigger.",
         next: "Register a command with Keyboard, context menu with Menu, panel with Popup or new tab page with NewTab.",
       })
+    // Only the target page is certain to run the commands of its own table.
+    const operation =
+      type === "Browser.Popup"
+        ? "Browser.PopupCommand"
+        : type === "Chrome.NewTab"
+          ? "Chrome.NewTabCommand"
+          : undefined
+    const foreign = covers?.find(
+      (key) => !operation || types.get(key) !== operation || key.split("/")[0] !== id,
+    )
+    if (foreign !== undefined)
+      throw refuse(
+        "LAPEL_INSTALLATION_TARGET",
+        foreign,
+        "A scenario without installation covers only commands of the popup or new tab it targets.",
+        "Target the page whose commands table declares this command, or declare installation to cover it.",
+      )
   }
 }

@@ -63,6 +63,8 @@ export const createRegistry = (namespace: string, target: Target = chromeTarget(
   resolving: new Set<string>(),
   identities: new Map<string, object>(),
   worker: undefined as WorkerRegistration | undefined,
+  /** Permissions declared on their own, by resource id. */
+  grants: new Map<string, Readonly<Record<string, string>>>(),
   popups: new Map<string, PopupRegistration>(),
   newTab: undefined as NewTabRegistration | undefined,
   storage: [] as StorageClaim[],

@@ -1,7 +1,9 @@
 import { Data, Effect, Schema } from "effect"
 import * as Binding from "../binding.ts"
 import { make, PlanError, validId } from "../resource.ts"
+import { document } from "./document.ts"
 import { persistent } from "./persistent.ts"
+import { preferences } from "./preferences.ts"
 import {
   changesBinding,
   claimKeys,
@@ -9,6 +11,7 @@ import {
   keyId,
   type RawChanges,
   type StorageArea,
+  type StorageLimit,
   storageAccess as access,
   storageArea,
 } from "./storage-area.ts"
@@ -33,7 +36,15 @@ export class StorageError extends Schema.TaggedError<StorageError>()("StorageErr
     "EncodeFailed",
   ]),
   version: Schema.optionalKey(Version),
+  /** Which limit a refused write hit, if the browser said so. */
+  limit: Schema.optionalKey(Schema.Literals(["Space", "ItemSize", "ItemCount", "WriteRate"])),
 }) {}
+
+/** @internal */
+export const storageFailure =
+  (key: string) =>
+  (reason: StorageError["reason"], limit?: StorageLimit): StorageError =>
+    new StorageError({ key, reason, ...(limit && { limit }) })
 
 export interface StorageOptions<A> {
   readonly schema: Schema.Codec<A, unknown>
@@ -113,7 +124,7 @@ export function Storage<A>(
       Effect.mapError(() => new StorageError({ key, reason: "EncodeFailed" })),
       Effect.map((value) => ({ version, value })),
     )
-  const store = storageArea(area, (reason) => new StorageError({ key, reason }))
+  const store = storageArea(area, storageFailure(key))
   const read = Binding.define(`${owner.id}/read`, {
     owner,
     ...access,
@@ -154,6 +165,8 @@ export function Storage<A>(
 }
 
 Storage.persistent = persistent
+Storage.preferences = preferences
+Storage.document = document
 
 export type StorageFields = Readonly<Record<string, Schema.Codec<unknown, unknown>>>
 
@@ -226,7 +239,7 @@ Storage.record = function record<const F extends StorageFields>(
       return { area, keys }
     }),
   )
-  const failure = (reason: StorageError["reason"]) => new StorageError({ key: name, reason })
+  const failure = storageFailure(name)
   const decode = (items: unknown) =>
     Effect.gen(function* () {
       if (!dictionary(items)) return yield* failure("ReadFailed")
@@ -294,7 +307,7 @@ Storage.record = function record<const F extends StorageFields>(
     write,
     remove,
     changes,
-    [recordCodec]: { decode, encode, failure, checkKeys, decodeChanges },
+    [recordCodec]: { name, fields, decode, encode, failure, checkKeys, decodeChanges },
   })
 }
 
@@ -330,7 +343,7 @@ Storage.collection = function collection<A>(
     }),
   )
   // Collection keys can hold addresses, so errors name only the declaration.
-  const failure = (reason: StorageError["reason"]) => new StorageError({ key: name, reason })
+  const failure = storageFailure(name)
   const store = storageArea(area, failure)
   const decodeAll = (raw: RawChanges) =>
     Effect.gen(function* () {

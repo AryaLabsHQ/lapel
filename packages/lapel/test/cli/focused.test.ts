@@ -215,9 +215,11 @@ test("nested visual selection rechecks the staged workspace inputs before skippi
 test("offline checks reject ambiguous combinations before loading a project", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "args-"))
   for (const args of [
-    ["verify", "--target", "firefox", "--offline"],
     ["verify", "--offline", "--runner", "/dev/null"],
-    ["verify", "--all", "--offline"],
+    ["verify", "--local", "--offline"],
+    ["verify", "--local", "--runner", "/dev/null"],
+    ["verify", "--target", "firefox", "--offline", "--artifacts", "output"],
+    ["test", "--id", "Panel", "--layer", "browser", "--target", "firefox", "--offline"],
     ["verify", "--offline", "--capture-failures"],
     ["verify", "--offline", "--baselines", "approved"],
     ["verify", "--clean", "--artifacts", "output"],

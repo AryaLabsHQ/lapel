@@ -1,11 +1,23 @@
-import type { CDPSession } from "playwright"
-import type { Control } from "../testing/controls.ts"
+import type { CDPSession, Keyboard } from "playwright"
+import type { Control, TabControl } from "../testing/controls.ts"
+import { clickAndClose } from "./chrome-closing.ts"
 import { observeControl } from "./chrome-controls-observe.ts"
+import type { ChromeTarget } from "./chrome-target.ts"
 import { BrowserFailure } from "./failure.ts"
-import { findControl, findOverlayHost, type PageScope } from "./overlay-controls-scope.ts"
+import {
+  type DocumentSearch,
+  findControl,
+  findOverlayHost,
+  type PageScope,
+} from "./overlay-controls-scope.ts"
 import { ToolbarClosed } from "./test-chrome.ts"
 
 type Session = Pick<CDPSession, "send"> & {
+  /** A tab takes key chords, which need Playwright's own keyboard. */
+  readonly keyboard?: Keyboard
+  /** Set when this target can confirm that a click closed it. */
+  readonly closing?: ChromeTarget
+  readonly search?: DocumentSearch
   preview?(options: Extract<Control, { kind: "preview" }>): Promise<void>
   endPreview?(): Promise<void>
 }
@@ -109,17 +121,23 @@ async function pressKey(session: Session, name: string, allowClosure = false) {
 
 async function input(
   session: Session,
-  control: Extract<Control, { kind: "press" | "type" | "fill" }>,
+  control: Extract<Input, { kind: "press" | "type" | "fill" }>,
   node?: number,
 ) {
+  const { keyboard } = session
   if (node !== undefined && control.locator) {
-    await session.send("DOM.focus", { backendNodeId: node })
-    const status = await observeControl(
-      session,
-      { kind: "expectFocused", locator: control.locator, value: true },
-      node,
-    )
-    if (status.status !== "ok") throw new BrowserFailure({ category: "mismatch" })
+    const focused = { kind: "expectFocused", locator: control.locator, value: true } as const
+    const already = keyboard && (await observeControl(session, focused, node)).status === "ok"
+    if (!already) {
+      await session.send("DOM.focus", { backendNodeId: node })
+      const status = await observeControl(session, focused, node)
+      if (status.status !== "ok") throw new BrowserFailure({ category: "mismatch" })
+    }
+  }
+  if (keyboard) {
+    await editorReady(session)
+    if (control.kind === "press") return pressChord(keyboard, control.key)
+    if (control.kind === "type") return keyboard.type(control.text)
   }
   if (control.kind === "press") return pressKey(session, control.key, true)
   if (control.kind === "fill") {
@@ -144,18 +162,13 @@ type Box = NonNullable<Awaited<ReturnType<typeof observeControl>>["box"]>
 
 async function pointer(
   session: Session,
-  control: Extract<Control, { kind: "pointerDown" | "pointerUp" | "hover" | "click" }>,
+  control: Extract<Input, { kind: "pointerDown" | "pointerUp" | "hover" | "click" }>,
   node: number,
   { x, y }: Box,
 ) {
   const { kind } = control
-  if (kind !== "pointerUp")
-    await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
-  if (kind === "pointerDown" || kind === "click") {
-    // Hover handlers can replace the element or put another control on top.
-    const hovered = await observeControl(session, control, node, { point: { x, y } })
-    if (hovered.status !== "ok") throw new BrowserFailure({ category: "covered" })
-    await session.send("Input.dispatchMouseEvent", {
+  const press = () =>
+    session.send("Input.dispatchMouseEvent", {
       type: "mousePressed",
       x,
       y,
@@ -163,17 +176,30 @@ async function pointer(
       buttons: 1,
       clickCount: 1,
     })
+  const release = () =>
+    session.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x,
+      y,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    })
+  if (kind !== "pointerUp")
+    await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
+  if (kind === "pointerDown" || kind === "click") {
+    // Hover handlers can replace the element or put another control on top.
+    const hovered = await observeControl(session, control, node, { point: { x, y } })
+    if (hovered.status !== "ok") throw new BrowserFailure({ category: "covered" })
+    if (kind === "click" && "close" in control && control.close) {
+      if (!session.closing) throw new Error("This page cannot confirm that it closed")
+      return clickAndClose(session.closing, press, release)
+    }
+    await press()
   }
   if (kind === "pointerUp" || kind === "click") {
     try {
-      await session.send("Input.dispatchMouseEvent", {
-        type: "mouseReleased",
-        x,
-        y,
-        button: "left",
-        buttons: 0,
-        clickCount: 1,
-      })
+      await release()
     } catch (error) {
       // A click can close its own bubble before Chrome acknowledges release.
       // Losing the target before dispatch is never a successful click.
@@ -192,9 +218,67 @@ async function capture(session: Session, box?: Box) {
   return Buffer.from(data, "base64")
 }
 
+type Input = Control | Exclude<TabControl, { kind: "drag" | "expectBox" | "expectUrl" }>
+
+/** Playwright spells the platform's own command key differently. */
+export function pressChord(keyboard: Keyboard, key: string) {
+  return keyboard.press(key.replace(/^((?:\w+\+)*)Mod\+/, "$1ControlOrMeta+"))
+}
+
+// Focusing an editor lets it restore its own selection, commonly from a timer
+// about 20 ms later. A page timer set now runs after every shorter one already
+// waiting. Then require a selection that stays put for two frames.
+async function editorReady(session: Session) {
+  const { frameTree } = await session.send("Page.getFrameTree")
+  const { executionContextId } = await session.send("Page.createIsolatedWorld", {
+    frameId: frameTree.frame.id,
+    worldName: "lapel-editor",
+  })
+  const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
+    contextId: executionContextId,
+    awaitPromise: true,
+    returnByValue: true,
+    expression: `(${settleSelection})()`,
+  })
+  if (exceptionDetails || result.value !== true) throw new BrowserFailure({ category: "mismatch" })
+}
+
+async function settleSelection() {
+  let active = document.activeElement
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
+  if (!(active instanceof HTMLElement && active.isContentEditable)) return true
+  // A hidden tab paints no frames.
+  const frame = () =>
+    new Promise<unknown>((resolve) =>
+      document.hidden ? setTimeout(resolve, 20) : requestAnimationFrame(resolve),
+    )
+  const read = () => {
+    const selection = getSelection()
+    return (
+      selection && [
+        selection.anchorNode,
+        selection.anchorOffset,
+        selection.focusNode,
+        selection.focusOffset,
+      ]
+    )
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  let before = read()
+  let still = 0
+  for (const until = performance.now() + 1000; performance.now() < until;) {
+    await frame()
+    const now = read()
+    still = now?.every((value, index) => value === before?.[index]) ? still + 1 : 0
+    if (still === 2) return true
+    before = now
+  }
+  return false
+}
+
 export async function chromeControl(
   session: Session,
-  control: Control,
+  control: Input,
   page?: PageScope,
 ): Promise<Uint8Array | undefined> {
   const host = page?.host
@@ -223,7 +307,7 @@ export async function chromeControl(
   const found = await waitForControl(
     async () => {
       const node = locator
-        ? await findControl(session, locator, page)
+        ? await findControl(session, locator, page, session.search)
         : host
           ? await findOverlayHost(session, host)
           : await findControl(session, { selector: "html" }, page)

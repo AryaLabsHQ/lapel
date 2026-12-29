@@ -48,7 +48,8 @@ export function archive(outdir: string, manifest: Plan["manifest"]) {
   // ZIP stores dates in local time. Pin the same calendar fields in every timezone.
   const bytes = zipSync(entries, { mtime: new Date(2000, 0, 1) })
   const hash = new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 12)
-  const path = `${outdir}-${hash}.zip`
+  // The manifest version is validated as dot-separated integers, so it is safe in a file name.
+  const path = `${outdir}-${manifest.version}-${hash}.zip`
   const current = lstatSync(path, { throwIfNoEntry: false })
   if (!current) {
     writeFileSync(path, bytes, { flag: "wx" })

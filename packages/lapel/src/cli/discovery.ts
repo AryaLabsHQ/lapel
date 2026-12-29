@@ -121,19 +121,21 @@ export function resourceIndex(plan: Plan, entry: string) {
     const direct = type === "Capability" ? parents.flatMap(charged) : []
     const event = entries.get(id)?.entry.source
     const worker = plan.worker?.id === id ? plan.worker : undefined
+    const reasons = worker?.permissions ?? plan.grants?.[id]
     return {
       id,
       type,
       ...(hosts.length === 1 ? { host: hosts[0] } : { hosts }),
       ...(path && { via: path }),
       ...metadata(id, type),
-      ...(worker && { permissionReasons: worker.permissions, hostPermissions: worker.hosts }),
+      ...(reasons && { permissionReasons: reasons }),
+      ...(worker && { hostPermissions: worker.hosts }),
       uses: edges,
       consumers: sorted(parents.map(({ from }) => from)),
       permissions: sorted([
         ...direct,
         ...(event ? (charges.get(`${id} → ${event}`) ?? []) : []),
-        ...Object.keys(worker?.permissions ?? {}),
+        ...Object.keys(reasons ?? {}),
         ...dependencies(id, host, path).flatMap((use) => use.permissions),
       ]),
     }

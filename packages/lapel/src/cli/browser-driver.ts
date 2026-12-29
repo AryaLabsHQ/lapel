@@ -6,23 +6,31 @@ import { chromeScenario } from "./browser-chrome.ts"
 import { observeChromeErrors } from "./browser-errors.ts"
 import type { NativeDisplay } from "./chrome-native.ts"
 import { launchBrowser } from "./dev/browser.ts"
-import type { BrowserError } from "./failure.ts"
+import { type BrowserError, duringSession } from "./failure.ts"
 import { Diagnostic, type TestRef } from "./protocol.ts"
 import type { Catalog } from "./report.ts"
 import { runFixture } from "./test-chrome.ts"
 import { visualBudget } from "./visual.ts"
 import type { VisualReceipt } from "./visual-protocol.ts"
 
+/**
+ * `changed` reports a clipboard text, stored value or browser page that satisfies the check
+ * now and did not just before the latest input. A driver that did not look leaves it out.
+ * `closed` means the page closed itself in the task that handled the click.
+ */
 export type StepObservation =
-  | { readonly mode: "native"; readonly mechanism: "x11" }
+  | { readonly mode: "native"; readonly mechanism: "x11"; readonly changed?: boolean }
   | {
       readonly mode: "browser"
       readonly mechanism: "playwright" | "cdp" | "webdriver" | "bidi"
       readonly probe?: number
       readonly changed?: boolean
       readonly visual?: VisualReceipt
+      /** Chrome restored the page from its back/forward cache. */
+      readonly cached?: boolean
+      readonly closed?: "same-task"
     }
-  | { readonly mode: "fixture"; readonly mechanism: "fixture" }
+  | { readonly mode: "fixture"; readonly mechanism: "fixture"; readonly closed?: "same-task" }
   | { readonly mode: "blocked" }
 
 export interface ScenarioDriver extends AsyncDisposable {
@@ -83,11 +91,15 @@ export function guardChromeProfile(close: () => Promise<void>, limit = 12_000) {
   }
 }
 
+/** A case that quits its browser cannot share it. */
+const ownsProfile = (test: TestRef) => !!test.uses?.includes("browser")
+
 export function usesSharedProfile(selected: readonly TestRef[]) {
-  if (!selected.some((test) => test.installation)) return true
+  if (!selected.some((test) => test.installation || ownsProfile(test))) return true
   return selected.some(
     (test) =>
       !test.installation &&
+      !ownsProfile(test) &&
       (test.layer === "browser" || test.layer === "chrome" || test.layer === "toolbar"),
   )
 }
@@ -178,10 +190,16 @@ export async function openBrowser(
           return runFixture(profile, id, fixture, revision, errors)
         }),
       async scenario(test, nodes) {
+        if (test && !test.installation && ownsProfile(test)) {
+          const { ownedScenario } = await import("./chrome-profile.ts")
+          return ownedScenario(unpacked, menus, test.uses)
+        }
         if (!test?.installation) {
           const { id, errors } = extension()
           const driver = errors.guard(
-            await shared(() => chromeScenario(profile, id, display, menus, test?.uses)),
+            await duringSession("Chrome could not open the scenario's page.", () =>
+              shared(() => chromeScenario(profile, id, display, menus, { uses: test?.uses })),
+            ),
           )
           return {
             step: (step) => shared(() => driver.step(step)),

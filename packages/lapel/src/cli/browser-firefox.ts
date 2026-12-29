@@ -14,9 +14,9 @@ export async function firefoxSession(unpacked: string, menus: Menus): Promise<Br
       version: firefox.version,
       native: !!firefox.display,
       runFixture: (fixture, revision) => firefoxFixture(firefox, id, fixture, revision),
-      async scenario() {
+      async scenario(test) {
         if (!firefox.display) throw missingDisplay()
-        return scenario(firefox, id, menus)
+        return scenario(firefox, id, menus, test?.uses)
       },
       [Symbol.asyncDispose]: () => extension[Symbol.asyncDispose](),
     }

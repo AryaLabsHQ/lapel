@@ -1,3 +1,4 @@
+import * as BrowserTest from "@lapeljs/core/browser/testing"
 import * as Chrome from "@lapeljs/core/chrome"
 import { Effect, Schema } from "effect"
 import { Html } from "effect/ui/html"
@@ -56,3 +57,16 @@ const failing = () => Effect.fail("offline")
 Overlay.implement({ uses, commands, mount, prepare: failing, component: prepared })
 // @ts-expect-error A component with props needs preparation to supply them.
 Overlay.implement({ commands, mount, component: prepared })
+
+export const typed = Effect.gen(function* () {
+  const implementation = Overlay.implement({
+    uses,
+    commands,
+    mount,
+    prepare: () => Effect.succeed({ text: "Ready" }),
+    component: prepared,
+  })
+  const app = yield* BrowserTest.overlay(implementation, { bindings: [] })
+  // @ts-expect-error Preparation's props stay the component's.
+  app.play.root.setProps({ text: 1 })
+})

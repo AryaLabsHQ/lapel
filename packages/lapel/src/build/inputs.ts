@@ -5,3 +5,14 @@ import { Context } from "effect"
 export const BrowserInputs = Context.Reference<Set<string> | undefined>("lapel/build/inputs", {
   defaultValue: () => undefined,
 })
+
+export interface BundleInputs {
+  /** A script or stylesheet in the output directory. */
+  readonly file: string
+  /** Bytes each source file contributes to it, by absolute path. */
+  readonly inputs: Readonly<Record<string, number>>
+}
+
+export const BrowserBundles = Context.Reference<BundleInputs[] | undefined>("lapel/build/bundles", {
+  defaultValue: () => undefined,
+})

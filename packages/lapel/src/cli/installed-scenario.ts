@@ -6,13 +6,15 @@ import type { CDPSession } from "playwright"
 import { keyId } from "../chrome/storage-area.ts"
 import type { TargetName } from "../target.ts"
 import { type BrowserStep, type Installation, Refused } from "../testing/protocol.ts"
-import { interact } from "./browser-chrome.ts"
+import { interactWithPopup } from "./browser-chrome.ts"
 import type { ScenarioDriver, StepObservation } from "./browser-driver.ts"
 import { observeChromeErrors } from "./browser-errors.ts"
 import { chromeControl } from "./chrome-controls.ts"
 import { newTabs } from "./chrome-newtab.ts"
+import { shortcutSettings } from "./chrome-shortcuts.ts"
 import { controlFailure } from "./control-failure.ts"
 import { launchBrowser } from "./dev/browser.ts"
+import { pageFaults } from "./fixture-fault.ts"
 import { fixtureNetwork } from "./fixture-network.ts"
 import { type WorkerFixture, workerFixture } from "./fixture-worker.ts"
 import { expectAction } from "./installed-action.ts"
@@ -73,7 +75,8 @@ export async function installedScenario(
   const resources = installationResources(nodes)
   const mainWorld = mainWorldFiles(unpacked)
   const cleanup = new AsyncDisposableStack()
-  const context = await launchBrowser(true).catch(() => {
+  const cache = !!test.uses?.includes("browser")
+  const context = await launchBrowser(true, undefined, { cache }).catch(() => {
     throw new Diagnostic(installationIssue("LAPEL_INSTALLATION_SETUP"))
   })
   let active: InstalledPackage | undefined
@@ -107,13 +110,17 @@ export async function installedScenario(
     let page: Awaited<ReturnType<typeof installedPage>> | undefined
     let popup: Awaited<ReturnType<typeof openToolbar>> | undefined
     let panel: string | undefined
+    let popupFaults: ReturnType<typeof pageFaults> | undefined
+    const settings = shortcutSettings(context)
     let preview = false
     const scripts = new Set<string>()
     const tabs = newTabs(context, pkg.id)
+    // The registered page each open tab shows, which owns its commands.
+    const newTabPages = new Map<number, string>()
     let started = !pkg.previous
     let cold: "stopped" | "triggered" | undefined
     const online = () => network.online
-    page = await installedPage(context, pkg, installation, online)
+    page = await installedPage(context, pkg, installation, online, cache)
 
     function authorize(key: string, caller?: string) {
       const action = resources.get(key)
@@ -149,6 +156,8 @@ export async function installedScenario(
         )
           throw new Error("Unexpected control owner")
       }
+      if ("command" in control && control.command && step.op === "popup.control")
+        await settings.mark()
       if (isInput(control.kind)) await storage?.baseline()
       let png: Uint8Array | undefined
       if (step.op === "popup.control") {
@@ -239,7 +248,7 @@ export async function installedScenario(
           await network.retire()
           await pkg.upgrade()
           await storage?.afterUpgrade()
-          page = await installedPage(context, pkg, installation, online)
+          page = await installedPage(context, pkg, installation, online, cache)
           return Observation.cdp
         }
         case "extension.expectSameId":
@@ -261,19 +270,40 @@ export async function installedScenario(
           const tab = page.active()
           await pkg.beforeTrigger()
           popup = await openToolbar(tab, pkg.id)
+          popupFaults = pageFaults(popup, pkg.id)
           panel = step.popup
           return Observation.cdp
         }
         case "popup.click":
         case "popup.expectText":
-          if (preview) throw new Error("Expected the actual toolbar")
-          if (step.op === "popup.click") await storage?.baseline()
-          if (
-            !popup ||
-            (await popup.evaluate(`(${interact})(${JSON.stringify(step)},false)`)) !== true
-          )
-            throw new Error("Popup interaction failed")
-          return step.op === "popup.click" ? Observation.fixture : Observation.cdp
+          if (!popup || preview) throw new Error("Expected the actual toolbar")
+          if (step.op === "popup.click") {
+            if (step.command) {
+              if (pkg.previous || !validCommand(resources, test, step.command, { panel }))
+                throw new Error("Unexpected control owner")
+              await settings.mark()
+            }
+            await storage?.baseline()
+          }
+          {
+            const result = await interactWithPopup(popup, step, false)
+            if (step.op === "popup.click" && step.close) {
+              await popup[Symbol.asyncDispose]()
+              popup = undefined
+              panel = undefined
+            }
+            return result
+          }
+        case "popup.fault":
+          if (!popup || !popupFaults || preview || pkg.previous)
+            throw new Error("Expected the current popup")
+          await popupFaults(step)
+          return Observation.fixture
+        case "popup.expectShortcutSettings":
+          return { ...Observation.cdp, ...(await settings.expectOpened()) }
+        case "browser.restart":
+        case "browser.restore":
+          throw new Refused("An installed scenario cannot restart its browser.")
         case "popup.expectAction": {
           const target = popup
           if (!target || preview) throw new Error("Popup unavailable")
@@ -328,29 +358,63 @@ export async function installedScenario(
         case "newTab.expectAttached":
         case "newTab.expectAbsent":
         case "newTab.reload":
-        case "newTab.close": {
+        case "newTab.close":
+        case "newTab.control":
+        case "newTab.dialog":
+        case "newTab.media":
+        case "newTab.leave":
+        case "newTab.fillRecovery":
+        case "newTab.fault": {
           if (step.op === "newTab.open") {
             if (popup) throw new Refused("Close the popup first.")
             if (resources.get(step.newTab)?.type !== "Chrome.NewTab")
               throw new Refused("The extension has no new tab page with this id.")
           }
+          const click = step.op === "newTab.control" ? step.control : step
+          if (
+            "command" in click &&
+            click.command &&
+            (pkg.previous ||
+              !validCommand(resources, test, click.command, {
+                newTab: newTabPages.get(step.token),
+              }))
+          )
+            throw new Error("Unexpected control owner")
+          if (step.op === "newTab.fault" && pkg.previous)
+            throw new Error("Expected the current new tab")
           // A change counts only from here, the latest input or document.
           if (
             step.op === "newTab.open" ||
             step.op === "newTab.click" ||
             step.op === "newTab.fill" ||
-            step.op === "newTab.reload"
+            step.op === "newTab.reload" ||
+            (step.op === "newTab.control" && isInput(step.control.kind))
           ) {
             await storage?.baseline()
             await pkg.beforeTrigger()
           }
-          await tabs.step(step)
-          return Observation.playwright
+          const result = await tabs.step(step)
+          if (step.op === "newTab.open") newTabPages.set(step.token, step.newTab)
+          return result
         }
         default: {
-          if (popup && step.op !== "page.fetch" && step.op !== "page.expectActive")
+          // A check neither focuses the page nor closes the popup.
+          if (
+            popup &&
+            step.op !== "page.fetch" &&
+            step.op !== "page.expectActive" &&
+            step.op !== "page.expectAttached" &&
+            step.op !== "page.expectAbsent" &&
+            step.op !== "page.expectText"
+          )
             throw new Error("Close the popup before using the document")
-          if (step.op === "page.open" || step.op === "page.navigate") {
+          if (step.op === "page.press") await storage?.baseline()
+          if (
+            step.op === "page.open" ||
+            step.op === "page.navigate" ||
+            step.op === "page.reload" ||
+            step.op === "page.back"
+          ) {
             scripts.clear()
             await storage?.baseline()
           }

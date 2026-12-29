@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { readOutput } from "../build/output.ts"
-import type { TargetName } from "../target.ts"
+import { type TargetName, targetLabels } from "../target.ts"
 import {
   type BrowserSession,
   needsNative,
@@ -29,7 +29,16 @@ import {
   smartPlan,
   type VerificationPlan,
 } from "./change-select.ts"
+import { strictCoverage } from "./command-proof.ts"
 import { focusPlan } from "./focused.ts"
+import {
+  chromeOnlyTests,
+  localRequirements,
+  openLocalBrowser,
+  ranCases,
+  skip,
+  skipReason,
+} from "./local.ts"
 import { runOffline } from "./offline.ts"
 import { assess, receiptGrade, receiptStatus, requirements, type Status } from "./proof.ts"
 import {
@@ -48,6 +57,7 @@ import { type RunnerInputs, runnerInputs } from "./verify-inputs.ts"
 import {
   diagnosticReport,
   evidenceSummary,
+  explainGaps,
   receiptReport,
   rerun,
   selectionInfo,
@@ -70,7 +80,7 @@ const nextStep = {
   scenarios: "Run the affected id and layer with lapel test.",
 }
 type Check = keyof typeof nextStep
-type Outcome = Status | "not-run" | "skipped-no-config"
+type Outcome = Status | "partial" | "not-run" | "skipped-no-config"
 
 // Do not forward project output (including tsc source excerpts) to the machine report.
 async function run(cwd: string, args: string[], fileList?: string) {
@@ -151,8 +161,11 @@ export async function extract(scratch: string, outdir: string, unpacked: string)
   const sha256 = digest(bytes)
   const files = await new Bun.Archive(bytes).files()
   const built = readOutput(outdir)
+  const manifest = built.get("manifest.json")
   if (
-    name !== `bundle-${sha256.slice(0, 12)}.zip` ||
+    !manifest ||
+    name !==
+      `bundle-${JSON.parse(new TextDecoder().decode(manifest)).version}-${sha256.slice(0, 12)}.zip` ||
     !files.has("manifest.json") ||
     files.size !== built.size
   )
@@ -214,7 +227,8 @@ interface VerifiedReceipt extends TestReceipt {
   readonly grade: ReturnType<typeof receiptGrade>
   readonly proof: {
     readonly target: BrowserSession["target"]
-    readonly browserVersion: string
+    /** Null for a lower layer on a machine without the target's browser. */
+    readonly browserVersion: string | null
     readonly revision: string
     readonly catalogSha256: string
     readonly artifactSha256: string
@@ -227,9 +241,10 @@ const chromeSetup =
 
 export async function verify(entry: string, options: VerifyOptions) {
   const { base, target, plan: planOnly, runner, focus, signal, inputs: shared, smart } = options
+  const { local, strict } = options
   const offline = typeof runner === "object"
   const nativeSetup = offline
-    ? "Check the local Docker engine and the packaged Chrome fixtures, then rerun with --offline."
+    ? `Check the local Docker engine and the packaged ${targetLabels[target]} fixtures, then rerun with --offline.`
     : runner
       ? target === "safari"
         ? "Check the interaction by hand on the isolated Mac. Repeating with --runner cannot automate Safari extension actions."
@@ -257,11 +272,16 @@ export async function verify(entry: string, options: VerifyOptions) {
   let plan: VerificationPlan | null = null
   let reason: ReturnType<typeof smartPlan>["reason"] | undefined
   let catalogSha256: string | null = null
+  let nodes: Inspection["nodes"] = []
   let selection: ReturnType<typeof focusPlan> | undefined
   let required: ReturnType<typeof requirements> = []
   let evidence: ReturnType<typeof assess>["evidence"] = []
+  const skipped = new Map<TestRef, string>()
+  let left: readonly ReturnType<typeof requirements>[number][] = []
+  let ranPlan: VerificationPlan | null = null
+  let chromeOnly: readonly TestRef[] = []
   let phase: Check = "typecheck"
-  let status: Status | "planned" | "unaffected" = "failed"
+  let status: Status | "partial" | "planned" | "unaffected" = "failed"
   let stale = false
   let execution: Awaited<ReturnType<typeof runAdapter>> | undefined
   let inputs = shared
@@ -269,6 +289,17 @@ export async function verify(entry: string, options: VerifyOptions) {
   const outdir = join(scratch.path, "bundle")
   const unpacked = join(scratch.path, "unpacked")
   try {
+    if (offline && target === "safari") {
+      phase = "safari"
+      throw new Diagnostic({
+        code: "VerifyOfflineUnavailable",
+        status: "blocked",
+        target,
+        phase,
+        message: "Safari is not available offline.",
+        next: "Run bun lapel verify --target safari --clean --json on a prepared Mac, or add --local to run what this machine can.",
+      })
+    }
     let requireEntries: ReturnType<typeof compilerProgram> | undefined
     if (!planOnly) {
       if (runner) {
@@ -316,6 +347,7 @@ export async function verify(entry: string, options: VerifyOptions) {
     phase = "catalog"
     const catalog = await loadInspection(entry, target)
     catalogSha256 = digest(JSON.stringify(catalog.tests))
+    nodes = catalog.nodes
     stale = catalog.revision !== revision
     if (stale) throw new Error("Catalog revision mismatch")
     if (
@@ -353,7 +385,10 @@ export async function verify(entry: string, options: VerifyOptions) {
       selection = focusPlan(entry, inputs, catalog, plan, focus, runner)
       plan = selection.plan
     }
+    if (strict) plan = { ...plan, coverage: strictCoverage(catalog.nodes, plan, target) }
     required = requirements(catalog, plan)
+    // Installed scenarios never apply to another browser. Containers and --local say so.
+    if ((offline || local) && target !== "chrome") chromeOnly = await chromeOnlyTests(entry)
     if (
       target === "safari" &&
       catalog.permissions.activeTab &&
@@ -407,21 +442,39 @@ export async function verify(entry: string, options: VerifyOptions) {
               artifact.sha256,
               signal,
               selection?.dependencyDigest,
+              () =>
+                diagnostics.push({
+                  code: "VerifyImageLeftover",
+                  target,
+                  phase: target,
+                  message: "Docker did not remove this run's project image.",
+                  next: "Run bun lapel browsers prune to see it, then add --yes to remove it.",
+                }),
             )
           : await runAdapter(runner, inputs, catalog, plan, artifact.sha256, signal)
         browser = execution.browser
       }
       await using session = runner
         ? undefined
-        : await openBrowser(target, unpacked, selected.some(needsNative), catalog.menus, selected)
+        : local
+          ? await openLocalBrowser(target, unpacked, catalog.menus, selected)
+          : await openBrowser(target, unpacked, selected.some(needsNative), catalog.menus, selected)
       if (session)
         browser = { target: session.target, version: session.version, native: session.native }
-      if (browser?.target !== target || !browser.version)
-        throw new Error("Browser identity mismatch")
-      checks[target] = "passed"
+      // Only --local can go on without a browser, and then runs the lower layers alone.
+      if (browser || !local) {
+        if (browser?.target !== target || !browser.version)
+          throw new Error("Browser identity mismatch")
+        checks[target] = "passed"
+      }
+      if (local)
+        for (const test of selected) {
+          const reason = skipReason(test, target, session)
+          if (reason) skipped.set(test, reason)
+        }
       const proof = {
         target,
-        browserVersion: browser.version,
+        browserVersion: browser?.version ?? null,
         revision,
         catalogSha256,
         artifactSha256: artifact.sha256,
@@ -430,19 +483,33 @@ export async function verify(entry: string, options: VerifyOptions) {
 
       phase = "scenarios"
       for (const group of groupTests(selected).values()) {
-        const first = group[0]
-        if (!first) throw new Error("Empty test group")
+        if (!group[0]) throw new Error("Empty test group")
+        const ran = group.filter((test) => !skipped.has(test))
+        const [first] = ran
+        if (!first) continue
         if (sourceRevision(entry) !== revision) {
           stale = true
           break
         }
         const { id, layer } = first
-        const blocked = toolbarUnavailable(browser, layer)
-        const receipt = session
+        const blocked = !!browser && toolbarUnavailable(browser, layer)
+        const result = session
           ? await runGroup(entry, session, catalog, first)
-          : execution?.receipts[receipts.length]
-        if (!receipt) throw new Error("Missing runner result")
-        const status = blocked ? "blocked" : receiptStatus(receipt, group, revision)
+          : local
+            ? await runTests({
+                entry,
+                revision,
+                id,
+                layer,
+                target,
+                tests: catalog.tests,
+                nodes: catalog.nodes,
+                group: true,
+              })
+            : execution?.receipts[receipts.length]
+        if (!result) throw new Error("Missing runner result")
+        const receipt = local ? ranCases(result, group, new Set(ran)) : result
+        const status = blocked ? "blocked" : receiptStatus(receipt, ran, revision)
         receipts.push({
           ...receipt,
           proof,
@@ -487,7 +554,9 @@ export async function verify(entry: string, options: VerifyOptions) {
             resource: id,
             message: `The ${layer} scenario group did not pass.`,
             next: offline
-              ? "Check receipts[].failures for the owner rerun. Reuse your original --id and fixture inputs to repeat the same selection. Add --capture-failures --artifacts <fresh-folder> to save failure screenshots locally."
+              ? target === "chrome"
+                ? "Check receipts[].failures for the owner rerun. Reuse your original --id and fixture inputs to repeat the same selection. Add --capture-failures --artifacts <fresh-folder> to save failure screenshots locally."
+                : "Check receipts[].failures for the failing case, then repeat this command with --offline."
               : runner
                 ? "Inspect the failed case on the prepared runner before repeating the command with --runner."
                 : nextStep.scenarios,
@@ -498,11 +567,41 @@ export async function verify(entry: string, options: VerifyOptions) {
       // The incomplete run is stale and cannot establish missing registrations.
       if (stale) checks.scenarios = "stale"
       else {
-        const assessment = assess(required, receipts, plan.coverage)
-        status = assessment.status
+        ranPlan = plan
+        if (skipped.size) {
+          const tests = plan.affected.tests.filter((test) => !skipped.has(test))
+          ranPlan = { ...plan, affected: { ...plan.affected, tests } }
+          ;({ held: required, left } = localRequirements(
+            catalog,
+            plan,
+            required,
+            skipped,
+            receipts,
+          ))
+        }
+        if (skipped.size && !receipts.length) {
+          status = "blocked"
+          diagnostics.push({
+            code: "VerifyLocalEmpty",
+            target,
+            phase,
+            message: "None of the selected tests can run on this machine.",
+            next: "Use the rerun commands in skipped[], usually with --offline.",
+          })
+        } else {
+          const assessment = assess(required, receipts, plan.coverage, {
+            nodes: catalog.nodes,
+            tests: ranPlan.affected.tests,
+            ...(strict && { strict }),
+          })
+          // Skipped cases leave a passing run partial. They never count as passed.
+          status = skipped.size && assessment.status === "passed" ? "partial" : assessment.status
+          // To --strict, a trigger that only a skipped case could show is a gap like any other.
+          if (strict && left.length && status === "partial") status = "incomplete"
+          evidence = assessment.evidence
+          diagnostics.push(...assessment.diagnostics)
+        }
         checks.scenarios = status
-        evidence = assessment.evidence
-        diagnostics.push(...assessment.diagnostics)
         phase = "catalog"
         try {
           stale =
@@ -524,6 +623,7 @@ export async function verify(entry: string, options: VerifyOptions) {
       code === "LAPEL_FIREFOX_DISPLAY" ||
       code === "LAPEL_DRIVER_UNAVAILABLE" ||
       code === "LAPEL_INSTALLATION_OFFLINE" ||
+      code === "VerifyOfflineUnavailable" ||
       code === "VerifyRunnerUnavailable" ||
       code === "VerifyRunnerBlocked" ||
       code === "VerifyRunnerMismatch" ||
@@ -565,9 +665,10 @@ export async function verify(entry: string, options: VerifyOptions) {
       phase: "verify",
       message:
         "Sources, registrations, runner inputs or the Git base changed or became unreadable during verification.",
-      next: runner
-        ? "Repeat the same command on a stable revision."
-        : `Run lapel verify --target ${target} --clean --json on a stable revision.`,
+      next:
+        runner || local
+          ? "Repeat the same command on a stable revision."
+          : `Run lapel verify --target ${target} --clean --json on a stable revision.`,
     })
   }
   if (!stale && status === "passed") selection?.accept()
@@ -585,7 +686,11 @@ export async function verify(entry: string, options: VerifyOptions) {
   const command = rerun(entry, target, options, plan?.base?.commit)
   const affected = smart ? reason === "affected" : base !== undefined
   return {
-    ok: status === "passed" || status === "planned" || status === "unaffected",
+    ok:
+      status === "passed" ||
+      status === "partial" ||
+      status === "planned" ||
+      status === "unaffected",
     status,
     clean: base === undefined && !focus && !smart,
     selection: {
@@ -596,6 +701,7 @@ export async function verify(entry: string, options: VerifyOptions) {
     rerun: command,
     ...(focus && { focus, baseline: selection?.baseline ?? null }),
     target,
+    ...(strict && { strict }),
     revision,
     stale,
     planOnly,
@@ -614,11 +720,44 @@ export async function verify(entry: string, options: VerifyOptions) {
     }),
     receipts: receipts.map((receipt) => receiptReport(target, receipt, stale)),
     evidenceSummary: evidenceSummary(
-      plan,
+      ranPlan ?? plan,
       receipts,
       !stale && checks[target] === "passed" && checks.archive === "passed",
     ),
-    unverified: unverified(plan, required, evidence, diagnostics, stale),
+    unverified: explainGaps(
+      [
+        ...left.map((item) => ({ id: item.id, required: item.required, reason: "skipped" })),
+        // A requirement left by a skip already names its ID.
+        ...unverified(plan, required, evidence, diagnostics, stale).filter(
+          (gap) => gap.required !== undefined || !left.some((item) => item.id === gap.id),
+        ),
+      ],
+      {
+        entry,
+        target,
+        options,
+        plan,
+        ...(!stale && { nodes, ran: ranPlan?.affected.tests ?? [], receipts }),
+      },
+    ),
+    ...(local &&
+      !planOnly && {
+        skipped: [...skipped].map(([test, reason]) =>
+          skip(entry, target, test, reason, options, plan?.base?.commit),
+        ),
+      }),
+    ...(chromeOnly.length && {
+      chromeOnly: chromeOnly.map((test) =>
+        skip(
+          entry,
+          "chrome",
+          test,
+          "Installed scenarios run in Chrome only.",
+          options,
+          plan?.base?.commit,
+        ),
+      ),
+    }),
     evidence: stale ? evidence.map((item) => ({ ...item, status: "stale" })) : evidence,
     diagnostics: diagnosticReport(target, diagnostics, command),
   }

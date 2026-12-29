@@ -1,7 +1,9 @@
 import type { BrowserContext, CDPSession, Frame } from "playwright"
-import { type BrowserStep, type Installation, isFixturePage } from "../testing/protocol.ts"
-import { documentFrame } from "./browser-chrome.ts"
+import { fixtureDocument } from "../testing/fixture-protocol.ts"
+import { type BrowserStep, type Installation, isFixturePage, Refused } from "../testing/protocol.ts"
+import { documentFrame, expectPageText, goBack, textProbe } from "./browser-chrome.ts"
 import type { StepObservation } from "./browser-driver.ts"
+import { pressChord } from "./chrome-controls.ts"
 import {
   changeHistory,
   decoyPage,
@@ -17,6 +19,20 @@ import { scriptObserver } from "./script-observer.ts"
 type PageStep = Exclude<Extract<BrowserStep, { op: `page.${string}` }>, { op: "page.control" }>
 type DocumentStep = Extract<PageStep, { op: "page.open" | "page.navigate" }>
 
+// An authored fixture can make same-origin requests in response to a
+// click. Other origins are blocked, including in newly opened tabs.
+const policy =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'"
+
+/** The document Chrome shows before any script runs. Other types have no known one. */
+function inertDocument(document: DocumentStep) {
+  if ("html" in document) return document.html
+  const type = document.contentType.split(";")[0]?.trim().toLowerCase()
+  if (type === "text/html") return document.body
+  if (type === "application/json" || type === "text/plain" || type?.endsWith("+json"))
+    return '<pre></pre><div class="json-formatter-container"></div>'
+}
+
 // Only this tab's main frame can reach the page's own response table.
 // Requests from subframes never fall back to the extension worker routes.
 export async function installedPage(
@@ -24,6 +40,7 @@ export async function installedPage(
   pkg: InstalledPackage,
   installation: Installation,
   online: () => boolean | undefined = () => undefined,
+  cache = false,
 ) {
   const manifest = `chrome-extension://${pkg.id}/manifest.json`
   const shared = context.pages().find((tab) => tab.url() === manifest)
@@ -57,7 +74,15 @@ export async function installedPage(
   let changes = 0
   let expected = 0
   let document: DocumentStep | undefined
+  let time: number | undefined
   let served = false
+  // Earlier documents that page.navigate replaced. Going back returns to the last one.
+  const earlier: {
+    readonly document: DocumentStep
+    readonly url: string
+    readonly history: readonly HistoryEntry[]
+    readonly time: number | undefined
+  }[] = []
   page.on("framenavigated", (frame) => {
     if (frame === page.mainFrame()) changes++
     probes.delete(frame)
@@ -73,18 +98,9 @@ export async function installedPage(
     )
       return route.abort()
     if (request.isNavigationRequest()) {
-      if (served || request.url() !== history[0]?.url) return route.abort()
+      if (served || request.url() !== history.at(-1)?.url.split("#")[0]) return route.abort()
       served = true
-      return route.fulfill({
-        body: document.html,
-        contentType: "text/html",
-        headers: {
-          // An authored fixture can make same-origin requests in response to a
-          // click. Other origins are blocked, including in newly opened tabs.
-          "content-security-policy":
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'",
-        },
-      })
+      return route.fulfill(fixtureDocument(document, policy))
     }
     const response = document.responses?.find(
       (fixture) => new URL(fixture.url).href === request.url(),
@@ -150,6 +166,7 @@ export async function installedPage(
           decoy = await decoyPage(context, step.decoy)
         }
         requests.clear()
+        if (document && url) earlier.push({ document, url, history: [...history], time })
         pristine = true
         document = step
         served = false
@@ -162,15 +179,17 @@ export async function installedPage(
         // On Back, Playwright also reports the document URL without that directive.
         url = original + (step.fragment ?? "")
         history.splice(0, history.length, { url: original, tabUrl: url })
+        time = step.time
         await using _clock =
-          step.time === undefined ? undefined : await page.addInitScript(fixtureTime, step.time)
+          time === undefined ? undefined : await page.addInitScript(fixtureTime, time)
         const response = await page.goto(url)
         if (step.fragment) {
           if ((await page.evaluate(() => location.href)) !== original)
             throw new Error("Unexpected document URL")
           await expectActive()
         }
-        if (!served || !response?.ok()) throw new Error("Fixture document unavailable")
+        if (!served || response?.status() !== fixtureDocument(step, policy).status)
+          throw new Error("Fixture document unavailable")
         return Observation.fixture
       }
       if (!url) throw new Error("Expected a fixture document")
@@ -195,7 +214,46 @@ export async function installedPage(
           return Observation.fixture
         case "page.time":
           await page.evaluate(fixtureTime, step.time)
+          time = step.time
           return Observation.fixture
+        case "page.press":
+          await pressChord(page.keyboard, step.key)
+          return Observation.playwright
+        case "page.reload": {
+          served = false
+          expected++
+          await using _clock =
+            time === undefined ? undefined : await page.addInitScript(fixtureTime, time)
+          await page.reload()
+          if (!served) throw new Error("Fixture document unavailable")
+          pristine = true
+          return Observation.playwright
+        }
+        case "page.back": {
+          const previous = earlier.at(-1)
+          if (!previous) throw new Refused("There is no earlier page to go back to.")
+          if (step.fromCache && !cache)
+            throw new Refused("Declare BrowserTest.Browser to keep Chrome's back/forward cache.")
+          earlier.pop()
+          served = false
+          expected++
+          document = previous.document
+          url = previous.url
+          time = previous.time
+          history.splice(0, history.length, ...previous.history)
+          requests.clear()
+          await using _clock =
+            time === undefined ? undefined : await page.addInitScript(fixtureTime, time)
+          const cached = await goBack(page)
+          if (cached === served) throw new Error("Fixture document unavailable")
+          // A restored document may already hold what an earlier input changed.
+          pristine = !cached
+          if (step.fromCache && !cached)
+            throw new Refused(
+              "Chrome loaded the page again instead of restoring it from its cache.",
+            )
+          return { ...Observation.playwright, cached }
+        }
         case "page.fetch": {
           const target = new URL(step.url).href
           const response = document?.responses?.find((route) => new URL(route.url).href === target)
@@ -224,6 +282,23 @@ export async function installedPage(
         else await observer.expectAction(step)
         return Observation.cdp
       }
+      async function probed(frame: Frame, key: string, check: () => Promise<void>) {
+        const documentProbes = probes.get(frame) ?? new Map<string, number>()
+        probes.set(frame, documentProbes)
+        await check()
+        if (probes.get(frame) !== documentProbes) throw new Error("Fixture frame changed")
+        const probe = documentProbes.get(key) ?? ++sequence
+        documentProbes.set(key, probe)
+        return { ...Observation.playwright, probe }
+      }
+      if (step.op === "page.expectText") {
+        const { probe, ...observed } = await probed(
+          page.mainFrame(),
+          textProbe(step.selector),
+          () => expectPageText(page, step),
+        )
+        return step.contains ? observed : { ...observed, probe }
+      }
       const frame = await documentFrame(page, step.frame)
       const target = frame.locator(`css=${step.selector}`)
       if (step.op === "page.selectText") {
@@ -234,21 +309,17 @@ export async function installedPage(
         await target.click()
         return Observation.playwright
       }
-      const documentProbes = probes.get(frame) ?? new Map<string, number>()
-      probes.set(frame, documentProbes)
-      await target.waitFor({
-        state: step.op === "page.expectAttached" ? "attached" : "detached",
-      })
-      if (probes.get(frame) !== documentProbes) throw new Error("Fixture frame changed")
-      const probe = documentProbes.get(step.selector) ?? ++sequence
-      documentProbes.set(step.selector, probe)
-      if (step.op !== "page.expectAttached") return { ...Observation.playwright, probe }
+      const observed = await probed(frame, step.selector, () =>
+        target.waitFor({ state: step.op === "page.expectAttached" ? "attached" : "detached" }),
+      )
+      if (step.op !== "page.expectAttached") return observed
       // Compare against the inert fixture, without executing its scripts.
       // A subframe selector or a Playwright-only pseudo-class has no reliable
       // baseline in this document. Its assertion can pass without earning credit.
+      const html = document && inertDocument(document)
       const changed =
         frame === page.mainFrame() &&
-        !!document &&
+        html !== undefined &&
         pristine &&
         (await page.evaluate(
           ({ html, selector }) => {
@@ -268,9 +339,9 @@ export async function installedPage(
               return false
             }
           },
-          { html: document.html, selector: step.selector },
+          { html, selector: step.selector },
         ))
-      return { ...Observation.playwright, probe, changed }
+      return { ...observed, changed }
     },
     async [Symbol.asyncDispose]() {
       try {

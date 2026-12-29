@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import type { StorageArea } from "../../chrome/storage-area.ts"
-import { type BrowserStep, matchesArea, Refused } from "../../testing/protocol.ts"
+import { type BrowserStep, chromeOnly, matchesArea, Refused } from "../../testing/protocol.ts"
 import type { Menus, ScenarioDriver, StepObservation } from "../browser-driver.ts"
 import { shortcutKeys } from "../native-display.ts"
 import * as Observation from "../observations.ts"
@@ -62,6 +62,13 @@ export async function controls(firefox: Firefox, id: string) {
     const {extensionStorageSync:store} = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorageSync.sys.mjs")
     return (${expression})
   })()`)
+  // about:addons runs in the browser's own process, so its view can be read directly.
+  const shortcuts = `[...gBrowser.tabs].filter(({ linkedBrowser: tab }) =>
+    tab.currentURI.spec === "about:addons" &&
+    tab.contentWindow?.gViewController?.currentViewId?.startsWith("addons://shortcuts/"))`
+  const selected = (page: Page) =>
+    `(ChromeUtils.importESModule("chrome://remote/content/shared/NavigableManager.sys.mjs")
+      .NavigableManager.getIdForBrowser(gBrowser.selectedBrowser) === ${JSON.stringify(page.context)})`
   // A popup can render the page target before closing itself. Wait only
   // for the same tab to regain focus. Neither focus nor input is replayed.
   async function foreground(page: Page, surface: "page" | "menu" | "popup") {
@@ -69,8 +76,7 @@ export async function controls(firefox: Firefox, id: string) {
       const focused = surface !== "page" || (await page.focused())
       if (surface !== "page") await page.verify()
       const ready = await ui(`(()=>{
-        const { NavigableManager } = ChromeUtils.importESModule("chrome://remote/content/shared/NavigableManager.sys.mjs")
-        if (NavigableManager.getIdForBrowser(gBrowser.selectedBrowser) !== ${JSON.stringify(page.context)})
+        if (!${selected(page)})
           throw new Error("Firefox fixture is not in the foreground")
         if (Services.focus.activeWindow !== window) return false
         const allowed = ${surface === "popup" ? "panel" : surface === "menu" ? "menu" : "null"}
@@ -131,14 +137,19 @@ export async function controls(firefox: Firefox, id: string) {
       await observe("Firefox action popup", hasPopup)
       popupPage = page
     },
-    // As in Chrome, closing succeeds after the popup has closed itself.
+    // As in Chrome, closing succeeds after the popup has closed itself. Firefox also
+    // keeps a popup open behind a tab that its click opened, such as shortcut settings.
     async closePopup() {
       if (!popupPage) throw new Error("No Firefox action popup")
       if (await hasPopup()) {
-        await requirePopup()
+        if ((await ui(selected(popupPage))) === true) await requirePopup()
         await dismissPopup(false)
       }
       popupPage = undefined
+    },
+    shortcutsOpen: async () => (await ui(`${shortcuts}.length > 0`)) === true,
+    async closeShortcuts() {
+      await ui(`${shortcuts}.forEach((tab) => gBrowser.removeTab(tab))`)
     },
     async popup(expression: string) {
       await requirePopup()
@@ -162,11 +173,20 @@ export async function controls(firefox: Firefox, id: string) {
       await requirePopup()
       // Let WebDriver click the exact live element. On X11 Firefox grabs the
       // pointer for panels, so a screen click can dismiss an open popup.
-      await ui(`(()=>{
+      const acknowledged = await ui(`(()=>{
         const {session}=ChromeUtils.importESModule("chrome://remote/content/components/RemoteAgent.sys.mjs").RemoteAgent.webDriverBiDi
         const actor=popup.browsingContext.currentWindowGlobal.getActor("MarionetteCommands")
-        return actor.clickElement(${JSON.stringify(target)},session.capabilities)
+        return actor.clickElement(${JSON.stringify(target)},session.capabilities).then(
+          () => true,
+          (error) => {
+            if (error.name !== "AbortError") throw error
+            return false
+          },
+        )
       })()`)
+      // A popup that closes in its own click handler never acknowledges the click.
+      if (acknowledged !== true)
+        await observe("Firefox popup close", async () => !(await hasPopup()))
     },
     async clearStorage() {
       await storage(`(async()=>{
@@ -296,22 +316,50 @@ export async function scenario(
   firefox: Firefox,
   id: string,
   menus: Menus,
+  uses: readonly string[] = [],
 ): Promise<ScenarioDriver> {
   const ui = await controls(firefox, id)
+  await ui.closeShortcuts()
   await ui.clearStorage()
   await ui.display.clear()
   let page: Page | undefined
+  // What a later check compares with: the state just before the latest input, or
+  // before the first popup that opened without one.
+  let entered = false
+  let stored: Record<StorageArea, Awaited<ReturnType<typeof ui.readArea>>> | undefined
+  let clipboard: string | undefined
+  let settingsOpen: boolean | undefined
+  async function mark(input: boolean) {
+    if (entered && !input) return
+    entered = input
+    clipboard = undefined
+    if (uses.includes("storage"))
+      stored = { local: await ui.readArea("local"), sync: await ui.readArea("sync") }
+    if (input && uses.includes("clipboard")) clipboard = await ui.display.clipboard()
+  }
+  async function expectClipboard(
+    step: Extract<BrowserStep, { op: "clipboard.expectText" }>,
+  ): Promise<StepObservation> {
+    let actual = ""
+    await observe(step.op, async () => {
+      actual = await ui.display.clipboard()
+      return step.contains ? actual.includes(step.text) : actual === step.text
+    })
+    return { ...Observation.x11, ...(clipboard !== undefined && { changed: actual !== clipboard }) }
+  }
   return {
     async [Symbol.asyncDispose]() {
       try {
         await ui.dismissMenu()
         await ui.dismissPopup()
+        await ui.closeShortcuts()
       } finally {
         await page?.[Symbol.asyncDispose]()
       }
     },
     async step(step): Promise<StepObservation> {
       if (step.op.startsWith("newTab.")) throw new Refused("New tab pages require Chrome.")
+      if (chromeOnly(step)) throw new Refused("This operation requires Chrome.")
       switch (step.op) {
         case "storage.seed":
           await ui.seedStorage(step.area ?? "local", step.values)
@@ -320,11 +368,14 @@ export async function scenario(
         case "storage.expectFields":
         case "storage.expectAll":
         case "storage.expectAbsent":
-        case "storage.expectRaw":
-          await observe(step.op, async () =>
-            matchesArea(step, await ui.readArea(step.area ?? "local")),
-          )
-          return Observation.bidi
+        case "storage.expectRaw": {
+          const area = step.area ?? "local"
+          await observe(step.op, async () => matchesArea(step, await ui.readArea(area)))
+          return {
+            ...Observation.bidi,
+            ...(stored && { changed: !matchesArea(step, stored[area]) }),
+          }
+        }
       }
       if (step.op === "page.open") {
         if (page) throw new Error("Fixture already open")
@@ -367,13 +418,25 @@ export async function scenario(
           await ui.running()
           return Observation.bidi
         case "popup.open":
+          await mark(false)
           await ui.openPopup(page)
           return Observation.x11
         case "popup.close":
           await ui.closePopup()
           return Observation.bidi
+        case "popup.expectShortcutSettings":
+          if (settingsOpen === undefined)
+            throw new Refused("Name the popup command that opens the shortcut settings.")
+          if (settingsOpen) throw new Error("The shortcut settings were already open")
+          await observe(step.op, ui.shortcutsOpen)
+          return { ...Observation.bidi, changed: true }
         case "popup.click":
         case "popup.expectText": {
+          // Tasks that are already due run before Firefox tears a popup down.
+          if (step.op === "popup.click" && step.close)
+            throw new Refused(
+              "Firefox cannot close a popup in the task of its click. Call popup.close() as the next step.",
+            )
           const expression = `(${popupTarget})(${JSON.stringify(step)})`
           let result: unknown
           await observe(step.op, async () => {
@@ -381,16 +444,14 @@ export async function scenario(
             return !!result
           })
           if (step.op === "popup.click") {
+            await mark(true)
+            if (step.command !== undefined) settingsOpen = await ui.shortcutsOpen()
             await ui.clickPopup(result)
           }
           return Observation.webdriver
         }
         case "clipboard.expectText":
-          await observe(step.op, async () => {
-            const actual = await ui.display.clipboard()
-            return step.contains ? actual.includes(step.text) : actual === step.text
-          })
-          return Observation.x11
+          return await expectClipboard(step)
         default:
           throw new Error("Unsupported operation on Firefox")
       }

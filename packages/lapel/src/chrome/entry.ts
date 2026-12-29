@@ -14,7 +14,7 @@ export interface WorkerProps<D extends Definitions = Definitions> {
   readonly hosts?: Readonly<Record<string, string>>
 }
 
-function grants<K extends string>(
+export function grants<K extends string>(
   values: Readonly<Record<string, string>> | undefined,
   valid: (name: unknown) => name is K,
   expected: string,

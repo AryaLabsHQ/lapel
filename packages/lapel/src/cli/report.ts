@@ -11,7 +11,7 @@ const isReport = Schema.is(Schema.Struct({ ok: Schema.Boolean }))
 
 // Settle on the reply. A project timer can otherwise keep the finished worker alive.
 export async function compileReport(
-  command: "build" | "zip",
+  command: "build" | "zip" | "size",
   entry: string,
   target: TargetName,
   outdir: string,

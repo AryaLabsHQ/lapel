@@ -5,13 +5,23 @@ import type { Method, methods } from "../chrome/worker-actions.ts"
 import type { ScriptRegistration } from "../registration.ts"
 import type { Resource } from "../resource.ts"
 import {
-  commandId,
+  type ClosingClick,
+  journey,
   MissingCoverage,
-  type PanelCommand,
+  operationId,
+  type PageOperation,
   pageControls,
   popupControls,
+  tabControls,
 } from "./controls.ts"
-import { clockApi, corruptApi, documentFixtures, faultApi, fixtureApi } from "./fixture-session.ts"
+import {
+  clockApi,
+  corruptApi,
+  documentFixtures,
+  faultApi,
+  fixtureApi,
+  type RefuseWrites,
+} from "./fixture-session.ts"
 import {
   type BrowserService,
   BrowserStep,
@@ -34,6 +44,8 @@ export const Popup = "popup" as const
 /** Drive the extension's Chrome new tab page. */
 export const NewTab = "newTab" as const
 export const Background = "background" as const
+/** Quit and reopen Chrome. The scenario gets a profile of its own. */
+export const Browser = "browser" as const
 export const Extension = "extension" as const
 /** Inject storage and reply faults into the installed worker. */
 export const Faults = "fault" as const
@@ -67,7 +79,8 @@ type Frame = { readonly frame?: string }
 type Match = { readonly contains?: boolean }
 type Area = { readonly area?: StorageArea }
 type Step = BrowserStep["op"]
-type Request<Op extends Step> = Omit<Extract<BrowserStep, { op: Op }>, "op">
+type Payload<S> = S extends unknown ? Omit<S, "op"> : never
+type Request<Op extends Step> = Payload<Extract<BrowserStep, { op: Op }>>
 type FieldRequest = { readonly op: "storage.expectFields"; readonly fields: object } & Omit<
   Request<"storage.expectFields">,
   "fields"
@@ -88,6 +101,12 @@ const decodeStep = Schema.decodeUnknownEffect(BrowserStep, strict)
 const decodeScenario = Schema.decodeUnknownOption(BrowserScenario, strict)
 const invalid = (operation: Step, detail?: Refusal) =>
   new ScenarioError({ operation, reason: "InvalidStep", ...(detail && { detail }) })
+const namedCommand = (step: BrowserStep) =>
+  "command" in step && step.op !== "keyboard.press"
+    ? step.command
+    : "control" in step && "command" in step.control
+      ? step.control.command
+      : undefined
 const inArea = ({ area }: Area) => (area && area !== "local" ? { area } : {})
 
 const unavailable = "This operation is not available at this point of the scenario."
@@ -143,6 +162,12 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
   let nextToken = 0
   const tabs = new Set<number>()
   let nextTab = 0
+  // Earlier documents stay behind the current one, so going back restores their handle.
+  let pages: { readonly handle: symbol; readonly moved: boolean }[] = []
+  let opened = 0
+  let named = false
+  // The popup closed itself in the click that asked for it.
+  let closed = false
 
   function refusal(step: BrowserStep): Refusal | undefined {
     const when = (ok: boolean, why: Refusal = unavailable) => (ok ? undefined : why)
@@ -214,6 +239,15 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       case "page.control":
         if (!document) return "Open a fixture page with page.open first."
         return when(!popup, "Close the popup first.")
+      case "page.reload":
+      case "page.press":
+      case "page.expectText":
+        if (!document) return "Open a fixture page with page.open first."
+        return when(!popup || step.op === "page.expectText", "Close the popup first.")
+      case "page.back":
+        if (popup) return "Close the popup first."
+        if (pages.length < 2) return "There is no earlier page to go back to."
+        return when(!pages.at(-1)?.moved)
       case "popup.open":
         if (!installation) return
         if (!document) return "Open a fixture page with page.open first."
@@ -248,7 +282,29 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       case "newTab.expectAbsent":
       case "newTab.reload":
       case "newTab.close":
+      case "newTab.control":
+      case "newTab.dialog":
+      case "newTab.media":
+      case "newTab.leave":
+      case "newTab.fillRecovery":
         return when(tabs.has(step.token), "This new tab is not open.")
+      case "newTab.fault":
+        if (!tabs.has(step.token)) return "This new tab is not open."
+        return when(phase !== "previous")
+      case "popup.fault":
+        if (!popup) return "Open the popup first."
+        if (preview) return "End the popup preview first."
+        return when(phase !== "previous")
+      case "popup.expectShortcutSettings":
+        if (!popup) return "Open the popup first."
+        return when(named, "Name the popup command that opens the shortcut settings.")
+      case "browser.restart":
+      case "browser.restore":
+        if (installation) return "An installed scenario cannot restart its browser."
+        return when(
+          step.op === "browser.restart" || (tabs.size > 0 && step.tokens.length === tabs.size),
+          "Open a new tab before restoring the session.",
+        )
       default:
         return
     }
@@ -270,11 +326,8 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
         Effect.flatMap((request) => {
           const refused = refusal(request)
           if (refused) return Effect.fail(invalid(operation, refused))
-          if (
-            (request.op === "popup.control" || request.op === "page.control") &&
-            "command" in request.control &&
-            !covers?.includes(request.control.command)
-          ) {
+          const command = namedCommand(request)
+          if (command !== undefined && !covers?.includes(command)) {
             return Effect.fail(
               new ScenarioError({
                 operation,
@@ -287,10 +340,19 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
           if (
             operation === "page.navigate" ||
             operation === "page.history" ||
-            operation === "extension.upgrade"
+            operation === "page.back" ||
+            operation === "extension.upgrade" ||
+            request.op === "browser.restart" ||
+            request.op === "browser.restore"
           )
             document = undefined
-          if (operation === "popup.close" || operation === "extension.upgrade") popup = undefined
+          if (
+            operation === "popup.close" ||
+            operation === "extension.upgrade" ||
+            request.op === "browser.restart" ||
+            request.op === "browser.restore"
+          )
+            popup = undefined
           return Effect.suspend(() => execute(request, site)).pipe(
             Effect.onError((cause) =>
               Effect.sync(() => {
@@ -314,7 +376,36 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
               Effect.sync(() => {
                 if (request.op === "page.expectScript") scripts.add(request.script)
                 if (request.op === "newTab.open") tabs.add(request.token)
-                if (request.op === "newTab.close") tabs.delete(request.token)
+                if (
+                  request.op === "newTab.close" ||
+                  request.op === "newTab.leave" ||
+                  (request.op === "newTab.click" && request.close) ||
+                  (request.op === "newTab.control" &&
+                    request.control.kind === "click" &&
+                    request.control.close)
+                )
+                  tabs.delete(request.token)
+                if (request.op === "browser.restart" || request.op === "browser.restore") {
+                  tabs.clear()
+                  pages = []
+                  if (request.op === "browser.restore")
+                    for (const token of request.tokens) tabs.add(token)
+                }
+                if (operation === "extension.upgrade") pages = []
+                if (operation === "page.reload" || operation === "page.back") scripts.clear()
+                if (operation === "popup.open") {
+                  opened++
+                  named = false
+                  closed = false
+                }
+                if (request.op === "popup.click" || request.op === "popup.control") {
+                  const click = request.op === "popup.click" ? request : request.control
+                  if ("command" in click && click.command) named = true
+                  if ("close" in click && click.close) {
+                    popup = undefined
+                    closed = true
+                  }
+                }
                 if (request.op === "popup.control") {
                   if (request.control.kind === "preview") preview = true
                   if (request.control.kind === "endPreview") preview = false
@@ -378,11 +469,12 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
     )
   }
 
-  function load(op: "page.open" | "page.navigate", input: Request<"page.open">) {
-    return send({ ...input, op }).pipe(
+  function load(step: Extract<BrowserStep, { op: "page.open" | "page.navigate" }>) {
+    return send(step).pipe(
       Effect.map(() => {
         scripts.clear()
-        origin = input.url && new URL(input.url).origin
+        origin = step.url && new URL(step.url).origin
+        pages = [...pages, { handle: Symbol(), moved: false }]
         return activate()
       }),
     )
@@ -393,12 +485,17 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
   }
 
   function activate(): Active {
-    const current = Symbol()
+    const current = pages.at(-1)?.handle ?? Symbol()
     document = current
     return {
       ...documentApi(current),
       history: (input) =>
-        send({ ...input, op: "page.history" }, current).pipe(Effect.map(activate)),
+        send({ ...input, op: "page.history" }, current).pipe(
+          Effect.map(() => {
+            pages = [...pages.slice(0, -1), { handle: Symbol(), moved: true }]
+            return activate()
+          }),
+        ),
     }
   }
 
@@ -419,6 +516,25 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       click: locate("page.click"),
       expectAttached: locate("page.expectAttached"),
       expectAbsent: locate("page.expectAbsent"),
+      /** Match the first element's text once it is visible. Finds elements in open shadow roots. */
+      expectText: (selector: string, text: string, options: Match = {}) =>
+        send({ ...options, op: "page.expectText", selector, text }, current),
+      press: (key: string) => send({ op: "page.press", key }, current),
+      /** Load the page again. This handle keeps working. */
+      reload: () => send({ op: "page.reload" }, current),
+      /**
+       * Go back to the page before page.navigate. That page's handle works again.
+       * Set fromCache to fail unless Chrome restored it from its back/forward cache.
+       */
+      back: ({ fromCache }: { readonly fromCache?: boolean } = {}) =>
+        send({ op: "page.back", ...(fromCache && { fromCache }) }).pipe(
+          Effect.tap(
+            Effect.sync(() => {
+              pages = pages.slice(0, -1)
+              document = pages.at(-1)?.handle
+            }),
+          ),
+        ),
       expectScript: (script: Script) =>
         send({ op: "page.expectScript", script: script.id }, current),
       expectAction: <P, S, E>(script: Script, method: Method<P, S, E>, args: ActionArgs<P, S, E>) =>
@@ -427,12 +543,13 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
   }
 
   function tabApi(token: number) {
-    const element =
-      (op: "newTab.click" | "newTab.expectAttached" | "newTab.expectAbsent") =>
-      (selector: string) =>
-        send({ op, token, selector })
+    const element = (op: "newTab.expectAttached" | "newTab.expectAbsent") => (selector: string) =>
+      send({ op, token, selector })
     return {
-      click: element("newTab.click"),
+      ...tabControls((control) => send({ op: "newTab.control", token, control })),
+      /** Set close to have the page close itself in the task that handles this click. */
+      click: (selector: string, options: ClosingClick = {}) =>
+        send({ op: "newTab.click", token, selector, ...journey(options) }),
       fill: (selector: string, value: string) =>
         send({ op: "newTab.fill", token, selector, value }),
       expectText: (selector: string, text: string, options: Match = {}) =>
@@ -440,7 +557,19 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       expectAttached: element("newTab.expectAttached"),
       expectAbsent: element("newTab.expectAbsent"),
       reload: () => send({ op: "newTab.reload", token }),
+      /** Close at once, without waiting for the page. */
       close: () => send({ op: "newTab.close", token }),
+      /** Go to another page at once. The handle is then closed. */
+      leave: () => send({ op: "newTab.leave", token }),
+      /** Answer the next prompt or confirm. False dismisses it. */
+      answerDialog: (answer: string | false) => send({ op: "newTab.dialog", token, answer }),
+      media: (media: Request<"newTab.media">["media"]) =>
+        send({ op: "newTab.media", token, media }),
+      /** Refuse this page's storage writes, also after a reload, until recovery. */
+      refuseWrites: (options: RefuseWrites = {}) =>
+        faults.refuseWrites({ op: "newTab.fault", token }, options, () => !tabs.has(token)),
+      /** Use up the extension's real localStorage quota. */
+      fillRecovery: () => send({ op: "newTab.fillRecovery", token }),
     }
   }
 
@@ -456,8 +585,8 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       expectSameId: () => send({ op: "extension.expectSameId" }),
     },
     page: {
-      open: (input: Request<"page.open">) => load("page.open", input),
-      navigate: (input: Request<"page.navigate">) => load("page.navigate", input),
+      open: (input: Request<"page.open">) => load({ ...input, op: "page.open" }),
+      navigate: (input: Request<"page.navigate">) => load({ ...input, op: "page.navigate" }),
     },
     newTab: {
       /** Open the extension's page through chrome://newtab. Each call opens another tab. */
@@ -466,6 +595,17 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
           const token = ++nextTab
           yield* send({ op: "newTab.open", newTab: page.id, token })
           return tabApi(token)
+        }),
+    },
+    browser: {
+      /** Quit Chrome at once and open it again with the same profile. Closes every handle. */
+      restart: () => send({ op: "browser.restart" }),
+      /** Restart with the tabs that were open. Returns the new tabs in their old order. */
+      restore: (page: NewTabPage) =>
+        Effect.gen(function* () {
+          const tokens = Array.from(tabs, () => ++nextTab)
+          yield* send({ op: "browser.restore", newTab: page.id, tokens })
+          return tokens.map(tabApi)
         }),
     },
     keyboard: {
@@ -485,10 +625,30 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
         }),
       expectAction: <P, S, E>(method: Method<P, S, E>, args: ActionArgs<P, S, E>) =>
         expectAction(undefined, method, args),
-      click: (selector: string) => send({ op: "popup.click", selector }),
+      /** Set close to have the popup close itself in the task that handles this click. */
+      click: (selector: string, options: ClosingClick = {}) =>
+        send({ op: "popup.click", selector, ...journey(options) }),
       expectText: (selector: string, text: string, options: Match = {}) =>
         send({ ...options, op: "popup.expectText", selector, text }),
-      close: () => send({ op: "popup.close" }),
+      /** Refuse this popup's storage writes until recovery. */
+      refuseWrites: (options: RefuseWrites = {}) => {
+        const opening = opened
+        return faults.refuseWrites(
+          { op: "popup.fault" },
+          options,
+          () => !popup || opened !== opening,
+        )
+      },
+      /** The named click opened the browser's shortcut settings. */
+      expectShortcutSettings: () => send({ op: "popup.expectShortcutSettings" }),
+      close: () => {
+        const step = send({ op: "popup.close" })
+        return Effect.suspend(() => {
+          if (!closed) return step
+          closed = false
+          return Effect.void
+        })
+      },
     },
     background: {
       terminate: () => send({ op: "background.terminate" }),
@@ -570,7 +730,14 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       if (phase === "pending") return Effect.fail(invalid("extension.installPrevious"))
       if (phase === "previous") return Effect.fail(invalid("extension.upgrade"))
       if (phase === "upgraded") return Effect.fail(invalid("extension.expectSameId"))
-      if (faults.unconfirmed()) return Effect.fail(invalid("fault.expectInjected"))
+      const unconfirmed = faults.unconfirmed()
+      if (unconfirmed)
+        return Effect.fail(
+          invalid(
+            unconfirmed,
+            "A fault was never confirmed. After the write or reply it affects, call its expectInjected().",
+          ),
+        )
       settled = true
       return Effect.void
     },
@@ -590,16 +757,22 @@ export type NewTabDocument = Effect.Success<ReturnType<Api["newTab"]["open"]>>
 type Resolved<U extends Uses> = { readonly [K in keyof U]: Api[U[K]] }
 type ScenarioTarget =
   | {
-      readonly target: Shortcut | MenuItem | Panel | NewTabPage
+      readonly target: Shortcut | MenuItem
       readonly installation?: never
       readonly covers?: never
+    }
+  | {
+      readonly target: Panel | NewTabPage
+      readonly installation?: never
+      /** Commands, queries and subscriptions of the target page. */
+      readonly covers?: readonly PageOperation[]
     }
   | {
       readonly target: InstalledTarget
       readonly installation: Installation
       readonly covers?: readonly (
         | InstalledTarget
-        | PanelCommand
+        | PageOperation
         | Pick<Method<unknown, unknown, unknown>, "id" | "from" | "rpc">
       )[]
     }
@@ -631,7 +804,7 @@ export function scenario<const U extends Uses>(
     ...(spec.source !== undefined && { source: spec.source }),
     ...(spec.installation !== undefined && { installation: spec.installation }),
     ...(spec.covers !== undefined && {
-      covers: spec.covers.map((ref) => ("id" in ref ? ref.id : commandId(ref))).sort(),
+      covers: spec.covers.map((ref) => ("id" in ref ? ref.id : operationId(ref))).sort(),
     }),
     uses: [...new Set(bindings.map(([, service]) => service))].sort(),
     run,

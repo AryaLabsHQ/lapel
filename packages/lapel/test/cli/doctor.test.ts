@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempDisposableSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import framework from "../../package.json" with { type: "json" }
+import { environmentDigest } from "../../src/cli/offline/environment.ts"
+import { fakeDocker, fakeId } from "./fake-docker.ts"
 
 const root = resolve(import.meta.dir, "../../../..")
 const cli = join(root, "node_modules/.bin/lapel")
@@ -82,7 +84,7 @@ test("doctor finds workspace dependencies relative to the entry and only inspect
       browser: { status: "present" },
       native: { status: "missing", next: expect.stringContaining("LAPEL_FIREFOX_NATIVE") },
     },
-    capabilities: { typecheck: false, local: true, native: false, offline: false },
+    capabilities: { typecheck: false, local: true, native: false, offline: true },
   })
   expect(doctor(cwd, ["--target", "safari"])).toMatchObject({
     target: "safari",
@@ -164,5 +166,33 @@ test("doctor distinguishes skipped, inherited and invalid compiler settings", ()
   expect(doctor(cwd, ["nested/app.ts"], 1).checks.tsconfig).toMatchObject({
     status: "incompatible",
     next: expect.stringContaining("JSON syntax"),
+  })
+})
+
+test("doctor reports the engine and each environment with the command that builds it", () => {
+  using temp = mkdtempDisposableSync(join(tmpdir(), "lapel-doctor-"))
+  const cwd = temp.path
+  project(cwd)
+  const chrome = `lapel-browsers:chrome-${environmentDigest("chrome")}`
+  const docker = fakeDocker(cwd, {
+    images: [{ id: fakeId("a"), tags: [chrome], labels: {}, size: 1 }],
+  })
+  expect(doctor(cwd, []).checks).toMatchObject({
+    engine: { status: "present", required: false },
+    chromeEnvironment: { status: "present" },
+    firefoxEnvironment: {
+      status: "missing",
+      required: false,
+      next: expect.stringContaining("bun lapel browsers install --target firefox"),
+    },
+  })
+  // Diagnosis only asks. It never builds, starts or removes anything.
+  for (const line of docker.log()) expect(line).toMatch(/^(context inspect|image ls) /)
+
+  fakeDocker(cwd, { hooks: [{ on: "context inspect", fail: true }] })
+  expect(doctor(cwd, []).checks).toMatchObject({
+    engine: { status: "missing", next: expect.stringContaining("Start Docker") },
+    chromeEnvironment: { status: "unverified" },
+    firefoxEnvironment: { status: "unverified" },
   })
 })

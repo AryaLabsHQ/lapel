@@ -413,6 +413,7 @@ test("installed TypeScript signatures and examples agree with the public API", a
     } })
     const Preferences = ${example("Browser.Storage.record")}
     declare const newTabEntry: Parameters<typeof BrowserTest.newTab>[0]
+    declare const overlayEntry: Parameters<typeof BrowserTest.overlay>[0]
     declare function snapshotPage(destination: string): void
     declare function pauseReader(destination: string): void
     declare function refreshPage(url?: string): void

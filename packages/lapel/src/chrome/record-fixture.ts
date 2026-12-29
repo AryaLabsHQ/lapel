@@ -1,5 +1,5 @@
 import { Effect, Equal, Stream } from "effect"
-import { coalesce, type RawChanges } from "./storage-area.ts"
+import { coalesce, type RawChanges, type StorageLimit } from "./storage-area.ts"
 import {
   collectionCodec,
   recordCodec,
@@ -10,6 +10,7 @@ import {
   type StoragePatch,
 } from "./storage.ts"
 import type { Fixture } from "./testing.ts"
+import { FixtureError } from "./worker-fixture.ts"
 
 type Store<F extends StorageFields> = ReturnType<typeof Storage.record<F>>
 type Collection<A> = ReturnType<typeof Storage.collection<A>>
@@ -19,6 +20,8 @@ type State = Pick<Parameters<Fixture["install"]>[0], "backings">
 export interface Backing {
   readonly items: Map<string, unknown>
   readonly listeners: Set<(changes: RawChanges) => void>
+  /** Why writes are refused now, or null to accept them. Until it's set, `failWrites` decides. */
+  refusal?: StorageLimit | "Failed" | null
 }
 
 export const backing = (entries: readonly (readonly [string, unknown])[] = []): Backing => ({
@@ -55,13 +58,27 @@ export const follow = <A>(
 
 /** A rejected browser operation is typed. A defect models an unexpected host crash. */
 export const rejectWrite = <E>(
+  { refusal }: Backing,
   fault: "WriteFailed" | "Defect" | undefined,
-  failure: (reason: "WriteFailed") => E,
+  failure: (reason: "WriteFailed", limit?: StorageLimit) => E,
 ) =>
   Effect.suspend(() => {
+    if (refusal)
+      return Effect.fail(failure("WriteFailed", refusal === "Failed" ? undefined : refusal))
     if (fault === "Defect") return Effect.die(new Error("Storage host defect"))
-    return fault ? Effect.fail(failure(fault)) : Effect.void
+    return fault && refusal === undefined ? Effect.fail(failure(fault)) : Effect.void
   })
+
+/** Refuse this store's writes from now on, or accept them again with null, whatever refused them. */
+export const refuseWrites =
+  (state: State) => (store: { readonly id: string }, refusal: StorageLimit | "Failed" | null) =>
+    Effect.suspend(() => {
+      const backing = state.backings.get(store)
+      if (!backing)
+        return Effect.fail(new FixtureError({ message: `No storage fixture: ${store.id}` }))
+      backing.refusal = refusal
+      return Effect.void
+    })
 
 /** Inspect the backing state even if the simulated browser rejects reads. */
 export const readStorageRecord =
@@ -97,14 +114,14 @@ export function storageRecord<F extends StorageFields>(
         state.overrides.set(store.write, (patch: StoragePatch<F>) =>
           Effect.gen(function* () {
             const updates = yield* encode(patch)
-            yield* rejectWrite(options.failWrites, failure)
+            yield* rejectWrite(records, options.failWrites, failure)
             commit(records, Object.entries(updates))
           }),
         )
         state.overrides.set(store.remove, (keys: readonly (keyof F & string)[]) =>
           Effect.gen(function* () {
             const selected = yield* checkKeys(keys)
-            yield* rejectWrite(options.failWrites, failure)
+            yield* rejectWrite(records, options.failWrites, failure)
             commit(
               records,
               selected.map((key) => [key, undefined]),
@@ -169,13 +186,13 @@ export function storageCollection<A>(
         state.overrides.set(store.write, (key: string, value: A) =>
           Effect.gen(function* () {
             const json = yield* encode(value)
-            yield* rejectWrite(options.failWrites, failure)
+            yield* rejectWrite(entries, options.failWrites, failure)
             commit(entries, [[prefix + key, json]])
           }),
         )
         state.overrides.set(store.remove, (keys: readonly string[]) =>
           Effect.gen(function* () {
-            yield* rejectWrite(options.failWrites, failure)
+            yield* rejectWrite(entries, options.failWrites, failure)
             commit(
               entries,
               keys.map((key) => [prefix + key, undefined]),

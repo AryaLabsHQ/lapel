@@ -2,6 +2,7 @@ import { Data, type Duration, Effect, Exit, Fiber, Scope } from "effect"
 import type { Contract } from "../action.ts"
 import type { Resource } from "../resource.ts"
 import { acceptWorker, invokeWorker, route, type Sender } from "./channel.ts"
+import { validMatches } from "./matches.ts"
 import type { Fixture } from "./testing.ts"
 import { type Method, methods } from "./worker-actions.ts"
 
@@ -55,12 +56,46 @@ const runtime = {
 const popup: Sender = Object.freeze({ id, url: runtime.getURL("popup.html"), frameId: 0 })
 const newTab: Sender = Object.freeze({ id, url: runtime.getURL("newtab.html"), frameId: 0 })
 
-/** Send as the page that may call the action, and as the popup when both may. */
-const pageSender = (from: readonly Resource<unknown>[]) =>
-  from.some(({ type }) => type === "Chrome.NewTab") &&
-  !from.some(({ type }) => type === "Browser.Popup")
-    ? newTab
-    : popup
+/** An address the pattern matches. The fixture has no page of its own to report. */
+const sampleUrl = (pattern: string) =>
+  pattern === "<all_urls>"
+    ? "https://example.test/"
+    : pattern
+        .replace(/^\*:/, "https:")
+        .replace("://*/", "://example.test/")
+        .replace("://*.", "://")
+        .replaceAll("*", "")
+
+/** What Chrome reports for a content script's message: its tab, top frame and live document. */
+function contentSender([pattern]: readonly string[]): Sender | undefined {
+  if (pattern === undefined) return
+  const url = sampleUrl(pattern)
+  return {
+    id,
+    url,
+    origin: new URL(url).origin,
+    frameId: 0,
+    documentId: "fixture-document",
+    documentLifecycle: "active",
+    tab: { id: 1, url, incognito: false, windowId: 1, active: true },
+  }
+}
+
+/**
+ * Send as the extension page that may call the action, the popup when both may.
+ * An action only content scripts may call is sent as the first of them.
+ */
+function pageSender(from: readonly Resource<unknown>[]): Sender {
+  if (from.some(({ type }) => type === "Browser.Popup")) return popup
+  if (from.some(({ type }) => type === "Chrome.NewTab")) return newTab
+  const matches = from.flatMap((caller) =>
+    "matches" in caller &&
+    validMatches(caller.matches, "broadAccess" in caller ? caller.broadAccess : undefined)
+      ? caller.matches
+      : [],
+  )
+  return contentSender(matches) ?? popup
+}
 
 export function workerAction<P, S, E>(
   rpc: Contract<P, S, E>["rpc"],

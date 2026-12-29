@@ -11,10 +11,12 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
+import { type ImageIdentity, runImage } from "../../src/cli/offline/images.ts"
 import { stagePrevious, stageProject } from "../../src/cli/offline/inputs.ts"
 import { digest } from "../../src/cli/revision.ts"
 import type { TestReceipt } from "../../src/cli/tests.ts"
+import { type FakeImage, fakeDocker, fakeId } from "./fake-docker.ts"
 
 function scratch() {
   return mkdtempDisposableSync(join(realpathSync(tmpdir()), "lapel-inputs-"))
@@ -317,6 +319,7 @@ if [ -n "$LAPEL_SECRET" ]; then exit 1; fi
 echo "PRIVATE_DOCKER_DIAGNOSTIC" >&2
 case " $* " in
   *" context inspect "*) echo "${mode === "remote" ? "ssh://remote" : "unix:///tmp/local.sock"}" ;;
+  *" image ls "*) exit 0 ;;
   *" build "*) echo "sha256:${id}" ;;
   *" create "*)
     if [ "${mode}" = lost ] || [ "${mode}" = unowned ]; then
@@ -385,7 +388,12 @@ esac`,
       if (mode === "unowned") {
         expect(commands).not.toContain("rm --force")
         expect(JSON.parse(report).field).toBe("cleanup")
-      } else expect(commands).toEndWith(`rm --force ${id}`)
+      } else {
+        const after = commands.split(`rm --force ${id}`)
+        expect(after).toHaveLength(2)
+        // Only the project image's own cleanup follows the container's removal.
+        expect(after[1]).not.toMatch(/ (create|start|build|cp) /)
+      }
       expect(commands.includes("start --attach")).toBe(mode === "protocol")
       if (mode === "protocol") {
         expect(JSON.parse(report).next).toContain("--offline")
@@ -395,3 +403,259 @@ esac`,
     }
   },
 )
+
+const identity = {
+  kind: "project",
+  target: "chrome",
+  inputs: "1".repeat(64),
+  version: "161.0.1.2",
+} satisfies ImageIdentity
+
+const base: FakeImage = {
+  id: fakeId("a"),
+  tags: ["lapel-browsers:chrome-base"],
+  labels: {},
+  size: 1,
+}
+
+// A project layer built by the fake engine, held the way one offline run holds it.
+function layer(path: string) {
+  const context = join(path, "context")
+  mkdirSync(context, { recursive: true })
+  writeFileSync(join(context, "bun.lock"), "{}")
+  const file = join(path, "Dockerfile.run")
+  writeFileSync(file, "FROM base")
+  const docker = fakeDocker(path, { images: [structuredClone(base)] })
+  const left: string[] = []
+  return {
+    docker,
+    left,
+    spec: { file, context },
+    run: (signal?: AbortSignal) =>
+      runImage([join(path, "docker")], identity, { file, context }, signal, () =>
+        left.push("left"),
+      ),
+    images: () =>
+      docker
+        .state()
+        .images.map(({ id, tags }) => ({ id, tags }))
+        .filter(({ id }) => id !== base.id),
+  }
+}
+
+test("a run's image is removed by ID, also when the run fails, and a second run adds nothing", async () => {
+  using temp = scratch()
+  const { docker, left, run, images } = layer(temp.path)
+  const ids: string[] = []
+  for (const fails of [false, true]) {
+    const attempt = async () => {
+      await using image = await run()
+      ids.push(image.id)
+      expect(images()).toEqual([{ id: image.id, tags: [expect.stringMatching(/^lapel-project:/)] }])
+      if (fails) throw new Error("the job failed")
+    }
+    if (fails) await expect(attempt()).rejects.toThrow("the job failed")
+    else await attempt()
+    expect(images()).toEqual([])
+  }
+  expect(ids[0]).toBe(ids[1])
+  expect(left).toEqual([])
+  expect(docker.state().images).toEqual([base])
+  expect(docker.log().filter((line) => line.startsWith("image rm"))).toEqual([
+    `image rm --no-prune ${ids[0]}`,
+    `image rm --no-prune ${ids[0]}`,
+  ])
+})
+
+test("an interrupted build leaves no image behind", async () => {
+  using temp = scratch()
+  const { docker, run, images } = layer(temp.path)
+  // The engine finishes the image, then the client is stopped before it hears the ID.
+  docker.update((state) => state.hooks.push({ on: "build --builder", hang: true }))
+  const controller = new AbortController()
+  const timer = setInterval(() => {
+    if (images().length) controller.abort()
+  }, 20)
+  try {
+    await expect(run(controller.signal)).rejects.toThrow()
+  } finally {
+    clearInterval(timer)
+  }
+  expect(images()).toEqual([])
+})
+
+test("an image that is shared, older than the run or in use is left for prune", async () => {
+  using temp = scratch()
+  const { docker, left, run, images } = layer(temp.path)
+  let id = ""
+  {
+    await using image = await run()
+    id = image.id
+  }
+  // Another run resolved to the same ID while this one held it.
+  docker.update((state) =>
+    state.hooks.push({
+      on: "image ls --no-trunc --quiet --filter reference=lapel-project:",
+      tag: [id, "lapel-project:other-run"],
+    }),
+  )
+  {
+    await using image = await run()
+    expect(image.id).toBe(id)
+  }
+  expect(images()).toEqual([{ id, tags: ["lapel-project:other-run"] }])
+  // It now exists before the next run, which gives back only its own name.
+  {
+    await using image = await run()
+    expect(image.id).toBe(id)
+    expect(images()[0]?.tags).toHaveLength(2)
+  }
+  expect(images()).toEqual([{ id, tags: ["lapel-project:other-run"] }])
+  docker.update((state) => {
+    state.images = [structuredClone(base)]
+  })
+  {
+    await using image = await run()
+    docker.update((state) =>
+      state.containers.push({ id: "c".repeat(64), image: image.id, labels: {} }),
+    )
+  }
+  expect(images()).toEqual([{ id, tags: [expect.stringMatching(/^lapel-project:/)] }])
+  expect(left).toEqual([])
+})
+
+test("an image the run did not create is never removed, even under its only name", async () => {
+  using temp = scratch()
+  const { docker, run, images } = layer(temp.path)
+  let id = ""
+  {
+    await using image = await run()
+    id = image.id
+  }
+  docker.update((state) => {
+    state.images.push({
+      id,
+      tags: [],
+      labels: { "lapel.browsers": "project" },
+      size: 1,
+    })
+  })
+  {
+    await using image = await run()
+    expect(image.id).toBe(id)
+  }
+  expect(images()).toHaveLength(1)
+})
+
+test("a failed cleanup is reported without hiding the run's result", async () => {
+  using temp = scratch()
+  const { docker, left, run, images } = layer(temp.path)
+  docker.update((state) => state.hooks.push({ on: "image rm", fail: true }))
+  async function job() {
+    await using image = await run()
+    return `ran ${image.id}`
+  }
+  await expect(job()).resolves.toStartWith("ran sha256:")
+  expect(left).toEqual(["left"])
+  expect(images()).toHaveLength(1)
+})
+
+test("a signal to a repository script still removes its image before it exits", async () => {
+  using temp = scratch()
+  const { docker, spec, images } = layer(temp.path)
+  const source = join(import.meta.dir, "../../src/cli/offline/images.ts")
+  const script = `
+    import {interruptible, runImage} from ${JSON.stringify(source)}
+    await interruptible(async (signal) => {
+      await using image = await runImage(
+        [${JSON.stringify(join(temp.path, "docker"))}],
+        ${JSON.stringify({ ...identity, kind: "harness" })},
+        ${JSON.stringify(spec)},
+        signal,
+      )
+      console.log("built")
+      // Stands in for a running container: a signal listener alone does not keep Bun alive.
+      const alive = setInterval(() => {}, 1000)
+      await new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error()), {once: true}))
+        .finally(() => clearInterval(alive))
+    })
+  `
+  const child = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "ignore" })
+  for await (const chunk of child.stdout) {
+    if (new TextDecoder().decode(chunk).includes("built")) break
+  }
+  expect(images()).toHaveLength(1)
+  child.kill("SIGINT")
+  await child.exited
+  expect(child.signalCode).toBe("SIGINT")
+  expect(images()).toEqual([])
+  expect(docker.log().at(-1)).toStartWith("image rm --no-prune sha256:")
+})
+
+test.each(["chrome", "firefox"] as const)(
+  "an offline %s job stays isolated and leaves only the environment behind",
+  (target) => {
+    using temp = scratch()
+    const { entry, root } = project(temp.path)
+    writeFileSync(join(root, "patches/dep.patch"), "patch")
+    const docker = fakeDocker(temp.path)
+    const cli = join(import.meta.dir, "../../src/cli/offline.ts")
+    const script = `
+      import {runOffline} from ${JSON.stringify(cli)}
+      try {
+        await runOffline(${JSON.stringify(entry)},{},{},{target:${JSON.stringify(target)},tests:[]},{affected:{tests:[]}},"invalid")
+      } catch (error) { console.log(JSON.stringify(error.fields)) }
+    `
+    const images: string[][] = []
+    for (let run = 0; run < 2; run++) {
+      const result = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { PATH: temp.path },
+      })
+      expect(result.exitCode, result.stderr.toString()).toBe(0)
+      // The fake container answers nonsense, so the job itself fails.
+      expect(JSON.parse(result.stdout.toString())).toMatchObject({
+        code: "VerifyRunnerProtocol",
+        target,
+      })
+      images.push(docker.state().images.map((image) => image.id))
+    }
+    expect(images[1]).toEqual(images[0] ?? [])
+    expect(docker.state().images.map((image) => image.tags)).toEqual([
+      [expect.stringMatching(new RegExp(`^lapel-browsers:${target}-[a-f0-9]{64}$`))],
+    ])
+    expect(docker.state().containers).toEqual([])
+    const creates = docker.log().filter((line) => line.startsWith("create "))
+    expect(creates).toHaveLength(2)
+    for (const line of creates) {
+      expect(line).toContain("--network none --cap-drop ALL --security-opt no-new-privileges")
+      expect(line).toContain(" timeout --kill-after=3s 165s ")
+      expect(line.includes("LAPEL_FIREFOX_NATIVE=1")).toBe(target === "firefox")
+    }
+    expect(docker.log().filter((line) => line.startsWith("build "))).toHaveLength(3)
+  },
+)
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  test(`${signal} during an offline job removes its container and project image`, async () => {
+    using temp = scratch()
+    const docker = fakeDocker(temp.path, { hooks: [{ on: "start --attach", hang: true }] })
+    const root = resolve(import.meta.dir, "../../../..")
+    const cli = join(root, "node_modules/.bin/lapel")
+    const run = Bun.spawn([process.execPath, cli, "verify", "--offline", "--clean", "--json"], {
+      cwd: join(root, "examples/markdown-it"),
+      env: { ...process.env, PATH: `${temp.path}:${process.env.PATH}` },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    while (!docker.log().some((line) => line.startsWith("start "))) {
+      expect(run.exitCode).toBeNull()
+      await Bun.sleep(50)
+    }
+    run.kill(signal)
+    await run.exited
+    expect(docker.state().containers).toEqual([])
+    expect(docker.state().images.map((image) => image.tags)).toEqual([
+      [expect.stringMatching(/^lapel-browsers:chrome-[a-f0-9]{64}$/)],
+    ])
+  }, 120_000)
+}

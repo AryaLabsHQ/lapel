@@ -6,6 +6,7 @@ import { matrix, toolchain } from "./verify-inputs.ts"
 import {
   diagnosticReport,
   evidenceSummary,
+  explainGaps,
   rerun,
   selectionInfo,
   unverified,
@@ -53,8 +54,11 @@ export async function verifyAll(
   if (!diagnostics.length)
     for (const target of targets) {
       options.signal?.throwIfAborted()
+      // ZIPs, screenshots and baselines belong to installed scenarios, which are Chrome only.
+      const chromeOnly = typeof options.runner === "object" && target !== "chrome"
       const result = await verify(entry, {
         ...options,
+        ...(chromeOnly && { runner: {} }),
         target,
         ...(tools && { inputs: { ...first, toolchain: tools } }),
       })
@@ -81,15 +85,18 @@ export async function verifyAll(
       phase: "verify",
       message:
         "Sources, declared targets, runner inputs or the Git base changed during verification.",
-      next: options.runner
-        ? "Repeat the same command with --runner on a stable revision."
-        : "Run lapel verify --all on a stable revision.",
+      next:
+        typeof options.runner === "string"
+          ? "Repeat the same command with --runner on a stable revision."
+          : options.runner || options.local
+            ? "Repeat the same command on a stable revision."
+            : "Run lapel verify --all on a stable revision.",
     })
   const status = stale
     ? "stale"
     : diagnostics.length
       ? "blocked"
-      : ((["failed", "incomplete", "blocked"] as const).find((status) =>
+      : ((["failed", "incomplete", "blocked", "partial"] as const).find((status) =>
           results.some((result) => result.status === status),
         ) ?? (options.plan ? "planned" : "passed"))
   const command = rerun(entry, "all", options, commit)
@@ -102,6 +109,7 @@ export async function verifyAll(
       results.length === targets.length &&
       results.every((result) => result.ok),
     status,
+    ...(options.strict && { strict: options.strict }),
     revision,
     targets,
     stale,
@@ -116,7 +124,12 @@ export async function verifyAll(
             scenarios: result.checks.scenarios === "not-run" ? "not-run" : "stale",
           },
           evidenceSummary: evidenceSummary(result.plan, [], false),
-          unverified: unverified(result.plan, result.required, [], [], true),
+          unverified: explainGaps(unverified(result.plan, result.required, [], [], true), {
+            entry,
+            target: result.target,
+            options,
+            plan: result.plan,
+          }),
           receipts: result.receipts.map((receipt) => ({
             ...receipt,
             stale: true,

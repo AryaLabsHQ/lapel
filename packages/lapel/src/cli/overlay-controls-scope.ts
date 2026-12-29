@@ -9,6 +9,17 @@ type Session = Pick<CDPSession, "send">
 // A fixture page uses {} for light DOM or { host } for the selected overlay.
 export type PageScope = { readonly host?: string | undefined }
 
+// These roles take no name from their content, so a new tab matches the text instead.
+const announced: ReadonlySet<string> = new Set(["alert", "status", "log"])
+
+/** How to search a document with no selected overlay. */
+export interface DocumentSearch {
+  /** Match an announcement by its text when it has no name. */
+  readonly announcements?: boolean
+  /** Take the first element a selector matches instead of requiring one. */
+  readonly first?: boolean
+}
+
 function authorRoot(type?: string) {
   return type === "open" || type === "closed"
 }
@@ -57,30 +68,50 @@ export async function findOverlayHost(session: Session, host: string) {
   return (await overlay(session, root.nodeId, host)).node.backendNodeId
 }
 
-export async function findControl(session: Session, locator: Locator, page?: PageScope) {
+async function textOf(session: Session, backendNodeId: number): Promise<unknown> {
+  const { object } = await session.send("DOM.resolveNode", { backendNodeId })
+  if (!object.objectId) throw new Error("Missing control object")
+  const { result } = await session.send("Runtime.callFunctionOn", {
+    objectId: object.objectId,
+    functionDeclaration: "function () { return this.textContent?.trim() }",
+    returnByValue: true,
+  })
+  return result.value
+}
+
+export async function findControl(
+  session: Session,
+  locator: Locator,
+  page?: PageScope,
+  { announcements, first }: DocumentSearch = {},
+) {
   const { root } = await session.send("DOM.getDocument", { depth: 0 })
   const host = page?.host
   const scope = host === undefined ? root : (await overlay(session, root.nodeId, host)).shadow
 
   if ("selector" in locator) {
-    const nodeId = await select(session, scope.nodeId, locator.selector)
+    const { selector } = locator
+    const nodeId = first
+      ? (await session.send("DOM.querySelector", { nodeId: scope.nodeId, selector })).nodeId
+      : await select(session, scope.nodeId, selector)
     if (!nodeId) return undefined
     return (await session.send("DOM.describeNode", { nodeId, depth: 0 })).node.backendNodeId
   }
 
   // A closed root need not have an accessibility node. Query the document
   // and intersect by browser node identity, without a page-side root handle.
+  const byText = announcements && announced.has(locator.role)
   const { nodes } = await session.send("Accessibility.queryAXTree", {
     nodeId: root.nodeId,
     role: locator.role,
-    ...(locator.contains ? {} : { accessibleName: locator.name }),
+    ...(locator.contains || byText ? {} : { accessibleName: locator.name }),
   })
   const { ids } = await controlTree(session, scope.backendNodeId, !page || host !== undefined)
   const matches = []
   for (const node of nodes) {
     const id = node.backendDOMNodeId
-    const name: unknown = node.name?.value
     if (node.ignored || !id || !ids.has(id) || node.role?.value !== locator.role) continue
+    const name: unknown = node.name?.value || (byText ? await textOf(session, id) : undefined)
     if (
       typeof name === "string" &&
       (locator.contains ? name.includes(locator.name) : name === locator.name)

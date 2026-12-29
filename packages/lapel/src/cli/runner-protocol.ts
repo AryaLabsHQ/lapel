@@ -4,7 +4,9 @@ import { BrowserOperation } from "../testing/protocol.ts"
 import { needsNative, toolbarUnavailable } from "./browser-driver.ts"
 import { validFailures } from "./failure.ts"
 import { installationResources, missingOutcome, validInstallation } from "./installed-proof.ts"
+import { probeValidator } from "./journey.ts"
 import { expected, validObservation } from "./observations.ts"
+import { extensionPages, isExpectation, validInput } from "./page-journey.ts"
 import { appliesTo, TargetName, type TestRef } from "./protocol.ts"
 import { TestReceipt } from "./tests.ts"
 import { Revision } from "./trace-protocol.ts"
@@ -134,6 +136,15 @@ function validScenario(scenario: Scenario, test: TestRef, browser: Browser, reso
     (status === "passed" || !test.uses.includes(refusal.operation.split(".")[0] ?? ""))
   )
     return false
+  if (
+    scenario.session !== undefined &&
+    (status !== "failed" ||
+      !!test.installation ||
+      !(failedStep === "session"
+        ? !steps.length
+        : failedStep === "browser.restart" || failedStep === "browser.restore"))
+  )
+    return false
   if (scenario.code !== undefined) {
     if (!test.installation || steps.length || failedStep !== "session") return false
     if (scenario.code === "LAPEL_PREVIOUS_ZIP" && !test.installation.previous) return false
@@ -157,8 +168,21 @@ function validScenario(scenario: Scenario, test: TestRef, browser: Browser, reso
   let triggered = false
   let asserted = false
   let opened = false
+  let refused = 0
+  let confirmed = 0
+  const pages = extensionPages()
+  const tabs = new Set<number>()
+  const validProbe = probeValidator()
   for (const step of steps) {
-    const { op, resource } = step
+    const { op, resource, tab, fault } = step
+    if (!validProbe(step)) return false
+    if (fault === "refuse") refused++
+    if (fault === "expect" && ++confirmed > refused) return false
+    if (fault === "recover" && !refused) return false
+    if (op === "newTab.open") {
+      if (tab === undefined || tabs.has(tab)) return false
+      tabs.add(tab)
+    } else if (op.startsWith("newTab.") && op !== "newTab.close" && !pages.of(step)) return false
     // The fixture opens once, before anything acts on it. New tabs and storage need none.
     if (op === "page.open") {
       if (opened) return false
@@ -178,17 +202,34 @@ function validScenario(scenario: Scenario, test: TestRef, browser: Browser, reso
       else if (op === "keyboard.press" || op === "menu.choose") return false
     } else if (op === "storage.expect" || op === "storage.expectFields") {
       if (!resource || resources.get(resource)?.type !== "Browser.Storage") return false
-    } else if (resource !== undefined) return false
-    if (triggered && op.includes(".expect")) asserted = true
+    } else if (op === "browser.restart" || op === "browser.restore") {
+      // Chrome is new again, so the fixture has to be opened once more.
+      opened = false
+      if (op === "browser.restore" && resources.get(resource ?? "")?.type !== "Chrome.NewTab")
+        return false
+    } else if (resource !== undefined && !validInput(resources, test, pages.of(step), step))
+      return false
+    pages.after(step)
+    if (triggered && isExpectation(step)) asserted = true
   }
-  if (Schema.is(BrowserOperation)(failedStep) && !expected(browser.target, failedStep, false))
+  // A refused operation never reached the browser, so any browser can report it.
+  if (
+    Schema.is(BrowserOperation)(failedStep) &&
+    !expected(browser.target, failedStep, false) &&
+    scenario.refusal?.operation !== failedStep
+  )
     return false
   if (status === "blocked")
     return (
       Schema.is(BrowserOperation)(failedStep) && test.uses.includes(failedStep.split(".")[0] ?? "")
     )
   if (status === "failed") return isFailure(failedStep)
-  return status === "passed" && failedStep === undefined && asserted
+  return (
+    status === "passed" &&
+    failedStep === undefined &&
+    asserted &&
+    (!refused || refused === confirmed)
+  )
 }
 
 function validGroup(

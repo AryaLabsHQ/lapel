@@ -1,19 +1,22 @@
 import { Equal, Schema } from "effect"
 import { validId } from "../resource.ts"
-import { ActionId, Control, PageControl } from "./controls.ts"
-import { faultSteps } from "./fault-protocol.ts"
+import { ActionId, Chord, closing, Control, PageControl, TabControl } from "./controls.ts"
+import { faultSteps, pageFault, validPageFault } from "./fault-protocol.ts"
 import {
+  fixtureBodyFields,
   fixturePageFields,
   fixtureResponse,
   fixtureSteps,
   fixtureUrl,
   isPlainPage,
+  Media,
 } from "./fixture-protocol.ts"
 
 export { ControlKind } from "./controls.ts"
 
 export const BrowserService = Schema.Literals([
   "background",
+  "browser",
   "clipboard",
   "clock",
   "extension",
@@ -54,20 +57,24 @@ const Index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const area = { area: Schema.optionalKey(Schema.Literal("sync")) }
 const tab = { token: Token }
 const element = { ...tab, selector: Text }
+const journey = { command: Schema.optionalKey(ActionId) }
 const rpc = { action: ActionId, payload: Schema.Json }
 // Forbid the other field even when a decoder strips unknown properties.
 const success = { ...rpc, success: Schema.Json, error: Schema.optionalKey(Schema.Never) }
 const failure = { ...rpc, error: Schema.Json, success: Schema.optionalKey(Schema.Never) }
-const Page = Schema.Struct({
-  html: Text,
+const page = {
   url: Schema.optionalKey(Schema.String),
   ...fixturePageFields,
   responses: Schema.optionalKey(Schema.Array(fixtureResponse)),
-})
+}
+const HtmlPage = Schema.Struct({ html: Text, ...page })
+const BodyPage = Schema.Struct({ ...fixtureBodyFields, ...page })
 
-function validRoutes(input: typeof Page.Type) {
+function validRoutes(input: typeof HtmlPage.Type | typeof BodyPage.Type) {
   if (input.url === undefined) return input.responses === undefined && isPlainPage(input)
   const document = fixtureUrl(input.url)
+  // The url already says which scheme an installed page uses.
+  if ("secure" in input && input.secure !== (document?.protocol === "https:")) return false
   if (!document || (input.decoy && new URL(input.decoy.url).href === document.href)) return false
   const seen = new Set([document.href])
   for (const response of input.responses ?? []) {
@@ -90,12 +97,26 @@ const steps = [
   Schema.Struct({ op: Schema.Literal("extension.installPrevious") }),
   Schema.Struct({ op: Schema.Literal("extension.upgrade") }),
   Schema.Struct({ op: Schema.Literal("extension.expectSameId") }),
-  Schema.Struct({ op: Schema.Literal("page.open"), ...Page.fields }).check(
+  Schema.Struct({ op: Schema.Literal("page.open"), ...HtmlPage.fields }).check(
     Schema.makeFilter(validRoutes),
   ),
-  Schema.Struct({ op: Schema.Literal("page.navigate"), ...Page.fields }).check(
+  Schema.Struct({ op: Schema.Literal("page.open"), ...BodyPage.fields }).check(
+    Schema.makeFilter(validRoutes),
+  ),
+  Schema.Struct({ op: Schema.Literal("page.navigate"), ...HtmlPage.fields }).check(
     Schema.makeFilter((input) => !input.decoy && validRoutes(input)),
   ),
+  Schema.Struct({ op: Schema.Literal("page.navigate"), ...BodyPage.fields }).check(
+    Schema.makeFilter((input) => !input.decoy && validRoutes(input)),
+  ),
+  Schema.Struct({ op: Schema.Literal("page.reload") }),
+  // Chrome may load the earlier page again. The flag requires a restored one.
+  Schema.Struct({
+    op: Schema.Literal("page.back"),
+    fromCache: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({ op: Schema.Literal("page.press"), key: Chord }),
+  Schema.Struct({ op: Schema.Literal("page.expectText"), selector: Text, ...match }),
   Schema.Struct({ op: Schema.Literal("popup.control"), control: Control }),
   Schema.Struct({
     op: Schema.Literal("page.control"),
@@ -123,17 +144,40 @@ const steps = [
   Schema.Struct({ op: Schema.Literal("popup.open"), popup: Id }),
   Schema.Struct({ op: Schema.Literal("popup.expectAction"), ...success }),
   Schema.Struct({ op: Schema.Literal("popup.expectAction"), ...failure }),
-  Schema.Struct({ op: Schema.Literal("popup.click"), selector: Text }),
+  Schema.Struct({ op: Schema.Literal("popup.click"), selector: Text, ...journey, ...closing }),
   Schema.Struct({ op: Schema.Literal("popup.expectText"), selector: Text, ...match }),
+  Schema.Struct({ op: Schema.Literal("popup.fault"), ...pageFault }).check(
+    Schema.makeFilter(validPageFault),
+  ),
+  Schema.Struct({ op: Schema.Literal("popup.expectShortcutSettings") }),
   Schema.Struct({ op: Schema.Literal("popup.close") }),
   Schema.Struct({ op: Schema.Literal("newTab.open"), newTab: Id, ...tab }),
-  Schema.Struct({ op: Schema.Literal("newTab.click"), ...element }),
+  Schema.Struct({ op: Schema.Literal("newTab.click"), ...element, ...journey, ...closing }),
   Schema.Struct({ op: Schema.Literal("newTab.fill"), ...element, value: Schema.String }),
   Schema.Struct({ op: Schema.Literal("newTab.expectText"), ...element, ...match }),
   Schema.Struct({ op: Schema.Literal("newTab.expectAttached"), ...element }),
   Schema.Struct({ op: Schema.Literal("newTab.expectAbsent"), ...element }),
   Schema.Struct({ op: Schema.Literal("newTab.reload"), ...tab }),
   Schema.Struct({ op: Schema.Literal("newTab.close"), ...tab }),
+  Schema.Struct({ op: Schema.Literal("newTab.control"), ...tab, control: TabControl }),
+  Schema.Struct({
+    op: Schema.Literal("newTab.dialog"),
+    ...tab,
+    answer: Schema.Union([Schema.String, Schema.Literal(false)]),
+  }),
+  Schema.Struct({ op: Schema.Literal("newTab.media"), ...tab, media: Media }),
+  Schema.Struct({ op: Schema.Literal("newTab.leave"), ...tab }),
+  Schema.Struct({ op: Schema.Literal("newTab.fillRecovery"), ...tab }),
+  Schema.Struct({ op: Schema.Literal("newTab.fault"), ...tab, ...pageFault }).check(
+    Schema.makeFilter(validPageFault),
+  ),
+  Schema.Struct({ op: Schema.Literal("browser.restart") }),
+  // One token for each new tab that was open, in the order they were opened.
+  Schema.Struct({
+    op: Schema.Literal("browser.restore"),
+    newTab: Id,
+    tokens: Schema.Array(Token).check(Schema.isUnique()),
+  }),
   Schema.Struct({ op: Schema.Literal("background.terminate") }),
   Schema.Struct({ op: Schema.Literal("background.expectRunning") }),
   Schema.Struct({ op: Schema.Literal("clipboard.expectText"), ...match }),
@@ -193,6 +237,27 @@ export const BrowserOperation = Schema.Literals([
 ])
 export type BrowserOperation = typeof BrowserOperation.Type
 
+type ChromeOnly = Extract<
+  BrowserStep,
+  | { op: "page.reload" | "page.back" | "page.press" | "page.expectText" | "popup.fault" }
+  | { op: `browser.${string}` }
+  | { body: string }
+>
+const chromeOperations: ReadonlySet<BrowserOperation> = new Set<ChromeOnly["op"]>([
+  "page.reload",
+  "page.back",
+  "page.press",
+  "page.expectText",
+  "popup.fault",
+  "browser.restart",
+  "browser.restore",
+])
+
+/** Operations no other browser's driver performs. New tab pages have their own refusal. */
+export function chromeOnly(step: BrowserStep): step is ChromeOnly {
+  return chromeOperations.has(step.op) || "body" in step
+}
+
 /** Why an operation was refused. Only these strings cross a process boundary. */
 export const Refusal = Schema.Literals([
   "This operation is not available at this point of the scenario.",
@@ -211,6 +276,16 @@ export const Refusal = Schema.Literals([
   "The extension has no popup with this id.",
   "The extension has no new tab page with this id.",
   "New tab pages require Chrome.",
+  "This operation requires Chrome.",
+  "Open a new tab before restoring the session.",
+  "An installed scenario cannot restart its browser.",
+  "Firefox cannot close a popup in the task of its click. Call popup.close() as the next step.",
+  "Declare BrowserTest.Browser to keep Chrome's back/forward cache.",
+  "Chrome loaded the page again instead of restoring it from its cache.",
+  "There is no earlier page to go back to.",
+  "No dialog used the earlier answer.",
+  "A fault was never confirmed. After the write or reply it affects, call its expectInjected().",
+  "Name the popup command that opens the shortcut settings.",
   "Main-world scripts have no trace hooks, so page.expectScript cannot observe them.",
 ])
 export type Refusal = typeof Refusal.Type

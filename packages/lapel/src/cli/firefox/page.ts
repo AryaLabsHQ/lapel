@@ -16,7 +16,10 @@ export async function observe(label: string, check: () => Promise<boolean>) {
   throw new Error(`Firefox timed out waiting for ${label}`)
 }
 
-type PageStep = Extract<BrowserStep, { selector: string; op: `page.${string}` | "menu.choose" }>
+type PageStep = Exclude<
+  Extract<BrowserStep, { selector: string; op: `page.${string}` | "menu.choose" }>,
+  { op: "page.expectText" }
+>
 
 // Runs only in the disposable fixture. Resolve frame selectors against the
 // current document, including after navigation, and refuse ambiguous targets.

@@ -3,7 +3,7 @@ import type { View } from "effect/ui"
 import { Bindings, type Resolved, resolve, type Uses } from "../binding.ts"
 import { ContentLifetime } from "../browser/startup.ts"
 import { validId } from "../resource.ts"
-import { HostImplementation, ShadowRenderer, type Startup } from "./host.ts"
+import { OverlayFixtures, OverlayImplementation, ShadowRenderer, type Startup } from "./host.ts"
 import {
   CommandGrants,
   commandTable,
@@ -93,7 +93,7 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
     validate(id, mount)
     const table = commandTable(id, owner, commands)
     const startId = `${id}/start`
-    return new HostImplementation(
+    return new OverlayImplementation(
       owner,
       [
         ...(start ? [{ id: startId, kind: "start" as const, ...start }] : []),
@@ -104,6 +104,7 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
           const renderer = yield* Effect.serviceOption(ShadowRenderer)
           if (renderer._tag === "None") throw new Error("Missing overlay renderer")
           const lifetime = yield* Effect.serviceOption(ContentLifetime)
+          const fixtures = yield* OverlayFixtures
           const access = {
             mode: "live" as const,
             host: "content" as const,
@@ -112,6 +113,7 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
               entries.find((entry) => entry.kind === "start" && entry.id === startId)?.bindings,
             ),
             ...(lifetime._tag === "Some" && { content: lifetime.value }),
+            ...(fixtures && { overrides: fixtures.overrides }),
           }
           const grants = new Map(
             entries
@@ -146,6 +148,7 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
       Effect.gen(function* () {
         const api = yield* resolve(uses, "content").pipe(Effect.provideService(Bindings, access))
         const close = () => access.content?.close()
+        const fixtures = yield* OverlayFixtures
         const start = Effect.gen(function* () {
           const props = yield* prepare(api)
           if (props === null) return close()
@@ -165,8 +168,10 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
         }).pipe(
           Effect.catchCause((cause) => {
             if (Cause.hasInterruptsOnly(cause)) return Effect.void
+            const failure = `Overlay ${id} could not start: ${describeCause(cause)}`
+            fixtures?.failed(failure)
             close()
-            return Effect.logError(`Overlay ${id} could not start: ${describeCause(cause)}`)
+            return Effect.logError(failure)
           }),
         )
         // Registration ends on this turn. Preparation can wait for storage or the page.
@@ -220,7 +225,7 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
     const U extends Uses<"content">,
   >(
     options: PreparedInput<PanelInput<Id, "content", M, R, Name, Model, Events, V, L, P>, U, P>,
-  ): HostImplementation
+  ): OverlayImplementation<Model, NoInfer<M["Type"]>, Events, P>
   function implement<
     M extends Schema.Top,
     R,
@@ -232,7 +237,7 @@ export function Overlay<const Id extends string>(id: Id, props: AutomaticContent
     const U extends Uses<"content">,
   >(
     options: ShadowInput<PanelInput<Id, "content", M, R, Name, Model, Events, V, L>, U>,
-  ): HostImplementation
+  ): OverlayImplementation<Model, NoInfer<M["Type"]>, Events, Record<never, never>>
   function implement(options: object) {
     // The overloads above already matched the input to one of these shapes.
     return "prepare" in options

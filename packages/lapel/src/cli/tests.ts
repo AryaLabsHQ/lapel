@@ -15,10 +15,13 @@ import {
   CaseResult,
   caseFailures,
   type FailureDetail,
+  SessionFailed,
+  SessionProblem,
 } from "./failure.ts"
 import { installationResources, missingOutcome, validInstallation } from "./installed-proof.ts"
 import { controlObserver } from "./journey.ts"
 import { Observation, validObservation } from "./observations.ts"
+import { extensionPages, isExpectation, validInput } from "./page-journey.ts"
 import { Diagnostic, InstallationFailure, matchesId, TestRef } from "./protocol.ts"
 import type { Catalog } from "./report.ts"
 import { safariFixture } from "./safari/fixture.ts"
@@ -35,6 +38,8 @@ const ScenarioResult = Schema.Struct({
   /** Why the scenario asked for something its browser or registration does not allow. */
   refusal: Schema.optionalKey(Refusing),
   code: Schema.optionalKey(InstallationFailure),
+  /** Why the browser was not ready for the scenario, or did not come back after a restart. */
+  session: Schema.optionalKey(SessionProblem),
   previousSha256: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
   steps: Schema.Array(Observation),
 })
@@ -239,6 +244,7 @@ function observed(
   session: BrowserSession,
   installed: boolean,
   control: ReturnType<typeof controlObserver>,
+  covers: boolean,
 ): typeof Observation.Type {
   const { op } = step
   const { mode, mechanism } = result
@@ -250,10 +256,29 @@ function observed(
     ...((step.op === "page.expectAction" || step.op === "popup.expectAction") && {
       reply: "error" in step ? ("failure" as const) : ("success" as const),
     }),
-    ...((step.op === "popup.control" || step.op === "page.control") && control(step)),
+    ...((step.op === "popup.control" ||
+      step.op === "page.control" ||
+      step.op === "newTab.control") &&
+      control(step)),
+    ...("token" in step && step.op.startsWith("newTab.") && { tab: step.token }),
+    ...((step.op === "popup.fault" || step.op === "newTab.fault") && { fault: step.action }),
+    ...((step.op === "popup.click" || step.op === "newTab.click") &&
+      step.command !== undefined && { resource: step.command }),
     ...(result.mode === "browser" && result.visual && { visual: result.visual }),
     ...(result.mode === "browser" && result.probe !== undefined && { probe: result.probe }),
-    ...(result.mode === "browser" && result.changed !== undefined && { changed: result.changed }),
+    // Only a scenario that covers commands needs to compare what its own page shows.
+    ...(covers &&
+      (step.op === "popup.expectText" ||
+        step.op === "newTab.expectText" ||
+        step.op === "newTab.expectAttached" ||
+        step.op === "newTab.expectAbsent") &&
+      control.read(step)),
+    ...(step.op === "page.expectText" &&
+      result.mode === "browser" &&
+      control.read(step, result.probe)),
+    ...(result.mode === "browser" && result.cached !== undefined && { cached: result.cached }),
+    ...(result.mode !== "fixture" && result.changed !== undefined && { changed: result.changed }),
+    ...(result.mode !== "native" && result.closed && { closed: result.closed }),
   }
   if (!validObservation(session, evidence, installed))
     throw new Error("Unexpected driver observation")
@@ -273,6 +298,7 @@ function observed(
     case "popup.open":
       return { ...evidence, resource: step.popup }
     case "newTab.open":
+    case "browser.restore":
       return { ...evidence, resource: step.newTab }
     default:
       return evidence
@@ -302,8 +328,11 @@ async function runScenario(
     previousSha256?: string
     failure?: FailureDetail
     refusal?: typeof Refusing.Type
+    session?: SessionProblem
   } = {}
   const control = controlObserver()
+  const pages = extensionPages()
+  const resources = selection.nodes && installationResources(selection.nodes)
   // Without a resource catalog the browser itself reports a missing page.
   const absent = (id: string, type: string) =>
     selection.nodes?.every((node) => node.id !== id || node.type !== type)
@@ -324,6 +353,22 @@ async function runScenario(
       (step.url !== undefined || step.responses !== undefined)
     )
       return "Only an installed scenario can set a fixture url or responses."
+    if (
+      step.op === "popup.click" ||
+      step.op === "newTab.click" ||
+      step.op === "popup.control" ||
+      step.op === "newTab.control"
+    ) {
+      const named = "control" in step ? step.control : step
+      if (!resources || !("command" in named) || named.command === undefined) return
+      const at = {
+        op: step.op,
+        resource: named.command,
+        ...("token" in step && { tab: step.token }),
+      }
+      if (!validInput(resources, ref, pages.of(at), at))
+        return "This operation is not available at this point of the scenario."
+    }
   }
   const timeout = () =>
     Math.min(installed ? 90_000 : 30_000, Math.floor((deadline ?? Infinity) - performance.now()))
@@ -363,8 +408,16 @@ async function runScenario(
               blocked = true
               return false
             }
-            const observation = observed(step, result, session, installed, control)
+            const observation = observed(
+              step,
+              result,
+              session,
+              installed,
+              control,
+              !installed && !!ref.covers?.length,
+            )
             steps.push(observation)
+            pages.after(observation)
             if (observation.visual?.matched === false) {
               // Retain the verified pixel counts without granting proof to a failed step.
               detail.failure = {
@@ -380,6 +433,7 @@ async function runScenario(
           } catch (error) {
             if (error instanceof Refused)
               detail.refusal = { operation: step.op, reason: error.reason }
+            if (error instanceof SessionFailed) detail.session = error.problem
             detail.failure = browserFailure(step, error, steps.length + 1)
             return false
           }
@@ -401,9 +455,8 @@ async function runScenario(
       return { name, status: "failed", steps, failedStep: failedStep ?? "effect", ...detail }
     if (installed) {
       const scenario = { name, status: "passed", steps, ...detail } as const
-      const resources = installationResources(selection.nodes ?? [])
-      if (selection.nodes && validInstallation(scenario, ref, resources)) return scenario
-      const missing = selection.nodes && missingOutcome(scenario, ref, resources)
+      if (resources && validInstallation(scenario, ref, resources)) return scenario
+      const missing = resources && missingOutcome(scenario, ref, resources)
       return {
         ...scenario,
         status: "failed",
@@ -419,12 +472,18 @@ async function runScenario(
           step.op === "popup.open" ||
           step.op === "newTab.open"),
     )
-    const asserted = steps.some((step, i) => i > trigger && step.op.includes(".expect"))
+    const asserted = steps.some((step, i) => i > trigger && isExpectation(step))
     if (trigger === -1 || !asserted)
       return { name, status: "failed", steps, failedStep: trigger === -1 ? "trigger" : "assertion" }
     return { name, status: "passed", steps }
   } catch (error) {
     if (error instanceof BrowserFailure && error.detail.browserError) detail.failure = error.detail
+    if (error instanceof SessionFailed) detail.session = error.problem
+    // Only closing the browser shows that an answer was never needed.
+    if (error instanceof Refused) {
+      failedStep = "newTab.dialog"
+      detail.refusal = { operation: "newTab.dialog", reason: error.reason }
+    }
     if (error instanceof Diagnostic) {
       const { code } = error.fields
       // Discovery already succeeded. A child that exited or timed out during

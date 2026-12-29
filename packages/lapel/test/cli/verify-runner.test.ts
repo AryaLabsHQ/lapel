@@ -287,7 +287,13 @@ test("changing the workspace lockfile invalidates proof even without source drif
     blocked: 0,
   })
   expect(report.results[0].unverified).toEqual([
-    { id: "mark-page", reason: "stale", required: "keyboard.press" },
+    {
+      id: "mark-page",
+      reason: "stale",
+      required: "keyboard.press",
+      next: "Repeat this group on a stable revision.",
+      rerun: 'bun lapel verify --target chrome --clean --runner "${LAPEL_RUNNER:?}" --json',
+    },
   ])
   expect(p.jobs()).toHaveLength(1)
   expect(p.jobs()[0].job.toolchain.lockfileSha256).toBe(Bun.SHA256.hash("{}", "hex"))

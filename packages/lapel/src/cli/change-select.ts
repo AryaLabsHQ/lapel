@@ -118,7 +118,7 @@ function coverage(
       (node.type === "Browser.ContextMenu" && !uses("menu"))
     )
       unverifiedTriggers.push(node.id)
-    if (node.type !== "Browser.PopupCommand") continue
+    if (node.type !== "Browser.PopupCommand" || node.role === "service") continue
     if (!registered.has(node.id)) missingBrowser.push(node.id)
     const prior = before?.nodes.find((old) => old.id === node.id)
     // An edit to a shared panel file alone cannot identify the edited button.
@@ -132,7 +132,8 @@ function coverage(
     if (changed && (direct || (before && !isDeepStrictEqual(prior, node))))
       directPopupCommands.push(node.id)
   }
-  const { unverifiedEntries, unverifiedActions, unverifiedCommands } = changes.coverage
+  const { unverifiedEntries, unverifiedActions, unverifiedCommands, unverifiedAutomatic } =
+    changes.coverage
   return {
     unverifiedTriggers,
     missingBrowser,
@@ -140,6 +141,7 @@ function coverage(
     ...(unverifiedEntries && { unverifiedEntries }),
     ...(unverifiedActions && { unverifiedActions }),
     ...(unverifiedCommands && { unverifiedCommands }),
+    ...(unverifiedAutomatic && { unverifiedAutomatic }),
   }
 }
 
@@ -211,7 +213,15 @@ function planForGraph(entry: string, after: GraphSnapshot, base: GitBase | null)
   }
 }
 
-export type VerificationPlan = ReturnType<typeof selectChanges>
+type Changes = ReturnType<typeof selectChanges>
+export type VerificationPlan = Omit<Changes, "coverage"> & {
+  readonly coverage: Changes["coverage"] & {
+    /** Pages verify --strict asks to survive an immediate departure. */
+    readonly unverifiedPersistence?: readonly string[]
+    /** Pages verify --strict asks to have a storage write refused. */
+    readonly unverifiedRefusal?: readonly string[]
+  }
+}
 
 export function changePlan(
   entry: string,

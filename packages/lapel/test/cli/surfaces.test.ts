@@ -367,7 +367,7 @@ test("build and zip --json print one object and nothing else", () => {
   expect(zipped).toEqual({
     ...built,
     command: "zip",
-    path: `${outdir}-${digest(bytes).slice(0, 12)}.zip`,
+    path: `${outdir}-1.2-${digest(bytes).slice(0, 12)}.zip`,
     bytes: statSync(zipped.path).size,
     sha256: digest(bytes),
   })

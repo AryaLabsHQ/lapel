@@ -26,6 +26,8 @@ type CommandSpec<
   readonly uses: U
   readonly args?: A
   readonly mode?: Command.Mode
+  /** The page runs this by itself, without input. Verification then expects a result before any input. */
+  readonly automatic?: boolean
   readonly invalidates?: readonly MutationTarget[]
   readonly afterRefetch?: Duration.Input
   readonly run: (
@@ -39,6 +41,8 @@ type SubscriptionSpec<H extends Host, U extends Binding.Uses<H>, Message> = {
   readonly stream: (api: Binding.Resolved<U, H>) => Stream.Stream<Message>
 }
 
+type MountServices<H extends Host> = Readonly<Record<string, Binding.MountHandle<H>>>
+
 // Effect UI tracks each service as a distinct requirement of the component.
 declare const identity: unique symbol
 type Service<Key extends string> = { readonly [identity]: Key }
@@ -48,7 +52,9 @@ interface Definition<H extends Host> {
   readonly uses: Binding.Uses<H>
   readonly run?: object
   readonly query?: object
+  readonly automatic?: true
   readonly subscription?: true
+  readonly service?: true
   readonly invalidates?: readonly string[]
 }
 
@@ -107,7 +113,8 @@ type Services<
   A extends Record<string, unknown>,
   Q,
   S extends string = never,
-> = Commands<Id, M, Service<`${Id}/${K | S}`> | Q, H> & {
+  B extends MountServices<H> = Empty,
+> = Commands<Id, M, Service<`${Id}/${K | S | (keyof B & string)}`> | Q, H> & {
   readonly [Name in K]: Command.Service<
     Service<`${Id}/${Name}`>,
     `${Id}/${Name}`,
@@ -117,6 +124,11 @@ type Services<
   >
 } & {
   readonly [Name in S]: Subscription.Subscription<M["Type"], Service<`${Id}/${Name}`>>
+} & {
+  readonly [Name in keyof B & string]: Context.Service<
+    Service<`${Id}/${Name}`>,
+    Binding.Resolved<B, H>[Name]
+  >
 }
 
 export class PanelImplementation<C, R, H extends Host = "popup"> implements Wiring<R, H> {
@@ -184,6 +196,7 @@ export function panelMethods<const Id extends string, H extends Host>(
     const A extends Record<string, unknown> = Empty,
     const Q extends readonly (H extends "content" ? never : PanelQuery<Id>)[] = readonly [],
     const S extends Record<string, Uses> = Empty,
+    const B extends MountServices<H> = Empty,
   >(
     message: M,
     // Infer uses and args separately so each handler sees its own decoded inputs.
@@ -199,14 +212,17 @@ export function panelMethods<const Id extends string, H extends Host>(
       readonly subscriptions?: {
         readonly [K in keyof S]: SubscriptionSpec<H, S[K], NoInfer<M["Type"]>>
       }
+      /** Bindings a mount can yield from the table, such as a document's editor. */
+      readonly services?: B
     },
-  ): Services<H, Id, M, keyof U & string, A, Q[number]["Identifier"], keyof S & string>
+  ): Services<H, Id, M, keyof U & string, A, Q[number]["Identifier"], keyof S & string, B>
   function commands<
     M extends Schema.Top,
     const U extends Record<string, Uses>,
     const A extends Record<string, unknown>,
     const Q extends readonly PanelQuery<Id>[],
     const S extends Record<string, Uses>,
+    const B extends MountServices<H>,
   >(
     message: M,
     table: {
@@ -216,6 +232,7 @@ export function panelMethods<const Id extends string, H extends Host>(
       readonly onDefect?: (name: (keyof U | keyof S) & string) => M["Type"]
       readonly queries?: Q
       readonly subscriptions?: { readonly [K in keyof S]: SubscriptionSpec<H, S[K], M["Type"]> }
+      readonly services?: B
     } = {},
   ) {
     type Name = (keyof U | keyof S) & string
@@ -253,7 +270,12 @@ export function panelMethods<const Id extends string, H extends Host>(
         definitions.some((item) => item.id === setup.id)
       )
         throw new Error(`Duplicate panel service: ${setup.id}`)
-      definitions.push({ id: setup.id, uses: setup.uses, query })
+      definitions.push({
+        id: setup.id,
+        uses: setup.uses,
+        query,
+        ...(setup.automatic && { automatic: true }),
+      })
       queryLayers.push(setup.layer)
     }
     const services = Object.keys(table).map((name) => {
@@ -292,6 +314,7 @@ export function panelMethods<const Id extends string, H extends Host>(
         id: key,
         uses: spec.uses,
         run: spec.run,
+        ...(spec.automatic && { automatic: true }),
         ...(targets.length && { invalidates: targets.map((target) => target[querySetup].id) }),
       })
       const build = granted(key, spec.uses).pipe(
@@ -334,9 +357,26 @@ export function panelMethods<const Id extends string, H extends Host>(
       )
       return [name, Subscription.make(key, Stream.unwrap(service))] as const
     })
+    const mounts = Object.entries(options.services ?? {}).map(([name, binding]) => {
+      if (!validId(name) || binding?.[Binding.mountable] !== true)
+        throw new Error(`Invalid mount service: ${id}/${name}`)
+      const key = `${id}/${name}` as const
+      if (definitions.some((item) => item.id === key))
+        throw new Error(`Duplicate panel service: ${key}`)
+      const uses = { [name]: binding }
+      definitions.push({ id: key, uses, service: true })
+      const service = Context.Service<Service<typeof key>, unknown>(key)
+      layers.push(
+        Layer.effect(
+          service,
+          Effect.map(granted(key, uses), (api) => api[name]),
+        ),
+      )
+      return [name, service] as const
+    })
     const layer = Layer.mergeAll(Layer.empty, ...layers, ...queryLayers)
     // The loop created one service per key. Object.fromEntries loses that correspondence.
-    return Object.assign(Object.fromEntries([...services, ...subscriptions]), {
+    return Object.assign(Object.fromEntries([...services, ...subscriptions, ...mounts]), {
       [wiring]: { id, owner, message, definitions, layer },
     }) as unknown as Services<
       H,
@@ -345,7 +385,8 @@ export function panelMethods<const Id extends string, H extends Host>(
       keyof U & string,
       A,
       Q[number]["Identifier"],
-      keyof S & string
+      keyof S & string,
+      B
     >
   }
 

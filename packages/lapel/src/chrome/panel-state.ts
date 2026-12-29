@@ -62,6 +62,7 @@ export function command<
   action: PopupAction<P, S, E>,
   options: Mapping<NoInfer<P>, NoInfer<S>, NoInfer<E>, Ok, Err, A> & {
     readonly mode?: Command.Mode
+    readonly automatic?: boolean
   },
 ) {
   const { args, input } = payload(action)
@@ -69,6 +70,7 @@ export function command<
     uses: { action },
     args: options.args ?? args,
     ...(options.mode !== undefined && { mode: options.mode }),
+    ...(options.automatic !== undefined && { automatic: options.automatic }),
     run: (
       { action: invoke }: Binding.Resolved<{ action: typeof action }, "popup">,
       fields: Command.ArgsOf<Fields<P>>,
@@ -95,6 +97,7 @@ export function mutation<
 >(
   action: Method<P, S, E>,
   options: Mapping<NoInfer<P>, NoInfer<S>, NoInfer<E>, Ok, Err, A> & {
+    readonly automatic?: boolean
     readonly invalidates: readonly MutationTarget[]
     readonly afterRefetch?: Duration.Input
   },
@@ -115,6 +118,7 @@ export interface PanelQuery<Id extends string> {
     readonly owner: object
     readonly id: `${Id}/${string}`
     readonly uses: Binding.Uses<"popup" | "newtab" | "content">
+    readonly automatic: boolean
     readonly layer: Layer.Layer<never, never, Binding.Bindings>
   }
 }
@@ -203,75 +207,100 @@ function localPoll<A extends object, S, E>(
     })
 }
 
+declare global {
+  /** Set once any page declares a query. The build reads it after loading the entries. */
+  var __LAPEL_QUERIES_DECLARED__: true | undefined
+  /** Defined by the build when nothing declared a query, which drops the query runtime. */
+  var __LAPEL_NO_QUERIES__: boolean | undefined
+}
+
+const leftOut = () => {
+  throw new Error("Declare queries while the page's modules load, so the build includes them")
+}
+
 export function queries<const Id extends string>(
   id: Id,
   owner: object,
   host: "popup" | "newtab" = "popup",
 ) {
-  /** Bind a read-only worker action to an Effect UI query service. */
-  return function query<
-    const Name extends string,
-    P extends Input,
-    S,
-    E,
-    const Secret extends boolean = false,
-  >(
-    name: Name,
-    action: Method<P, S, E>,
-    options: {
-      readonly poll?: Poll<NoInfer<S>>
-      readonly redact?: Secret
-      readonly staleTime?: Duration.Input
-    } = {},
-  ) {
-    if (!validId(name)) throw new Error(`Invalid query: ${id}/${name}`)
-    const key = `${id}/${name}` as const
-    const { args, input } = payload(action)
-    const uses = { action }
-    const { successSchema, errorSchema } = action.rpc
-    const { redact, poll, staleTime } = options
-    type Value = Secret extends true ? Redacted.Redacted<S> : S
-    const success = (redact ? Schema.Redacted(successSchema) : successSchema) as Schema.Codec<
-      Value,
-      unknown
-    >
-    const error = Schema.Union([
-      errorSchema,
-      Schema.instanceOf(TransportError),
-      Schema.instanceOf(ActionDefect),
-    ])
-    const next =
-      poll &&
-      interval<S, Value>(
-        poll,
-        (value) => (redact ? Redacted.value(value as Redacted.Redacted<S>) : value) as S,
-      )
-    const local = poll?.offline === "pause" ? undefined : next
-    const service = Query.Service<QueryService<typeof key>>()(key, {
-      args,
-      success,
-      error,
-      staleTime: staleTime ?? 0,
-      refetchInterval: local ? undefined : next,
-      refetchOnConnectivity: !local,
-      refetchOnVisibility: !local,
-    })
-    const layer = service.toLayer(
-      Effect.gen(function* () {
-        const { action: invoke } = yield* Binding.resolve(uses, host)
-        const read = (fields: typeof args.Type) =>
-          invoke(input(fields)).pipe(
-            Effect.map((value) => (redact ? Redacted.make(value) : value) as Value),
+  // Only a constant branch lets Bun drop the runtime's imports. The stand-in never changes the type.
+  return globalThis.__LAPEL_NO_QUERIES__
+    ? (leftOut as never) /** Bind a read-only worker action to an Effect UI query service. */
+    : function query<
+        const Name extends string,
+        P extends Input,
+        S,
+        E,
+        const Secret extends boolean = false,
+      >(
+        name: Name,
+        action: Method<P, S, E>,
+        options: {
+          readonly poll?: Poll<NoInfer<S>>
+          readonly redact?: Secret
+          readonly staleTime?: Duration.Input
+          /** The page reads this by itself, without input. */
+          readonly automatic?: boolean
+        } = {},
+      ) {
+        globalThis.__LAPEL_QUERIES_DECLARED__ = true
+        if (!validId(name)) throw new Error(`Invalid query: ${id}/${name}`)
+        const key = `${id}/${name}` as const
+        const { args, input } = payload(action)
+        const uses = { action }
+        const { successSchema, errorSchema } = action.rpc
+        const { redact, poll, staleTime } = options
+        type Value = Secret extends true ? Redacted.Redacted<S> : S
+        const success = (redact ? Schema.Redacted(successSchema) : successSchema) as Schema.Codec<
+          Value,
+          unknown
+        >
+        const error = Schema.Union([
+          errorSchema,
+          Schema.instanceOf(TransportError),
+          Schema.instanceOf(ActionDefect),
+        ])
+        const next =
+          poll &&
+          interval<S, Value>(
+            poll,
+            (value) => (redact ? Redacted.value(value as Redacted.Redacted<S>) : value) as S,
           )
-        return local ? localPoll(yield* Effect.scope, read, local, service.invalidate) : read
-      }),
-    )
-    const refresh = Command.make(`${key}/refresh`, { mode: "switch" }, () => service.invalidate())
-    return Object.assign(service, {
-      // An identity patch pauses a watched value and drops pre-write fetches
-      // until the mutation settles, without predicting the worker's new value.
-      [querySetup]: { id: key, owner, uses, layer, hold: service.patchAll((value) => value) },
-      refresh: () => Command.asNoop(refresh.make()),
-    })
-  }
+        const local = poll?.offline === "pause" ? undefined : next
+        const service = Query.Service<QueryService<typeof key>>()(key, {
+          args,
+          success,
+          error,
+          staleTime: staleTime ?? 0,
+          refetchInterval: local ? undefined : next,
+          refetchOnConnectivity: !local,
+          refetchOnVisibility: !local,
+        })
+        const layer = service.toLayer(
+          Effect.gen(function* () {
+            const { action: invoke } = yield* Binding.resolve(uses, host)
+            const read = (fields: typeof args.Type) =>
+              invoke(input(fields)).pipe(
+                Effect.map((value) => (redact ? Redacted.make(value) : value) as Value),
+              )
+            return local ? localPoll(yield* Effect.scope, read, local, service.invalidate) : read
+          }),
+        )
+        const refresh = Command.make(`${key}/refresh`, { mode: "switch" }, () =>
+          service.invalidate(),
+        )
+        return Object.assign(service, {
+          // An identity patch pauses a watched value and drops pre-write fetches
+          // until the mutation settles, without predicting the worker's new value.
+          [querySetup]: {
+            id: key,
+            owner,
+            uses,
+            automatic: options.automatic === true,
+            layer,
+            hold: service.patchAll((value) => value),
+          },
+          refresh: () => Command.asNoop(refresh.make()),
+        })
+      }
 }

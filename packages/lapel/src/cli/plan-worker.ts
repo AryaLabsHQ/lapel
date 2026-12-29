@@ -45,6 +45,7 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
         "Declare the permission required by this event on its worker and supply a reason.",
       LAPEL_WORKER_CONTRACT:
         "Declare one Chrome worker with valid permissions and default-export its implementation.",
+      LAPEL_PERMISSIONS_CONTRACT: "Declare Chrome permissions, each with a nonempty reason.",
       LAPEL_CONTENT_CONTRACT:
         "Declare an automatic Chrome content script with valid matches and timing and default-export its implementation.",
       LAPEL_POPUP_CONTRACT: "Default-export the implementation of the declared popup.",
@@ -69,6 +70,7 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_ACTION_CALLER: "Chrome.Worker",
       LAPEL_WORKER_PERMISSION: "Chrome.Worker",
       LAPEL_WORKER_CONTRACT: "Chrome.Worker",
+      LAPEL_PERMISSIONS_CONTRACT: "Chrome.Permissions",
       LAPEL_CONTENT_CONTRACT: "Chrome.ContentScript",
       LAPEL_POPUP_CONTRACT: "Browser.Popup",
       LAPEL_NEW_TAB_CONTRACT: "Chrome.NewTab",

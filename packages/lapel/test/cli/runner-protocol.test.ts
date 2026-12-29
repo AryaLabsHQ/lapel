@@ -325,3 +325,38 @@ test("native popup observations differ from fixture input, and missing Firefox d
   expect(() => fixture({ ...passed, clipboard: "system" }, true)).toThrow(invalid)
   expect(() => fixture({ ...passed, clipboardAttempts: null }, true)).toThrow(invalid)
 })
+
+test("a session problem explains only a failed start or restart", () => {
+  const session = "Chrome did not enable the extension."
+  const owned = { ...shortcut, id: "Panel", uses: ["page", "popup", "browser"] }
+  const restart = { op: "browser.restart", mode: "browser", mechanism: "cdp" }
+  const check = (fields: object) =>
+    decode(
+      {
+        ...reply,
+        receipts: [
+          {
+            ...success,
+            id: owned.id,
+            passed: 0,
+            failed: 1,
+            failedCases: [1],
+            scenarios: [{ name: owned.name, status: "failed", steps: [], session, ...fields }],
+          },
+        ],
+      },
+      job,
+      [owned],
+    ).status
+  expect(check({ failedStep: "session" })).toBe("executed")
+  expect(check({ failedStep: "browser.restart", steps: [page] })).toBe("executed")
+  for (const fields of [
+    { failedStep: "session", steps: [page] },
+    { failedStep: "effect" },
+    { failedStep: "popup.open", steps: [page] },
+    { failedStep: "browser.restart", status: "blocked" },
+    { failedStep: "session", session: "/Users/private/dist" },
+    { status: "passed", steps: [page, restart] },
+  ])
+    expect(() => check(fields)).toThrow(invalid)
+})

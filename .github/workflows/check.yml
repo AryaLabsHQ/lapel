@@ -53,6 +53,9 @@ jobs:
       - run: bun run test:dev
         env:
           LAPEL_TEST_NO_SANDBOX: "1"
+      - run: bun run test:lifecycle
+        env:
+          LAPEL_TEST_NO_SANDBOX: "1"
   firefox:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest

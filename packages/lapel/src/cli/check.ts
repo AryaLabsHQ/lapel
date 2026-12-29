@@ -28,6 +28,7 @@ const Node = Schema.Struct({
       world: Schema.optionalKey(Schema.Literal("main")),
     }),
   ),
+  role: Schema.optionalKey(Schema.Literals(["automatic", "subscription", "service"])),
   mount: Schema.optionalKey(Schema.Literal(true)),
   hostPermissions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   uses: Schema.Array(Schema.String),
@@ -39,7 +40,16 @@ export const Inspection = Schema.Struct({
   target: TargetName,
   revision: Schema.String,
   nodes: Schema.Array(
-    Schema.Struct({ ...Node.fields, uses: Schema.Array(Schema.Struct({ id: Schema.String })) }),
+    Schema.Struct({
+      ...Node.fields,
+      uses: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          host: Schema.optionalKey(Schema.String),
+          transport: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
   ),
   permissions: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   tests: Schema.Array(TestRef),
@@ -119,14 +129,13 @@ function changedRegistrations(before: readonly TestRef[], after: readonly TestRe
   return changed
 }
 
-// A registration selects a test. Only a successful installed case can supply
-// evidence of the named input and its outcome on the current build.
+// A registration selects a test. Only a successful case can supply evidence
+// of the named input and its outcome on the current build.
 export function registeredCommands(tests: readonly TestRef[]) {
   return new Set(
     tests.flatMap((test) => {
       if (test.layer === "chrome" || test.layer === "toolbar") return [test.id]
-      if (test.layer === "browser" && test.installation) return test.covers ?? []
-      return []
+      return test.layer === "browser" ? (test.covers ?? []) : []
     }),
   )
 }
@@ -263,12 +272,20 @@ export function impact(
     .filter((node) => node.automatic?.world === "main")
     .map(({ id }) => id)
     .sort()
-  // No scenario can cover a new tab command, so listing one would leave a permanent gap.
-  const unverifiedCommands = affected
+  // Only verify --strict asks for the commands of a new tab or a Firefox popup.
+  const operations = affected.filter(
+    (node) =>
+      after.target === "chrome" &&
+      (node.type === "Browser.PopupCommand" || node.type === "Chrome.ContentCommand"),
+  )
+  const unverifiedCommands = operations
+    .filter((node) => !node.role)
+    .map(({ id }) => id)
+    .sort()
+  const unverifiedAutomatic = affected
     .filter(
       (node) =>
-        after.target === "chrome" &&
-        (node.type === "Browser.PopupCommand" || node.type === "Chrome.ContentCommand"),
+        node.role === "automatic" || (node.role === "subscription" && operations.includes(node)),
     )
     .map(({ id }) => id)
     .sort()
@@ -305,6 +322,7 @@ export function impact(
       ...(unverifiedEntries.length && { unverifiedEntries }),
       ...(unverifiedActions.length && { unverifiedActions }),
       ...(unverifiedCommands.length && { unverifiedCommands }),
+      ...(unverifiedAutomatic.length && { unverifiedAutomatic }),
       ...(unobservable.length && {
         unobservable: {
           ids: unobservable,
@@ -319,7 +337,12 @@ export function impact(
         .map(({ id }) => id)
         .sort(),
       [`missing${targetLabels[after.target]}`]: affected
-        .filter((node) => node.type === "Browser.PopupCommand" && !registered.has(node.id))
+        .filter(
+          (node) =>
+            node.type === "Browser.PopupCommand" &&
+            node.role !== "service" &&
+            !registered.has(node.id),
+        )
         .map(({ id }) => id)
         .sort(),
     },
@@ -395,6 +418,7 @@ export function projectBaseline(
       ...(node.from && { from: node.from }),
       ...(node.source && { source: node.source }),
       ...(node.automatic && { automatic: node.automatic }),
+      ...(node.role && { role: node.role }),
       ...(node.mount && { mount: node.mount }),
       ...(node.hostPermissions && { hostPermissions: node.hostPermissions }),
       uses: unique(node.uses.map(({ id }) => id)),
