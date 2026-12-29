@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { Schema } from "effect"
+import { isBroadPattern } from "../chrome/matches.ts"
 import { targetLabels } from "../target.ts"
 import { workdir } from "./cache.ts"
 import { currentSession } from "./dev/channel.ts"
@@ -23,6 +24,8 @@ const Node = Schema.Struct({
     Schema.Struct({
       matches: Schema.Array(Schema.String),
       runAt: Schema.Literals(["document_start", "document_end", "document_idle"]),
+      broadAccess: Schema.optionalKey(Schema.String),
+      world: Schema.optionalKey(Schema.Literal("main")),
     }),
   ),
   mount: Schema.optionalKey(Schema.Literal(true)),
@@ -73,6 +76,32 @@ function unique(items: readonly string[]) {
 
 function hostPermissions(graph: Baseline) {
   return graph.nodes.find((node) => node.type === "Chrome.Worker")?.hostPermissions ?? {}
+}
+
+/** Commands, queries and subscriptions of an extension page's component. */
+export const isPageCommand = (type: string) =>
+  type === "Browser.PopupCommand" || type === "Chrome.NewTabCommand"
+
+// Each match pattern that a script has in `graph` and lacks in `other`.
+function matchesOnlyIn(graph: Baseline | null, other: Baseline | null) {
+  const key = (pattern: string, id: string) => JSON.stringify([pattern, id])
+  const shared = new Set(
+    other?.nodes.flatMap(
+      ({ id, automatic }) => automatic?.matches.map((pattern) => key(pattern, id)) ?? [],
+    ),
+  )
+  const patterns = new Map<string, { id: string; broadAccess?: string }[]>()
+  for (const { id, automatic } of graph?.nodes ?? [])
+    for (const pattern of automatic?.matches ?? []) {
+      if (shared.has(key(pattern, id))) continue
+      const reason = isBroadPattern(pattern) ? automatic?.broadAccess : undefined
+      const script = { id, ...(reason !== undefined && { broadAccess: reason }) }
+      patterns.set(pattern, [...(patterns.get(pattern) ?? []), script])
+    }
+  return unique([...patterns.keys()]).map((pattern) => ({
+    pattern,
+    scripts: (patterns.get(pattern) ?? []).sort((a, b) => (a.id < b.id ? -1 : 1)),
+  }))
 }
 
 // Browser names are unique within a target and owner. The local layers can
@@ -224,9 +253,17 @@ export function impact(
   const priorHosts = before ? hostPermissions(before) : null
   const hosts = hostPermissions(after)
   const unverifiedEntries = affected
-    .filter((node) => node.type === "Chrome.Worker" || node.automatic)
+    .filter(
+      (node) =>
+        node.type === "Chrome.Worker" || (node.automatic && node.automatic.world !== "main"),
+    )
     .map(({ id }) => id)
     .sort()
+  const unobservable = affected
+    .filter((node) => node.automatic?.world === "main")
+    .map(({ id }) => id)
+    .sort()
+  // No scenario can cover a new tab command, so listing one would leave a permanent gap.
   const unverifiedCommands = affected
     .filter(
       (node) =>
@@ -268,6 +305,13 @@ export function impact(
       ...(unverifiedEntries.length && { unverifiedEntries }),
       ...(unverifiedActions.length && { unverifiedActions }),
       ...(unverifiedCommands.length && { unverifiedCommands }),
+      ...(unobservable.length && {
+        unobservable: {
+          ids: unobservable,
+          reason:
+            "Main-world scripts have no trace hooks. Assert the change you expect to see on the page.",
+        },
+      }),
       // A browser registration drives a popup click. Even a matching id cannot
       // establish delivery by a native command or context menu.
       unverifiedTriggers: affected
@@ -293,6 +337,10 @@ export function impact(
       ]),
     },
     permissions: { added, removed },
+    contentMatches: {
+      added: matchesOnlyIn(after, before),
+      removed: matchesOnlyIn(before, after),
+    },
     hostPermissions: {
       added: Object.keys(hosts)
         .filter((host) => !priorHosts || !Object.hasOwn(priorHosts, host))

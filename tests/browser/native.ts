@@ -23,5 +23,8 @@ export async function runNative(
 }
 
 if (import.meta.main) {
-  await runNative([["bun", "examples/markdown-it/test/native.ts", "chrome"]])
+  await runNative([
+    ["bun", "examples/markdown-it/test/native.ts", "chrome"],
+    ["bun", "packages/lapel/test/cli/browser-native-surfaces.ts"],
+  ])
 }

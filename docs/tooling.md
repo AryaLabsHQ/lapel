@@ -66,7 +66,7 @@ bun lapel zip --target firefox
 | `firefox` | 153 desktop     | Event page                         | `menus`         | `dist-firefox/` |
 | `safari`  | 27 on macOS     | Event page                         | `contextMenus`  | `dist-safari/`  |
 
-Use the same on-demand content scripts, popup commands, context menus, shortcuts, local storage and overlays across targets. Each build includes only the selected browser’s runtime and the permissions requested by reachable resources. [Explicit workers and automatic content scripts](chrome.md) require Chrome. Registering either on Firefox or Safari gives `LAPEL_TARGET_UNSUPPORTED`.
+Use the same on-demand content scripts, popup commands, context menus, shortcuts, local storage and overlays across targets. Each build includes only the selected browser’s runtime and the permissions requested by reachable resources. [Explicit workers, automatic content scripts](chrome.md) and [new tab pages](new-tab.md) require Chrome. Registering one on Firefox or Safari gives `LAPEL_TARGET_UNSUPPORTED`.
 
 ### Build for Safari on macOS
 
@@ -190,3 +190,22 @@ await Effect.runPromise(
 Choose an output directory outside `public/`, including when a symbolic link points into it. Otherwise subsequent builds could copy earlier bundles and ZIPs as assets. Lapel replaces an intact generated directory on successful builds, removing stale files. The hidden `.lapel` file records the generated paths and hashes. If you add or edit output files, move your work aside or choose a fresh `--outdir` before rebuilding.
 
 Zip builds again, verifies the inventory and writes a sibling file such as `dist-6bc294f9b1fb.zip`. The suffix comes from the archive bytes. The manifest is at the root, and the inventory stays out. Identical inputs with the same toolchain produce the same archive. A changed build gets its own filename. To try the Chrome build, extract its archive to an empty folder and load it unpacked in Chrome.
+
+For a release script, add `--json` to `build` or `zip`. Each prints one object to stdout.
+
+```json
+{
+  "ok": true,
+  "command": "zip",
+  "schemaVersion": 1,
+  "target": "chrome",
+  "name": "Page Outline",
+  "version": "1.0.0",
+  "outdir": "/work/page-outline/dist",
+  "path": "/work/page-outline/dist-6bc294f9b1fb.zip",
+  "bytes": 48213,
+  "sha256": "6bc294f9b1fb…"
+}
+```
+
+`build` omits the last three fields. A failure exits nonzero with `ok: false`, a `code` and a `next` step. Older ZIPs stay beside the new one, so pass `path` to your upload step instead of a glob.

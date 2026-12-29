@@ -178,6 +178,27 @@ test("revisions use portable export paths and observe redirection in the running
   expect(sourceRevision(entry)).not.toBe(after.revision)
 })
 
+test("a pnpm workspace tracks its packages without a workspaces field", async () => {
+  using temp = mkdtempDisposableSync(join(import.meta.dir, "workspace-"))
+  const { entry, shared } = project(temp.path)
+  const config = join(temp.path, "pnpm-workspace.yaml")
+  writeFileSync(join(temp.path, "package.json"), JSON.stringify({ private: true }))
+  writeFileSync(config, "packages:\n  - apps/*\n  - 'packages/*'\n  - '!packages/ignored'\n")
+  commitFixture(temp, ".", ":(exclude)apps/extension/node_modules")
+  const before = snapshot(entry)
+  expect(before.importers["../../packages/shared/capture.ts"]).toEqual([
+    "../../packages/shared/policy.ts",
+  ])
+  expect(before.files).toHaveProperty(["../../pnpm-workspace.yaml"])
+  const inspection = await loadInspection(entry, "chrome")
+  expect(changePlan(entry, "HEAD", "chrome", inspection).changed).toEqual([])
+  appendFileSync(join(shared, "capture.ts"), "\n// refined policy")
+  expect(sourceRevision(entry)).not.toBe(before.revision)
+  // An edit in progress leaves the workspace unknown and must not stop the watcher.
+  writeFileSync(config, "packages: [")
+  expect(() => snapshot(entry)).not.toThrow()
+})
+
 test("browser-only workspace exports are tracked without visiting installed or excluded packages", () => {
   using temp = mkdtempDisposableSync(join(import.meta.dir, "workspace-"))
   const { entry, shared } = project(temp.path)

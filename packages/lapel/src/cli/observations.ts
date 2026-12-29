@@ -38,6 +38,7 @@ export function expected(
 ): Exclude<StepObservation, { mode: "blocked" }> | undefined {
   const firefox = target === "firefox"
   if (installed && firefox) return
+  if (op.startsWith("newTab.")) return firefox ? undefined : playwright
   // A separate CDP capture session can resize a narrow page. The page driver
   // uses the existing Playwright session for the actual capture.
   if (
@@ -57,6 +58,8 @@ export function expected(
     case "popup.expectAction":
     case "fault.expectInjected":
       return installed ? cdp : undefined
+    case "storage.seed":
+      return fixture
     case "page.permission":
     case "fixture.service":
     case "page.history":
@@ -64,7 +67,6 @@ export function expected(
     case "page.media":
     case "page.time":
     case "page.fetch":
-    case "storage.seed":
     case "storage.corrupt":
     case "storage.checkpoint":
     case "fixture.disconnect":
@@ -80,11 +82,12 @@ export function expected(
       return installed ? fixture : undefined
     case "fixture.expectPending":
     case "page.expectActive":
+    case "storage.expectUnchanged":
+      return installed ? playwright : undefined
     case "storage.expectAll":
     case "storage.expectAbsent":
     case "storage.expectRaw":
-    case "storage.expectUnchanged":
-      return installed ? playwright : undefined
+      return firefox ? bidi : playwright
     case "keyboard.press":
     case "menu.choose":
     case "clipboard.expectText":

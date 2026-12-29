@@ -9,10 +9,10 @@ import {
 } from "./capability.ts"
 import type { Sender } from "./chrome/channel.ts"
 import type { Endpoint } from "./protocol.ts"
-import { omit, PlanError, Registry, type Resource, validId } from "./resource.ts"
+import { isolated, omit, PlanError, Registry, type Resource, validId } from "./resource.ts"
 import type { TargetName } from "./target.ts"
 
-export type Host = "content" | "popup" | "worker"
+export type Host = "content" | "popup" | "newtab" | "worker"
 
 interface Constraints {
   readonly requires?: Requirement
@@ -66,7 +66,12 @@ const acquire = Symbol("lapel/handle")
 export interface Handle<H extends Host, A, Popup = A> {
   readonly _host?: (host: H) => void
   readonly [acquire]: (host: Host) => Effect.Effect<A | Popup, never, Bindings>
-  readonly _types?: { readonly content: A; readonly popup: Popup; readonly worker: A }
+  readonly _types?: {
+    readonly content: A
+    readonly popup: Popup
+    readonly newtab: A
+    readonly worker: A
+  }
 }
 
 export function isHandle(value: object): value is Handle<never, unknown> {
@@ -270,7 +275,7 @@ export function make<const U extends Uses<never>, Args extends readonly unknown[
 ): Handle<Allowed<U>, (...args: Args) => Effect.Effect<A, E>> {
   // A composite is available exactly where all its dependencies resolve.
   const name = `Binding/${id}`
-  return composite(name, ["popup", "content", "worker"], spec.uses, (resolved) => {
+  return composite(name, ["popup", "newtab", "content", "worker"], spec.uses, (resolved) => {
     const run = (...args: Args) => spec.run(resolved, ...args)
     return globalThis.__LAPEL_TRACE__?.binding(name, run) ?? run
   })
@@ -379,7 +384,11 @@ export const discover = (id: string, host: Host, setup: Effect.Effect<unknown, n
         const caller = id.split("/")[0] ?? id
         const script = graph.scripts.get(caller)
         const registration =
-          host === "popup" ? graph.popups.get(caller) : script?.automatic ? script : undefined
+          host === "popup"
+            ? graph.popups.get(caller)
+            : host === "newtab"
+              ? graph.newTab
+              : isolated(script)
         if (
           !registration ||
           !capability.callers?.some((resource) => resource === registration.declaration)

@@ -40,7 +40,7 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_BINDING_CYCLE: "The binding dependencies form a cycle.",
       LAPEL_ACTION_CONTRACT: "Default-export the complete implementation for this content script.",
       LAPEL_ACTION_CALLER:
-        "A worker action requires an allowed caller. Use the registered popup or automatic content script in its from list.",
+        "A worker action requires an allowed caller. Use a popup, new tab or isolated automatic content script in its from list.",
       LAPEL_WORKER_PERMISSION:
         "Declare the permission required by this event on its worker and supply a reason.",
       LAPEL_WORKER_CONTRACT:
@@ -48,6 +48,9 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_CONTENT_CONTRACT:
         "Declare an automatic Chrome content script with valid matches and timing and default-export its implementation.",
       LAPEL_POPUP_CONTRACT: "Default-export the implementation of the declared popup.",
+      LAPEL_NEW_TAB_CONTRACT:
+        "Declare one new tab with valid styles and default-export its implementation.",
+      LAPEL_STORAGE_KEYS: "Two declarations claim the same key of one storage area.",
     }
     const symbols: Record<string, string> = {
       LAPEL_TARGET: "Extension.make",
@@ -68,6 +71,8 @@ function planDiagnostic(entry: string, error: unknown, target: TargetName) {
       LAPEL_WORKER_CONTRACT: "Chrome.Worker",
       LAPEL_CONTENT_CONTRACT: "Chrome.ContentScript",
       LAPEL_POPUP_CONTRACT: "Browser.Popup",
+      LAPEL_NEW_TAB_CONTRACT: "Chrome.NewTab",
+      LAPEL_STORAGE_KEYS: "Browser.Storage",
     }
     const symbol =
       symbols[code] ?? (binding === "Popup/close" ? "Browser.closePopup" : "Binding.make")

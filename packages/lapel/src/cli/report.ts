@@ -9,6 +9,42 @@ import { warmGraph } from "./warm.ts"
 
 const isReport = Schema.is(Schema.Struct({ ok: Schema.Boolean }))
 
+// Settle on the reply. A project timer can otherwise keep the finished worker alive.
+export async function compileReport(
+  command: "build" | "zip",
+  entry: string,
+  target: TargetName,
+  outdir: string,
+) {
+  const reply = Promise.withResolvers<unknown>()
+  const worker = Bun.spawn(
+    [process.execPath, join(import.meta.dir, "compile-worker.ts"), command, entry, target, outdir],
+    {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+      ipc: reply.resolve,
+      onExit: () => reply.resolve(undefined),
+    },
+  )
+  const result = await reply.promise
+  worker.kill()
+  if (!isReport(result))
+    throw new Diagnostic({
+      code: "LAPEL_BUILD",
+      phase: "build",
+      target,
+      message: "The build process did not return a result.",
+      next: `Run bun lapel ${command} --target ${target} without --json to see the error.`,
+    })
+  if (result.ok) return result
+  // Planning failures carry the same codes that inspect and check report.
+  const planned = await projectReport("inspect", entry, undefined, target).catch(() => null)
+  return planned && !planned.ok && "phase" in planned && /^(load|plan)$/.test(String(planned.phase))
+    ? planned
+    : result
+}
+
 // App modules run in a fresh process. Their logs and errors must not enter the machine stream.
 export async function projectReport(
   command: "explain" | "inspect" | "check" | "targets",
@@ -110,6 +146,7 @@ export const Catalog = Schema.Struct({
     Schema.Struct({ name: Schema.String, contexts: Schema.Array(Schema.String) }),
   ),
   popup: Schema.optionalKey(BrowserEntry),
+  newTab: Schema.optionalKey(BrowserEntry),
   worker: Schema.optionalKey(BrowserEntry),
   manifest: Schema.JsonObject,
 })

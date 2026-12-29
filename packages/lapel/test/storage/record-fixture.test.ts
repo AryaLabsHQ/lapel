@@ -91,3 +91,71 @@ test("simulated host failures leave the original record intact", () =>
       }),
     ),
   ))
+
+test("a popup reads one collection entry at a time, including hostile keys", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const Pages = Browser.Storage.collection("Pages", {
+          area: "sync",
+          prefix: "page:",
+          schema: Schema.String,
+        })
+        const Read = UiSchema.TaggedEnum({
+          Open: { key: Schema.String },
+          Result: { text: Schema.String },
+        })
+        const reading = panel.commands(
+          Read,
+          {
+            Open: {
+              uses: { read: Pages.read },
+              args: { key: Schema.String },
+              run: ({ read }, { key }) =>
+                read(key).pipe(
+                  Effect.match({
+                    onSuccess: (field) =>
+                      Read.Result({ text: field._tag === "Present" ? field.value : field._tag }),
+                    onFailure: ({ reason }) => Read.Result({ text: reason }),
+                  }),
+                ),
+            },
+          },
+          { onDefect: () => Read.Result({ text: "Defect" }) },
+        )
+        const view = Html.component({ name: "Pages", model: Schema.String, message: Read }).make({
+          init: () => "Ready",
+          update: {
+            Open: ($, { key }) => $.run(reading.Open.make({ key })),
+            Result: (_, { text }) => text,
+          },
+          view: (h) =>
+            h.main.children(
+              ["__proto__", "constructor", "absent"].map((key) =>
+                h.button.on("click", Read.Open({ key })).children(key),
+              ),
+            ),
+        })
+        const app = panel.implement({ component: view, commands: reading })
+        const raw = { ["__proto__"]: "stored", constructor: 1 }
+        const open = yield* BrowserTest.popup(app, {
+          bindings: [BrowserTest.storageCollection(Pages, { raw })],
+        })
+        for (const [key, text] of [
+          ["__proto__", "stored"],
+          ["constructor", "Malformed"],
+          ["absent", "Missing"],
+        ] as const) {
+          yield* open.play.click(key)
+          expect(open.play.root.model()).toBe(text)
+        }
+        const rejected = yield* BrowserTest.popup(app, {
+          bindings: [BrowserTest.storageCollection(Pages, { raw, failReads: "ReadFailed" })],
+        })
+        yield* rejected.play.click("__proto__")
+        expect(rejected.play.root.model()).toBe("ReadFailed")
+        // Inspection still sees the backing state.
+        expect((yield* rejected.storage.readCollection(Pages)).size).toBe(2)
+      }),
+    ),
+  ))

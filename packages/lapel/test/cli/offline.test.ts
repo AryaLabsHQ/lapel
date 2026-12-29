@@ -177,6 +177,14 @@ test("a local Lapel package is staged only into the offline job and retains cata
     ...catalogs,
   })
   expect(readdirSync(join(build, "node_modules/.lapel-core"))).toEqual(["package.json"])
+  // A consumer's lock never lists what Lapel itself is developed with.
+  const preview = JSON.parse(
+    readFileSync(join(build, "node_modules/.lapel-core/package.json"), "utf8"),
+  )
+  expect(preview).not.toHaveProperty("devDependencies")
+  expect(JSON.parse(readFileSync(join(build, "bun.lock"), "utf8")).workspaces).toMatchObject({
+    "node_modules/.lapel-core": preview,
+  })
   expect(existsSync(join(input, "node_modules/.lapel-core/src/cli/lapel.ts"))).toBeTrue()
 })
 

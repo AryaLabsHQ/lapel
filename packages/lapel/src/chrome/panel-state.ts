@@ -114,7 +114,7 @@ export interface PanelQuery<Id extends string> {
     readonly hold: Query.Patch
     readonly owner: object
     readonly id: `${Id}/${string}`
-    readonly uses: Binding.Uses<"popup" | "content">
+    readonly uses: Binding.Uses<"popup" | "newtab" | "content">
     readonly layer: Layer.Layer<never, never, Binding.Bindings>
   }
 }
@@ -203,7 +203,11 @@ function localPoll<A extends object, S, E>(
     })
 }
 
-export function queries<const Id extends string>(id: Id, owner: object) {
+export function queries<const Id extends string>(
+  id: Id,
+  owner: object,
+  host: "popup" | "newtab" = "popup",
+) {
   /** Bind a read-only worker action to an Effect UI query service. */
   return function query<
     const Name extends string,
@@ -254,7 +258,7 @@ export function queries<const Id extends string>(id: Id, owner: object) {
     })
     const layer = service.toLayer(
       Effect.gen(function* () {
-        const { action: invoke } = yield* Binding.resolve(uses, "popup")
+        const { action: invoke } = yield* Binding.resolve(uses, host)
         const read = (fields: typeof args.Type) =>
           invoke(input(fields)).pipe(
             Effect.map((value) => (redact ? Redacted.make(value) : value) as Value),

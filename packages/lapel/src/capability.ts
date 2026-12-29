@@ -79,8 +79,8 @@ const hosts: Record<Permission, readonly Host[]> = {
   activeTab: ["popup", "worker"],
   scripting: ["popup", "worker"],
   contextMenus: ["worker"],
-  storage: ["content", "popup", "worker"],
-  clipboardWrite: ["content", "popup"],
+  storage: ["content", "popup", "newtab", "worker"],
+  clipboardWrite: ["content", "popup", "newtab"],
 }
 
 function isPermission(capability: Capability): capability is Permission {
@@ -94,7 +94,7 @@ export function supports(
 ): boolean {
   if (!isCapability(capability) || !support[target.name]?.[capability]) return false
   if (!host) return true
-  if (capability === "openShortcuts") return host === "popup"
+  if (capability === "openShortcuts") return host === "popup" || host === "newtab"
   return !isPermission(capability) || hosts[capability].includes(host)
 }
 

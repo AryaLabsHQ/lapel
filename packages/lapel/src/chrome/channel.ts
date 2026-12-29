@@ -3,7 +3,7 @@ import type { Action } from "../action.ts"
 import { ActionDefect, TransportError } from "../browser/dispatch.ts"
 import { clientCodec, Reply } from "../protocol.ts"
 import type { Resource } from "../resource.ts"
-import { validMatches } from "./matches.ts"
+import { matchesPage, validMatches } from "./matches.ts"
 
 /** Chrome supplies this metadata separately from the untrusted message. */
 export interface Sender {
@@ -29,7 +29,11 @@ export type Target = { readonly tabId: number } & (
 
 interface Identity {
   readonly id: string
-  getManifest(): { action?: { default_popup?: string }; background?: { service_worker?: string } }
+  getManifest(): {
+    action?: { default_popup?: string }
+    chrome_url_overrides?: { newtab?: string }
+    background?: { service_worker?: string }
+  }
   getURL(path: string): string
 }
 
@@ -173,71 +177,55 @@ export function route<P, S, E, R = never>(
   }
 }
 
-// Match the path and query, excluding the fragment. Only '*' is special.
-function matchesPath(pattern: string, path: string) {
-  // Chrome also injects /guide/* on /guide. The comparison includes the
-  // query, so this exception does not apply to /guide?query or /guidebook.
-  if (pattern === `${path}/*`) return true
-  const parts = pattern.split("*")
-  if (parts.length === 1) return pattern === path
-  const first = parts.shift() ?? ""
-  const last = parts.pop() ?? ""
-  if (!path.startsWith(first) || !path.endsWith(last)) return false
-  let offset = first.length
-  for (const part of parts) {
-    const start = path.indexOf(part, offset)
-    if (start < 0) return false
-    offset = start + part.length
-  }
-  return offset <= path.length - last.length
+function extensionPage(caller: Resource<unknown>, runtime: Identity) {
+  const { action, chrome_url_overrides } = runtime.getManifest()
+  if (caller.type === "Browser.Popup") return { path: action?.default_popup }
+  if (caller.type === "Chrome.NewTab") return { path: chrome_url_overrides?.newtab }
 }
 
-function matchesPage(patterns: readonly string[], page: URL) {
-  if (page.protocol !== "http:" && page.protocol !== "https:") return false
-  // URL.search drops the '?' of an empty query. Chrome keeps it when matching.
-  const search = page.search || (page.href.split("#", 1)[0]?.endsWith("?") ? "?" : "")
-  return patterns.some((pattern) => {
-    const scheme = pattern.indexOf("://")
-    const slash = pattern.indexOf("/", scheme + 3)
-    if (pattern[0] !== "*" && pattern.slice(0, scheme + 1) !== page.protocol) return false
-    const host = pattern.slice(scheme + 3, slash).toLowerCase()
-    if (host.startsWith("*.")) {
-      if (page.hostname !== host.slice(2) && !page.hostname.endsWith(host.slice(1))) return false
-    } else if (page.hostname !== host) return false
-    return matchesPath(pattern.slice(slash), page.pathname + search)
-  })
-}
+// Local files have an opaque origin. Chrome reports it as "null" or "file://".
+const sameOrigin = (origin: string, page: URL) =>
+  origin === page.origin || (page.protocol === "file:" && origin === "file://")
 
 function allowed(caller: Resource<unknown>, sender: Sender, runtime: Identity) {
   const { url, origin, tab, frameId } = sender
   if (!url) return false
-  if (caller.type === "Browser.Popup") {
-    const path = runtime.getManifest().action?.default_popup
+  const extension = extensionPage(caller, runtime)
+  if (extension) {
+    const { path } = extension
     return (
       !!path &&
       url === runtime.getURL(path) &&
       (frameId === undefined || frameId === 0) &&
       (origin === undefined || origin === `chrome-extension://${runtime.id}`) &&
-      (tab?.url === undefined || tab.url === url)
+      (tab?.url === undefined ||
+        tab.url === url ||
+        // Chrome shows the overridden address in the tab.
+        (caller.type === "Chrome.NewTab" && tab.url === "chrome://newtab/"))
     )
   }
   if (
     caller.type !== "Browser.ContentScript" ||
     !("matches" in caller) ||
-    !validMatches(caller.matches) ||
+    ("world" in caller && caller.world === "main") ||
+    !validMatches(caller.matches, "broadAccess" in caller ? caller.broadAccess : undefined) ||
     frameId !== 0 ||
     !isIndex(tab?.id) ||
     typeof tab?.incognito !== "boolean"
   )
     return false
   const loaded = new URL(url)
-  if ((origin !== undefined && origin !== loaded.origin) || !matchesPage(caller.matches, loaded))
+  if ((origin !== undefined && !sameOrigin(origin, loaded)) || !matchesPage(caller.matches, loaded))
     return false
   // Chrome can withhold tab.url without host permissions. A policy requiring
   // the current route must check that it is present, even after same-site navigation.
   if (tab.url === undefined) return true
   const current = new URL(tab.url)
-  return loaded.origin === current.origin && matchesPage(caller.matches, current)
+  return (
+    loaded.origin === current.origin &&
+    loaded.protocol === current.protocol &&
+    matchesPage(caller.matches, current)
+  )
 }
 
 const decodeWorker = Schema.decodeUnknownOption(WorkerRequest, strict)

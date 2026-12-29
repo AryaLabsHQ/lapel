@@ -122,11 +122,18 @@ const triggers = {
   "keyboard.press": "Browser.Command",
   "menu.choose": "Browser.ContextMenu",
   "popup.open": "Browser.Popup",
+  "newTab.open": "Chrome.NewTab",
 }
 
 function validScenario(scenario: Scenario, test: TestRef, browser: Browser, resources: Resources) {
   const { name, steps, status, failedStep } = scenario
   if (name !== test.name || !test.uses || steps.length > 256) return false
+  const { refusal } = scenario
+  if (
+    refusal &&
+    (status === "passed" || !test.uses.includes(refusal.operation.split(".")[0] ?? ""))
+  )
+    return false
   if (scenario.code !== undefined) {
     if (!test.installation || steps.length || failedStep !== "session") return false
     if (scenario.code === "LAPEL_PREVIOUS_ZIP" && !test.installation.previous) return false
@@ -149,14 +156,26 @@ function validScenario(scenario: Scenario, test: TestRef, browser: Browser, reso
 
   let triggered = false
   let asserted = false
-  for (const [index, step] of steps.entries()) {
+  let opened = false
+  for (const step of steps) {
     const { op, resource } = step
-    if ((op === "page.open") !== (index === 0)) return false
+    // The fixture opens once, before anything acts on it. New tabs and storage need none.
+    if (op === "page.open") {
+      if (opened) return false
+      opened = true
+    } else if (!opened && /^(page|keyboard|menu|popup|clipboard)\./.test(op)) return false
     if (!test.uses.includes(op.split(".")[0] ?? "") || !validObservation(browser, step))
       return false
-    if (op === "keyboard.press" || op === "menu.choose" || op === "popup.open") {
-      if (resource !== test.id || resources.get(resource)?.type !== triggers[op]) return false
-      triggered = true
+    if (
+      op === "keyboard.press" ||
+      op === "menu.choose" ||
+      op === "popup.open" ||
+      op === "newTab.open"
+    ) {
+      if (resource === undefined || resources.get(resource)?.type !== triggers[op]) return false
+      // A scenario may open the popup or a new tab as well as its own target.
+      if (resource === test.id) triggered = true
+      else if (op === "keyboard.press" || op === "menu.choose") return false
     } else if (op === "storage.expect" || op === "storage.expectFields") {
       if (!resource || resources.get(resource)?.type !== "Browser.Storage") return false
     } else if (resource !== undefined) return false

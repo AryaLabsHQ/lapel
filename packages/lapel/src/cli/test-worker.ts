@@ -2,9 +2,10 @@ import { realpathSync } from "node:fs"
 import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isDeepStrictEqual } from "node:util"
-import { Effect, Schema, type Scope } from "effect"
+import { Cause, Effect, Schema, type Scope } from "effect"
 import { validId } from "../resource.ts"
 import { targetNames } from "../target.ts"
+import { BrowserOperation, Refusal } from "../testing/protocol.ts"
 import { BrowserScenario, runScenario } from "../testing/session.ts"
 import { localLayers, ToolbarFixture, testLayers } from "../testing.ts"
 import { effectResult } from "./failure-effect.ts"
@@ -65,6 +66,14 @@ const Catalog = Schema.Array(
     }),
     BrowserScenarioWithTargets,
   ]),
+)
+
+const decodeRefused = Schema.decodeUnknownOption(
+  Schema.Struct({
+    _tag: Schema.Literal("ScenarioError"),
+    operation: BrowserOperation,
+    detail: Refusal,
+  }),
 )
 
 using _parent = watchParent()
@@ -163,6 +172,12 @@ else {
           }),
         ),
       )
+      // Report only a fixed explanation. A scenario can construct this error itself.
+      const refused = decodeRefused(exit._tag === "Failure" ? Cause.squash(exit.cause) : undefined)
+      if (refused._tag === "Some") {
+        const { operation, detail } = refused.value
+        process.send?.({ refusal: { operation, reason: detail } })
+      }
       results.push(effectResult(exit, item.source ?? pathToFileURL(path).href, failedSite))
     } else {
       const exit = await Effect.runPromiseExit(Effect.scoped(item.run))

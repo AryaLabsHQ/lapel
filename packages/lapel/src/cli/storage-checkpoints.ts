@@ -23,8 +23,8 @@ interface Checkpoint {
 async function observe({ id, salt, saved }: { id: string; salt: string; saved: Checkpoint[] }) {
   if (chrome.runtime.id !== id || location.href !== `chrome-extension://${id}/manifest.json`)
     throw new Error("Expected an installed extension")
-  const local = chrome.storage.local
-  let baseline: Record<string, unknown> | undefined
+  const { local, sync } = chrome.storage
+  let baseline: Record<"local" | "sync", Record<string, unknown>> | undefined
   const checkpoints = new Map(saved.map((entry) => [entry.token, entry]))
   local.onChanged.addListener((changes) => {
     for (const entry of checkpoints.values()) {
@@ -113,7 +113,7 @@ async function observe({ id, salt, saved }: { id: string; salt: string; saved: C
     async baseline() {
       // The baseline belongs to this document. Only checkpoints survive a reload.
       baseline = undefined
-      baseline = await local.get(null)
+      baseline = { local: await local.get(null), sync: await sync.get(null) }
     },
     async save() {
       const entries = Array.from(checkpoints.values())
@@ -123,13 +123,14 @@ async function observe({ id, salt, saved }: { id: string; salt: string; saved: C
     async step(input: StorageStep): Promise<boolean | "newMatch"> {
       switch (input.op) {
         case "storage.seed":
-          await local.set(input.values)
+          await (input.area === "sync" ? sync : local).set(input.values)
           return true
         case "storage.corrupt": {
           // A mistyped or missing key would exercise a first run instead.
-          const current = await local.get(input.key)
+          const area = input.area === "sync" ? sync : local
+          const current = await area.get(input.key)
           if (!Object.hasOwn(current, input.key)) return false
-          await local.set({ [input.key]: input.value })
+          await area.set({ [input.key]: input.value })
           return true
         }
         case "storage.expect":
@@ -137,10 +138,11 @@ async function observe({ id, salt, saved }: { id: string; salt: string; saved: C
         case "storage.expectAbsent":
         case "storage.expectAll":
         case "storage.expectRaw": {
+          const area = input.area === "sync" ? sync : local
           const record =
-            input.op === "storage.expectAll" ? await local.get(null) : await local.get(input.key)
+            input.op === "storage.expectAll" ? await area.get(null) : await area.get(input.key)
           if (!matches(input, record)) return false
-          return baseline && !matches(input, baseline) ? "newMatch" : true
+          return baseline && !matches(input, baseline[input.area ?? "local"]) ? "newMatch" : true
         }
         case "storage.checkpoint": {
           const { keys, token } = input

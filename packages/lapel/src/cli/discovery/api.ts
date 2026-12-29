@@ -15,7 +15,7 @@ interface Entry {
   readonly related: readonly SymbolName[]
   readonly commonErrors: readonly string[]
   readonly module: string
-  readonly hosts: readonly ("content" | "popup" | "worker" | "test" | "plan")[]
+  readonly hosts: readonly ("content" | "popup" | "newtab" | "worker" | "test" | "plan")[]
   readonly permissions: readonly (Permission | WorkerPermission)[]
   readonly description: string
   readonly example: string
@@ -24,8 +24,8 @@ interface Entry {
 
 const content = ["content"] as const
 const popup = ["popup"] as const
-const both = ["content", "popup"] as const
-const allHosts = ["content", "popup", "worker"] as const
+const both = ["content", "popup", "newtab"] as const
+const allHosts = ["content", "popup", "newtab", "worker"] as const
 const remote = ["activeTab", "scripting"] as const
 const browser = "@lapeljs/core/browser"
 const harness = "@lapeljs/core/browser/testing"
@@ -111,6 +111,7 @@ describe(
     "Extension.make",
     "Chrome.compile",
     "Chrome.Popup",
+    "Chrome.NewTab",
     "Chrome.Worker",
     "Chrome.ContentScript",
     "Chrome.Overlay",
@@ -144,7 +145,7 @@ describe(
     "Chrome.Target",
   ],
   [
-    "List the registered popup or automatic script declarations in each action’s from array. Implement every action exactly once.",
+    "List the registered popup, new tab or automatic script declarations in each action’s from array. Implement every action exactly once.",
     "Register listeners and acquire the worker layer synchronously. Fork continuing work in its scope.",
     "Use a nonempty reason for every API permission and host. Host patterns must end in /*.",
   ],
@@ -254,7 +255,7 @@ describe(
   "Chrome.ContentScript",
   content,
   [],
-  "Run page logic on matching Chrome pages. Default-export Reader.implement({ uses, run }) and return the declared action handlers from run, or null to disable them for this document. Without actions, a script can also implement a scoped Effect. Use Chrome.Overlay for Effect UI.",
+  'Run page logic on matching Chrome pages. Default-export Reader.implement({ uses, run }) and return the declared action handlers from run, or null to disable them for this document. Without actions, a script can also implement a scoped Effect. Set world to "main" to run one scoped Effect in the page’s own world without bindings or messaging. Use Chrome.Overlay for Effect UI.',
   'Chrome.ContentScript("Reader", { entry: "./reader.ts", injection: "automatic", world: "isolated", matches: ["https://example.test/*"], runAt: "document_start", actions: { Refresh: Action.make({}) } })',
   [
     "Chrome.Worker",
@@ -266,7 +267,9 @@ describe(
     "Browser.ContentScript",
   ],
   [
-    "Use the isolated world, match patterns and a runAt of document_start, document_end or document_idle.",
+    "Supply a world, match patterns and a runAt of document_start, document_end or document_idle.",
+    "Patterns such as <all_urls>, *://*/* or file:///* need a broadAccess reason. A reason without a broad pattern is an error.",
+    "A main-world script shares its globals with the page. It cannot declare actions or uses and needs Chrome 111.",
     "Only a worker can call an automatic action. Pass tabId and exactly one of frameId or documentId to .at(target)(payload). This never injects a missing script or retries.",
   ],
   ["BrowserTest.scriptHost", "BrowserTest.workerHost", "BrowserTest.Page", "BrowserTest.scenario"],
@@ -276,7 +279,7 @@ describe(
   "Chrome.Overlay",
   content,
   [],
-  "Mount Effect UI on matching Chrome pages in a scoped shadow root. Define commands with Overlay.commands and default-export Overlay.implement({ component, commands, mount }) from the entry. For a component factory, declare its bindings in uses.",
+  "Mount Effect UI on matching Chrome pages in a scoped shadow root. Define commands with Overlay.commands and default-export Overlay.implement({ component, commands, mount }) from the entry. For a component factory, declare its bindings in uses. Add prepare to return the component’s props before mounting, or null to leave the page alone.",
   'Chrome.Overlay("Overlay", { entry: "./overlay.ts", injection: "automatic", world: "isolated", matches: ["https://example.test/*"], runAt: "document_start" })',
   [
     "Chrome.ContentScript",
@@ -290,6 +293,8 @@ describe(
     'The shadow root is closed by default. Setting mount.mode to "open" lets page scripts inspect and modify its contents.',
     "Build commands with the same overlay declaration. Use Chrome.ContentScript for worker-addressable actions.",
     "Use a custom element name such as notes-overlay for mount.host and pass CSS text in mount.styles.",
+    'Set mount.placement to "page" to show the overlay in place of the page. Closing it or a broken view restores the original content.',
+    "Lapel resets the host element with inline styles that override :host rules. Style the mount root instead.",
   ],
   ["BrowserTest.scriptHost", "BrowserTest.Page", "BrowserTest.Network", "BrowserTest.scenario"],
 )
@@ -448,7 +453,7 @@ describe(
   "Browser.ContextMenu",
   ["worker"],
   [...remote, "contextMenus"],
-  "Dispatch a menu click to a content action with no payload. Chrome and Safari use contextMenus and Firefox uses menus. To check dispatch, right-click a matching page, frame or selection in an isolated browser, choose the menu item and verify the action runs once.",
+  'Dispatch a menu click to a content action with no payload. Chrome and Safari use contextMenus and Firefox uses menus. To check dispatch, right-click a matching page, frame or selection in an isolated browser, choose the menu item and verify the action runs once. The action runs in the clicked frame unless frame is "top".',
   'Browser.ContextMenu("copy-title", { title: "Copy title", contexts: ["page"] }, Page.Copy)',
   ["Browser.Command", "Browser.ContentScript"],
   ["Use a nonempty, unique list of page, frame or selection contexts."],
@@ -505,11 +510,33 @@ describe(
   ["BrowserTest.worker", "BrowserTest.popup", "BrowserTest.Popup"],
 )
 describe(
+  "@lapeljs/core/chrome",
+  "Chrome.NewTab",
+  ["newtab"],
+  [],
+  "Replace Chrome’s new tab page. The page has the same commands, command, query, mutation, mount and implement methods as Chrome.Popup. An extension with only a new tab has no action, popup or background worker in the manifest.",
+  'Chrome.NewTab("NewTab", { title: "New Tab", entry: "./new-tab.ts", styles: ["./new-tab.css"], description: "Notes on every new tab", html: { lang: "en", class: "dark" } })',
+  [
+    "Chrome.Popup",
+    "Panel.commands",
+    "Browser.Storage.record",
+    "Browser.Storage.collection",
+    "Chrome.Worker",
+    "Chrome.Target",
+  ],
+  [
+    "An extension can declare one new tab. Firefox and Safari targets reject it.",
+    "List the new tab in a worker action’s from array before binding that action.",
+    "A stylesheet can use a root-relative url() for a file in public/. A missing file fails the build.",
+  ],
+  ["BrowserTest.newTab", "BrowserTest.NewTab", "BrowserTest.scenario", "Test.play"],
+)
+describe(
   browser,
   "Panel.commands",
   popup,
   [],
-  "Call commands on a Browser.Popup or Chrome.Popup. Pass the returned table to Panel.implement and dispatch Commands.Read.make() from the component. Each entry can declare its own uses, args and run or use Panel.command.",
+  "Call commands on a Browser.Popup or Chrome.Popup. Pass the returned table to Panel.implement and dispatch Commands.Read.make() from the component. Each entry can declare its own uses, args and run or use Panel.command. Add subscriptions: { Name: { uses, stream } } to the options and list Commands.Name in the component’s subscriptions to follow a bound stream.",
   `Panel.commands(Message, {
   Read: Panel.command(Page.Read, {
     onSuccess: title => Message.Loaded({ title }),
@@ -575,9 +602,14 @@ describe(
   "Browser.Storage",
   allHosts,
   ["storage"],
-  "Read and write versioned, schema-checked values. Only reachable reads and writes require storage.",
+  'Read, write, remove and follow versioned, schema-checked values. Only reachable operations require storage. Set area to "sync" to use Chrome sync storage. The default is local.',
   'Browser.Storage("lastTitle", { version: 1, schema: Schema.String })',
-  ["Binding.make", "Browser.Storage.record", "Browser.Storage.persistent"],
+  [
+    "Binding.make",
+    "Browser.Storage.record",
+    "Browser.Storage.collection",
+    "Browser.Storage.persistent",
+  ],
   [
     "Use a positive integer version. Missing records and unsupported versions are typed StorageError failures.",
   ],
@@ -588,14 +620,35 @@ describe(
   "Browser.Storage.record",
   allHosts,
   ["storage"],
-  "Read existing local keys as a group. Each field is Present with a decoded value, Missing or Malformed. Write a patch to update just the supplied fields without a version wrapper.",
+  "Read existing local or sync keys as a group. Each field is Present with a decoded value, Missing or Malformed. Write a patch to update just the supplied fields without a version wrapper. Bind changes for a scoped stream of the fields that changed.",
   'Browser.Storage.record("Preferences", { area: "local", fields: { enabled: Schema.Boolean, size: Schema.NumberFromString } })',
-  ["Browser.Storage", "Browser.Storage.persistent", "Binding.make", "Chrome.Worker"],
   [
-    "Field names are the physical keys. Do not reuse a key in another record or versioned store.",
+    "Browser.Storage",
+    "Browser.Storage.collection",
+    "Browser.Storage.persistent",
+    "Binding.make",
+    "Chrome.Worker",
+  ],
+  [
+    "Field names are the physical keys. Do not reuse a key in another declaration of the same area.",
     "A failed browser read raises StorageError. Check each field’s _tag before using its value.",
   ],
   ["BrowserTest.storageRecord", "BrowserTest.Storage"],
+)
+describe(
+  browser,
+  "Browser.Storage.collection",
+  allHosts,
+  ["storage"],
+  "Store one schema-checked value for each key chosen at run time. The prefix keeps the collection’s keys apart from other data in the same area. Bind read, write, remove, entries or changes.",
+  'Browser.Storage.collection("Expansion", { area: "local", prefix: "expansion:", schema: Schema.Struct({ open: Schema.Boolean }) })',
+  ["Browser.Storage.record", "Browser.Storage", "Binding.make", "Chrome.NewTab"],
+  [
+    "A prefix cannot overlap another collection’s prefix or a declared key in the same area.",
+    "entries reads the whole storage area before selecting the prefix. Read a single key when you know it.",
+    "Check each value’s _tag. Changes report a removed key as Missing.",
+  ],
+  ["BrowserTest.storageCollection", "BrowserTest.Storage"],
 )
 describe(
   browser,
@@ -709,6 +762,16 @@ describe(
 )
 describe(
   harness,
+  "BrowserTest.newTab",
+  ["test"],
+  [],
+  "Mount the new tab implementation in a scoped HtmlPlay with the same bindings option and result as BrowserTest.popup.",
+  "BrowserTest.newTab(newTabEntry, { bindings: [BrowserTest.storageRecord(Preferences)] })",
+  ["Chrome.NewTab", "BrowserTest.popup", "BrowserTest.storageRecord", "Test.play"],
+  ["Pass the default export of the new tab entry. A popup implementation is rejected."],
+)
+describe(
+  harness,
   "BrowserTest.action",
   ["test"],
   [],
@@ -783,10 +846,20 @@ describe(
   "BrowserTest.storageRecord",
   ["test"],
   [],
-  "Seed a popup fixture with raw local fields, including malformed values, or simulate a failed read or write.",
+  "Seed a page fixture with raw fields, including malformed values, or simulate a failed read or write. Use app.storage.changeRecord to simulate a change made by another page.",
   'BrowserTest.storageRecord(Preferences, { raw: { enabled: null, size: "12" } })',
   ["BrowserTest.popup", "Browser.Storage.record", "BrowserTest.storage"],
   ["Use the record’s encoded field values. Omit a key to test a missing field."],
+)
+describe(
+  harness,
+  "BrowserTest.storageCollection",
+  ["test"],
+  [],
+  "Seed a page fixture with raw collection values or simulate a failed read or write. Use app.storage.changeCollection to simulate a change made by another page.",
+  "BrowserTest.storageCollection(Expansion, { raw: { intro: { open: true } } })",
+  ["Browser.Storage.collection", "BrowserTest.newTab", "BrowserTest.storageRecord"],
+  ["Use keys without the prefix and encoded values."],
 )
 describe(
   harness,
@@ -1058,6 +1131,26 @@ const services = [
     "Use a matching menu context and identify the frame with its CSS selector.",
   ],
   [
+    "BrowserTest.NewTab",
+    `BrowserTest.scenario("SaveNote", {
+  target: NewTab,
+  source: import.meta.url,
+  uses: { newTab: BrowserTest.NewTab, storage: BrowserTest.Storage },
+  run: ({ newTab, storage }) => Effect.gen(function* () {
+    const first = yield* newTab.open(NewTab)
+    const second = yield* newTab.open(NewTab)
+    yield* first.fill("textarea", "Buy tea")
+    yield* storage.expectRaw("note", [], "Buy tea")
+    yield* second.expectText("textarea", "Buy tea")
+    yield* first.reload()
+    yield* second.close()
+  })
+})`,
+    "Open the Chrome page that replaces the new tab and check that this extension serves it. Each open returns its own handle, so one scenario can compare several tabs.",
+    "Chrome only. The extension must declare the new tab passed to open. Pass { contains: true } to expectText for a substring.",
+    ["Chrome.NewTab", "BrowserTest.Storage", "BrowserTest.newTab"],
+  ],
+  [
     "BrowserTest.Popup",
     `BrowserTest.scenario("Enable", {
   target: Panel,
@@ -1094,7 +1187,7 @@ const services = [
   [
     "BrowserTest.Storage",
     "{ storage: BrowserTest.Storage }",
-    "Compare versioned values with expect or selected primitive fields with expectFields. In installed Chrome cases, seed raw JSON or corrupt a stored value to test recovery. Use expectRaw(key, path, expected) for an exact match, [] for the whole value, expectAll for the entire storage area or expectAbsent for a missing key. A checkpoint requires every named key and returns a handle local to the case.",
+    'Compare versioned values with expect or selected primitive fields with expectFields. Seed raw JSON to start from existing data. Use expectRaw(key, path, expected) for an exact match, [] for the whole value, expectAll for the entire storage area or expectAbsent for a missing key. Pass { area: "sync" } to these four for synced data. In installed Chrome cases, corrupt a stored value to test recovery or take a checkpoint of named keys.',
     "expectUnchanged checks whole values and observed writes, with an optional wait of up to five seconds. A change reversed while the observer is detached during replacement can escape detection.",
     ["BrowserTest.Extension", "Browser.Storage.record"],
   ],
@@ -1137,7 +1230,7 @@ describe(
   "BrowserTest.scenario",
   ["test"],
   [],
-  "Register a scoped Effect in lapel.tests.ts. For a standard scenario, target a command, context menu or popup. For a Chrome-only installation, target a worker, automatic script or popup. See BrowserTest.Page for a fresh install and BrowserTest.Extension for an upgrade.",
+  "Register a scoped Effect in lapel.tests.ts. For a standard scenario, target a command, context menu, popup or new tab. For a Chrome-only installation, target a worker, automatic script, popup or new tab. See BrowserTest.Page for a fresh install and BrowserTest.Extension for an upgrade.",
   'BrowserTest.scenario("CopyTitle", { target: Shortcut, source: import.meta.url, uses: { page: BrowserTest.Page, keyboard: BrowserTest.Keyboard, clipboard: BrowserTest.Clipboard }, run: ({ page, keyboard, clipboard }) => Effect.gen(function* () { yield* page.open({ html: "<title>Notes</title>" }); yield* keyboard.press(Shortcut); yield* clipboard.expectText("Notes") }) })',
   [...services.map(([symbol]) => symbol), "Test.Fixture.compose"],
   [

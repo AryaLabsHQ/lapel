@@ -73,12 +73,25 @@ async function pressKey(session: Session, name: string, allowClosure = false) {
   const key = name === "Shift+Tab" ? "Tab" : name === "Space" ? " " : name
   const text = key === "Enter" ? "\r" : key.length === 1 ? key : undefined
   const definition = { ...physical, key }
-  await session.send(
-    "Input.dispatchKeyEvent",
-    text === undefined
-      ? { ...definition, type: "rawKeyDown" }
-      : { ...definition, type: "keyDown", text },
-  )
+  try {
+    await session.send(
+      "Input.dispatchKeyEvent",
+      text === undefined
+        ? { ...definition, type: "rawKeyDown" }
+        : { ...definition, type: "keyDown", text },
+    )
+  } catch (error) {
+    // The bubble can close before Chrome acknowledges the keyDown that closed it.
+    // Space still has to be released to activate a button.
+    if (
+      allowClosure &&
+      physical.code !== "Space" &&
+      error instanceof ToolbarClosed &&
+      error.dispatched
+    )
+      return
+    throw error
+  }
   try {
     await session.send("Input.dispatchKeyEvent", { ...definition, type: "keyUp" })
   } catch (error) {

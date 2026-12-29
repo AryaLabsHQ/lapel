@@ -11,6 +11,8 @@ export interface Metadata {
   readonly version: string
   readonly description?: string
   readonly icons?: Readonly<Record<number, string>>
+  /** Published in the manifest. */
+  readonly author?: { readonly email: string }
 }
 
 export interface Definition {

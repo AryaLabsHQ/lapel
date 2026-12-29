@@ -1,5 +1,6 @@
 import { Schema } from "effect"
-import { type BrowserStep, matchesStorage } from "../../testing/protocol.ts"
+import type { StorageArea } from "../../chrome/storage-area.ts"
+import { type BrowserStep, matchesArea, Refused } from "../../testing/protocol.ts"
 import type { Menus, ScenarioDriver, StepObservation } from "../browser-driver.ts"
 import { shortcutKeys } from "../native-display.ts"
 import * as Observation from "../observations.ts"
@@ -9,6 +10,8 @@ import { observe, openPage, Point } from "./page.ts"
 export { openPage }
 
 type Page = Awaited<ReturnType<typeof openPage>>
+
+const Values = Schema.Record(Schema.String, Schema.Unknown)
 
 const Windows = Schema.Struct({
   contexts: Schema.Array(Schema.Struct({ context: Schema.String, url: Schema.String })),
@@ -53,6 +56,12 @@ export async function controls(firefox: Firefox, id: string) {
     try { return await (${expression}) } finally { store.close() }
   })()`)
   const hasPopup = async () => (await ui("!!popup")) === true
+  const sync = (expression: string) =>
+    ui(`(async()=>{
+    if (!extension.hasPermission("storage")) return null
+    const {extensionStorageSync:store} = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorageSync.sys.mjs")
+    return (${expression})
+  })()`)
   // A popup can render the page target before closing itself. Wait only
   // for the same tab to regain focus. Neither focus nor input is replayed.
   async function foreground(page: Page, surface: "page" | "menu" | "popup") {
@@ -122,9 +131,14 @@ export async function controls(firefox: Firefox, id: string) {
       await observe("Firefox action popup", hasPopup)
       popupPage = page
     },
+    // As in Chrome, closing succeeds after the popup has closed itself.
     async closePopup() {
-      await requirePopup()
-      await dismissPopup(true)
+      if (!popupPage) throw new Error("No Firefox action popup")
+      if (await hasPopup()) {
+        await requirePopup()
+        await dismissPopup(false)
+      }
+      popupPage = undefined
     },
     async popup(expression: string) {
       await requirePopup()
@@ -166,6 +180,26 @@ export async function controls(firefox: Firefox, id: string) {
     async readStorage(key: string) {
       const name = JSON.stringify(key)
       return storage(`(await store.get(${name}))[${name}]`)
+    },
+    /** Everything in one area, read back as JSON. */
+    async readArea(area: StorageArea) {
+      const values = await (area === "sync"
+        ? sync("store.get(extension, null)")
+        : storage("store.get(null)"))
+      return Schema.decodeUnknownSync(Values)(values)
+    },
+    /** Write through Firefox's own backend and notify the extension's listeners. */
+    async seedStorage(area: StorageArea, values: Schema.JsonObject) {
+      // Parse in Firefox's realm, so keys such as "__proto__" stay own properties.
+      const items = `JSON.parse(${JSON.stringify(JSON.stringify(values))})`
+      const written = await (area === "sync"
+        ? sync(`(await store.set(extension, ${items}), true)`)
+        : storage(`(async()=>{
+            const changes = await store.set(${items})
+            if (changes) db.notifyListeners(extension.id, changes)
+            return true
+          })()`))
+      if (written !== true) throw new Error("Firefox extension storage is unavailable")
     },
     async shortcut(page: Page, command: string, keys?: string) {
       const bound = await ui(
@@ -246,7 +280,9 @@ export async function controls(firefox: Firefox, id: string) {
 
 function popupTarget(step: Extract<BrowserStep, { op: "popup.click" | "popup.expectText" }>) {
   const matches = document.querySelectorAll(step.selector)
-  if (matches.length > 1) throw new Error("Ambiguous Firefox popup selector")
+  // Text is read from the first match, as in Chrome. A click needs one target.
+  if (step.op === "popup.click" && matches.length > 1)
+    throw new Error("Ambiguous Firefox popup selector")
   const el = matches[0]
   if (document.readyState !== "complete" || !(el instanceof HTMLElement) || !el.checkVisibility())
     return false
@@ -275,12 +311,27 @@ export async function scenario(
       }
     },
     async step(step): Promise<StepObservation> {
+      if (step.op.startsWith("newTab.")) throw new Refused("New tab pages require Chrome.")
+      switch (step.op) {
+        case "storage.seed":
+          await ui.seedStorage(step.area ?? "local", step.values)
+          return Observation.fixture
+        case "storage.expect":
+        case "storage.expectFields":
+        case "storage.expectAll":
+        case "storage.expectAbsent":
+        case "storage.expectRaw":
+          await observe(step.op, async () =>
+            matchesArea(step, await ui.readArea(step.area ?? "local")),
+          )
+          return Observation.bidi
+      }
       if (step.op === "page.open") {
         if (page) throw new Error("Fixture already open")
         page = await openPage(firefox, step.html)
         return Observation.fixture
       }
-      if (!page) throw new Error("Expected Firefox fixture page")
+      if (!page) throw new Refused("Open a fixture page with page.open first.")
       await page.verify()
       switch (step.op) {
         case "page.navigate":
@@ -340,10 +391,6 @@ export async function scenario(
             return step.contains ? actual.includes(step.text) : actual === step.text
           })
           return Observation.x11
-        case "storage.expect":
-        case "storage.expectFields":
-          await observe(step.op, async () => matchesStorage(step, await ui.readStorage(step.key)))
-          return Observation.bidi
         default:
           throw new Error("Unsupported operation on Firefox")
       }

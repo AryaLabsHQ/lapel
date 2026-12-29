@@ -53,12 +53,26 @@ function resolveModule(path: string, from: string) {
   }
 }
 
+const pnpmConfig = "pnpm-workspace.yaml"
+
+function pnpmPackages(dir: string) {
+  const path = join(dir, pnpmConfig)
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return
+  try {
+    const value: unknown = Bun.YAML.parse(readFileSync(path, "utf8"))
+    if (record(value)) return value.packages
+  } catch {
+    // The file may be in the middle of an edit.
+  }
+}
+
 export function workspace(root: string) {
   for (let dir = root; ; dir = dirname(dir)) {
-    const pkg = manifest(dir)
-    const config = pkg?.workspaces
+    const config = manifest(dir)?.workspaces
     const patterns = record(config) ? config.packages : config
-    if (Array.isArray(patterns)) return members(dir, patterns, root)
+    if (Array.isArray(patterns)) return members(dir, patterns, root, "package.json")
+    const packages = pnpmPackages(dir)
+    if (Array.isArray(packages)) return members(dir, packages, root, pnpmConfig)
     if (dir === dirname(dir) || lstatSync(join(dir, ".git"), { throwIfNoEntry: false })) return
   }
 }
@@ -70,7 +84,7 @@ interface Member {
   compiler: Record<string, unknown> | undefined
 }
 
-function members(root: string, patterns: unknown[], project: string) {
+function members(root: string, patterns: unknown[], project: string, declaredIn: string) {
   const include: Bun.Glob[] = []
   const exclude: Bun.Glob[] = []
   for (const pattern of patterns) {
@@ -79,7 +93,7 @@ function members(root: string, patterns: unknown[], project: string) {
     list.push(new Bun.Glob(pattern.replace(/^!?(?:\.\/)?/, "").replace(/\/$/, "")))
   }
   const packages = new Map<string, Member | undefined>()
-  const config = join(root, "package.json")
+  const config = join(root, declaredIn)
 
   function readMember(dir: string) {
     const path = relative(root, dir).split(sep).join("/")

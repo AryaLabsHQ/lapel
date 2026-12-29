@@ -9,6 +9,7 @@ import type { Definition, Metadata } from "./extension.ts"
 import {
   type CommandProps,
   declarations,
+  type NewTabRegistration,
   type PopupRegistration,
   type ScriptRegistration,
   type WorkerRegistration,
@@ -16,6 +17,7 @@ import {
 import {
   createRegistry,
   type Declare,
+  isolated,
   make,
   type Omission,
   PlanError,
@@ -40,6 +42,8 @@ export type MenuContext = "page" | "frame" | "selection"
 export interface MenuPlan extends CommandPlan {
   readonly title: string
   readonly contexts: readonly [MenuContext, ...MenuContext[]]
+  /** Run in the tab's top frame. By default the action runs in the clicked frame. */
+  readonly frame?: "top"
 }
 
 export interface ActionPlan {
@@ -68,11 +72,13 @@ export interface Edge {
   readonly to: string
 }
 
-export interface PopupPlan extends Omit<PopupRegistration, "declaration"> {
+interface PanelPlan {
   readonly mount?: true
   readonly commands?: readonly { readonly id: string; readonly bindings: readonly string[] }[]
   readonly exportName: string
 }
+export type PopupPlan = Omit<PopupRegistration, "declaration"> & PanelPlan
+export type NewTabPlan = Omit<NewTabRegistration, "declaration"> & PanelPlan
 
 export interface Graph {
   readonly id: string
@@ -89,6 +95,7 @@ export interface TargetGraph {
   readonly metadata: Metadata
   readonly commandProps: Readonly<Record<string, CommandProps>>
   readonly popup?: PopupPlan
+  readonly newTab?: NewTabPlan
   readonly menus: readonly MenuPlan[]
   readonly commands: readonly CommandPlan[]
   readonly scripts: readonly ScriptPlan[]
@@ -296,14 +303,17 @@ export function* planEntries(
       if (!Array.isArray(from) || !from.length || new Set(from).size !== from.length)
         return yield* invalid("Declare a nonempty, unique caller list", id, "LAPEL_ACTION_CALLER")
       for (const caller of from) {
-        const script = graph.scripts.get(caller?.id)
+        const registered = [
+          graph.popups.get(caller?.id),
+          graph.newTab,
+          isolated(graph.scripts.get(caller?.id)),
+        ]
         if (
           !(caller instanceof Resource) ||
-          (graph.popups.get(caller.id)?.declaration !== caller &&
-            (!script?.automatic || script.declaration !== caller))
+          !registered.some((registration) => registration?.declaration === caller)
         )
           return yield* invalid(
-            "Expected a registered popup or automatic content script",
+            "Expected a registered popup, new tab or isolated automatic content script",
             id,
             "LAPEL_ACTION_CALLER",
           )
@@ -425,11 +435,12 @@ const scriptPlan = (
     return { id: script.id, entry, file: script.file, actions: actions.sort(byId) }
   })
 
-const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* (
+const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* <P extends PopupRegistration>(
   graph: Registry["Service"],
-  { declaration, ...popup }: PopupRegistration,
+  { declaration, ...popup }: P,
   source?: string,
 ) {
+  const host = popup.id === graph.newTab?.id ? "newtab" : "popup"
   const loaded = yield* loadEntry(popup)
   if (!("implement" in declaration)) {
     const exportName = yield* namedExport(loaded, declaration, `Popup ${popup.id}`, popup.entry)
@@ -441,8 +452,15 @@ const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* (
     panel.owner !== declaration
   ) {
     return yield* new PlanError({
-      details: { code: "LAPEL_POPUP_CONTRACT", resource: popup.id, source: popup.entry },
-      message: `${popup.entry} must default-export ${popup.id}.implement or ${popup.id}.mount from the same popup declaration`,
+      details: {
+        code: host === "newtab" ? "LAPEL_NEW_TAB_CONTRACT" : "LAPEL_POPUP_CONTRACT",
+        resource: popup.id,
+        source: popup.entry,
+      },
+      message:
+        host === "newtab"
+          ? `${popup.entry} must default-export ${popup.id}.implement or ${popup.id}.mount from the same new tab declaration`
+          : `${popup.entry} must default-export ${popup.id}.implement or ${popup.id}.mount from the same popup declaration`,
     })
   }
   const styles = []
@@ -459,11 +477,11 @@ const popupPlan = /* @__PURE__ */ Effect.fn("Lapel.popup")(function* (
   const commands: { id: string; bindings: readonly string[] }[] = []
   for (const { id, uses } of panel.definitions) {
     const command = make(
-      "Browser.PopupCommand",
+      host === "newtab" ? "Chrome.NewTabCommand" : "Browser.PopupCommand",
       id,
       Effect.gen(function* () {
-        yield* Binding.link(popup.id, "command", id)
-        return yield* Binding.discover(id, "popup", Binding.resolve(uses, "popup"))
+        yield* Binding.link(popup.id, "command", id, [], host === "newtab" ? { host } : {})
+        return yield* Binding.discover(id, host, Binding.resolve(uses, host))
       }),
     )
     const bindings = yield* register(
@@ -493,6 +511,14 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
     ? yield* popupPlan(
         graph,
         { ...panel, entry: yield* resolveEntry(panel.entry, definition.source) },
+        definition.source,
+      )
+    : undefined
+  const page = graph.newTab
+  const newTab = page
+    ? yield* popupPlan(
+        graph,
+        { ...page, entry: yield* resolveEntry(page.entry, definition.source) },
         definition.source,
       )
     : undefined
@@ -559,6 +585,7 @@ const resolveTarget = /* @__PURE__ */ Effect.fn("Lapel.resolveTarget")(function*
   const result = {
     ...(worker && { worker }),
     ...(popup && { popup }),
+    ...(newTab && { newTab }),
     metadata,
     target,
     omissions: graph.omissions,

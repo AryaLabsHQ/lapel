@@ -3,13 +3,17 @@ import { Bindings } from "../binding.ts"
 import type { PopupSetup } from "../chrome/popup.ts"
 import { api } from "./platform.ts"
 
+export const openFailure = (host: "popup" | "newtab") =>
+  `Could not open this ${host === "newtab" ? "page" : "popup"}.`
+
 export function installPopup(
   setup: PopupSetup,
   bindings: readonly string[],
   captureTab = bindings.some((id) => id.startsWith("Client/")),
+  host: "popup" | "newtab" = "popup",
 ): void {
   const root = document.getElementById("root")
-  if (!root) throw new Error("Missing popup root")
+  if (!root) throw new Error(`Missing ${host} root`)
   const run = Effect.gen(function* () {
     // Capture the opening tab once. Keep a failed lookup available to the client as a typed error.
     const tab = yield* Effect.cached(
@@ -21,7 +25,7 @@ export function installPopup(
     if (captureTab) yield* Effect.ignore(tab)
     const mount = yield* Effect.provideService(setup, Bindings, {
       mode: "live",
-      host: "popup",
+      host,
       allowed: new Set(bindings),
       tab,
     })
@@ -35,10 +39,13 @@ export function installPopup(
         Cause.hasInterrupts(cause)
           ? Effect.failCause(cause)
           : Effect.sync(() => {
-              root.textContent = "Could not open this popup."
+              root.textContent = openFailure(host)
             }),
       ),
     ),
   )
-  window.addEventListener("pagehide", () => fiber.interruptUnsafe(), { once: true })
+  window.addEventListener("pagehide", (event) => {
+    // A new tab can return from the back-forward cache with its state intact.
+    if (host === "popup" || !event.persisted) fiber.interruptUnsafe()
+  })
 }

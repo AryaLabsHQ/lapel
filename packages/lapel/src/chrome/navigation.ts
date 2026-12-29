@@ -20,6 +20,26 @@ export const context = Binding.handle<"content", ContentContext>(() => ({
   },
 }))
 
+/** The part of the Navigation API used here. TypeScript 5.9's DOM library does not declare it. */
+interface Navigate extends Event {
+  readonly destination: { readonly url: string; readonly sameDocument: boolean }
+  readonly signal: AbortSignal
+  readonly downloadRequest: string | null
+}
+
+interface Navigations {
+  addEventListener(
+    type: "navigate",
+    listener: (event: Navigate) => void,
+    options: AddEventListenerOptions,
+  ): void
+  addEventListener(
+    type: "currententrychange" | "navigatesuccess" | "navigateerror",
+    listener: (event: Event) => void,
+    options: AddEventListenerOptions,
+  ): void
+}
+
 interface Observer {
   /**
    * Snapshot the old page synchronously, even for a link the site may intercept.
@@ -48,7 +68,7 @@ function observe(active: () => boolean, observer: Observer) {
   const { signal } = controller
   const options = { capture: true, signal }
   let current = window.location.href
-  let pending: NavigateEvent | undefined
+  let pending: Navigate | undefined
   let speculative: AbortSignal | undefined
   let changed = false
   let task: number | undefined
@@ -102,7 +122,7 @@ function observe(active: () => boolean, observer: Observer) {
       changed = true
     }
   }
-  const navigate = (event: NavigateEvent) => {
+  const navigate = (event: Navigate) => {
     if (!event.isTrusted || event.defaultPrevented || event.downloadRequest != null || !active())
       return
     const destination = event.destination.url
@@ -122,7 +142,7 @@ function observe(active: () => boolean, observer: Observer) {
     if (pending === event && !signal.aborted && active()) observer.before?.(destination)
   }
 
-  const navigation = window.navigation
+  const { navigation } = window as unknown as { readonly navigation?: Navigations }
   navigation?.addEventListener("navigate", navigate, options)
   navigation?.addEventListener("currententrychange", finish, options)
   navigation?.addEventListener("navigatesuccess", finish, options)

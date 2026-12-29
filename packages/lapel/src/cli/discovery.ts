@@ -52,6 +52,9 @@ export function resourceIndex(plan: Plan, entry: string) {
       case "Browser.Popup":
       case "Browser.PopupCommand":
         return "popup"
+      case "Chrome.NewTab":
+      case "Chrome.NewTabCommand":
+        return "newtab"
       case "Browser.Command":
       case "Browser.ContextMenu":
       case "Chrome.Worker":
@@ -169,19 +172,21 @@ export function inspect(plan: Plan, entry: string, catalog: readonly TestRef[], 
   const nodes = id === undefined || installed.length ? ids.map((key) => node(key)) : []
   if (installed.length) validateResources(nodes, installed, target)
   if (id === undefined) {
-    const { popup, worker } = plan
+    const { popup, newTab, worker } = plan
+    const page = <P extends { readonly entry: string; readonly styles?: readonly string[] }>(
+      declared: P,
+    ) => ({
+      ...declared,
+      entry: localPath(root, declared.entry),
+      ...(declared.styles && { styles: declared.styles.map((style) => localPath(root, style)) }),
+    })
     return {
       ...plan,
       target,
       scripts: plan.scripts.map((script) => ({ ...script, entry: localPath(root, script.entry) })),
       ...(worker && { worker: { ...worker, entry: localPath(root, worker.entry) } }),
-      ...(popup && {
-        popup: {
-          ...popup,
-          entry: localPath(root, popup.entry),
-          ...(popup.styles && { styles: popup.styles.map((style) => localPath(root, style)) }),
-        },
-      }),
+      ...(popup && { popup: page(popup) }),
+      ...(newTab && { newTab: page(newTab) }),
       nodes,
       tests,
     }

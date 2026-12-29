@@ -12,6 +12,7 @@ import {
   route,
   type Sender,
 } from "../../src/chrome/channel.ts"
+import { NewTab } from "../../src/chrome/new-tab.ts"
 import type { Reply } from "../../src/protocol.ts"
 import { make } from "../../src/resource.ts"
 
@@ -391,4 +392,104 @@ test("closing an entry interrupts pending work and settles the accepted reply on
   expect(await result.promise).toMatchObject({ _tag: "Defect" })
   expect(interrupted).toHaveBeenCalledTimes(1)
   expect(respond).toHaveBeenCalledTimes(1)
+})
+
+test("a worker tells the new tab apart from every other extension page", () => {
+  const overridden = {
+    ...runtime,
+    getManifest: () => ({
+      ...runtime.getManifest(),
+      chrome_url_overrides: { newtab: "newtab.html" },
+    }),
+  }
+  const newTab = NewTab("NewTab", { title: "New tab", entry: "./new-tab.ts" })
+  const own = { id: runtime.id, url: runtime.getURL("newtab.html") }
+  const accepts = (
+    caller: typeof panel,
+    sender: Sender,
+    identity: Parameters<typeof acceptWorker>[3] = overridden,
+  ) =>
+    acceptWorker([route(rpc, Effect.succeed, undefined, [caller])], request, sender, identity) !==
+    undefined
+  const tab = (url: string) => ({ ...own, tab: { id: 3, incognito: false, url } })
+  for (const sender of [
+    own,
+    { ...own, frameId: 0, origin: "chrome-extension://extension" },
+    tab("chrome://newtab/"),
+    tab(own.url),
+  ])
+    expect(accepts(newTab, sender)).toBe(true)
+  for (const sender of [
+    popup,
+    page,
+    { ...own, id: "other" },
+    { ...own, url: runtime.getURL("options.html") },
+    { ...own, url: `${own.url}?spoof` },
+    { ...own, url: "chrome://newtab/" },
+    { ...own, frameId: 1 },
+    { ...own, origin: page.origin },
+    tab(page.url),
+    tab(popup.url),
+  ])
+    expect(accepts(newTab, sender)).toBe(false)
+  expect(accepts(newTab, own, runtime)).toBe(false)
+  // Only the new tab is shown to the user under Chrome's own address.
+  expect(accepts(panel, own)).toBe(false)
+  expect(accepts(panel, popup)).toBe(true)
+  expect(accepts(panel, { ...popup, tab: tab("chrome://newtab/").tab })).toBe(false)
+})
+
+const local = "file:///tmp/data/a.json"
+const fileSender = {
+  id: runtime.id,
+  url: local,
+  origin: "null",
+  frameId: 0,
+  tab: { id: 3, incognito: false, url: local },
+}
+const caller = (matches: readonly string[], extra: object = {}) =>
+  Object.assign(make("Browser.ContentScript", "Local", Effect.void), { matches, ...extra })
+const accepted = (source: ReturnType<typeof caller>, sender: Sender) =>
+  acceptWorker([route(rpc, Effect.succeed, undefined, [source])], request, sender, runtime) !==
+  undefined
+const reason = { broadAccess: "Opens local files" }
+
+test.each([["file:///*"], ["file:///tmp/data/*"], ["<all_urls>"]])(
+  "a script matching %s may call from a local file",
+  (pattern) => {
+    const script = caller([pattern], reason)
+    for (const sender of [
+      fileSender,
+      { ...fileSender, origin: "file://" },
+      { id: runtime.id, url: local, frameId: 0, tab: { id: 3, incognito: true } },
+      { ...fileSender, url: `${local}#top`, tab: { ...fileSender.tab, url: `${local}?q` } },
+    ])
+      expect(accepted(script, sender)).toBe(true)
+    for (const sender of [
+      { ...fileSender, origin: "https://app.example.test" },
+      { ...fileSender, origin: "chrome-extension://extension" },
+      { ...fileSender, frameId: 1 },
+      { ...fileSender, tab: { ...fileSender.tab, url: page.url } },
+      { ...fileSender, tab: { ...fileSender.tab, url: "chrome://settings/" } },
+      { ...fileSender, url: "data:text/html,x" },
+    ])
+      expect(accepted(script, sender)).toBe(false)
+    // Without its reason the declaration never passed planning.
+    expect(accepted(caller([pattern]), fileSender)).toBe(false)
+  },
+)
+
+test("local senders are rejected without a matching file pattern", () => {
+  for (const script of [
+    caller(["https://*.example.test/docs/*"]),
+    caller(["*://*/*"], reason),
+    caller(["file:///srv/*"], reason),
+  ])
+    expect(accepted(script, fileSender)).toBe(false)
+})
+
+test("a script in the page's own world can never call the worker", () => {
+  const matches = ["https://*.example.test/docs/*"]
+  expect(accepted(caller(matches), page)).toBe(true)
+  expect(accepted(caller(matches, { world: "main" }), page)).toBe(false)
 })

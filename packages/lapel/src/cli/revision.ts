@@ -160,13 +160,10 @@ export function assertInputs(
   files = snapshot(entry, outdir).files,
 ) {
   const root = realpathSync(dirname(entry))
-  const popup = graph.popup
   const paths = graph.scripts.map((script) => script.entry)
   if (graph.worker) paths.push(graph.worker.entry)
-  if (popup) {
-    paths.push(popup.entry)
-    paths.push(...(popup.styles ?? []))
-  }
+  for (const page of [graph.popup, graph.newTab])
+    if (page) paths.push(page.entry, ...(page.styles ?? []))
   if (
     ![
       basename(entry),

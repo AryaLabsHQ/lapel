@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs"
 import { join, resolve, sep } from "node:path"
+import type { BunPlugin } from "bun"
 import type { Plan } from "../plan.ts"
 import { resolveThroughParent } from "./paths.ts"
 
@@ -8,6 +9,32 @@ const pathKey = (path: string) => path.normalize("NFC").toLowerCase()
 function contains(root: string, path: string) {
   return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
 }
+
+function decode(path: string) {
+  try {
+    return decodeURI(path)
+  } catch {
+    throw new Error(`Invalid escape in stylesheet url(${path})`)
+  }
+}
+
+/** Leave a root-relative url() in a page's stylesheet alone when public/ ships that file. */
+export const publicAssets = (publicDir: string | undefined): BunPlugin => ({
+  name: "lapel-public-assets",
+  setup(build) {
+    if (publicDir === undefined) return
+    const root = resolve(publicDir)
+    build.onResolve({ filter: /^\/(?!\/)/ }, ({ path, kind }) => {
+      if (kind !== "url-token") return
+      const [name = ""] = decode(path).split(/[?#]/, 1)
+      const file = join(root, name)
+      // Hidden files stay out of the package, so a reference to one is a broken link.
+      if (name.includes("/.") || !contains(root, file)) return
+      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return
+      return { path, external: true }
+    })
+  },
+})
 
 export function withAssets(
   generated: ReadonlyMap<string, string>,

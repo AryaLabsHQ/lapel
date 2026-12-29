@@ -27,7 +27,12 @@ export const faultSteps = [
   Schema.Struct({ op: Schema.Literal("clock.resume") }),
   Schema.Struct({ op: Schema.Literal("fixture.disconnect") }),
   Schema.Struct({ op: Schema.Literal("fixture.reconnect") }),
-  Schema.Struct({ op: Schema.Literal("storage.corrupt"), key: Key, value: Schema.Json }),
+  Schema.Struct({
+    op: Schema.Literal("storage.corrupt"),
+    key: Key,
+    value: Schema.Json,
+    area: Schema.optionalKey(Schema.Literal("sync")),
+  }),
 ] as const
 
 export type FaultArm = (typeof faultArms)[number]["Type"]

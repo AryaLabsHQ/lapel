@@ -47,9 +47,12 @@ export function installedRequirement(node: Resource | undefined) {
     case "Chrome.ContentCommand":
       return "overlay.command"
     case "Browser.ContentScript":
-      return node.automatic ? "page.expectScript" : undefined
+      // A main-world script has no trace hooks, so nothing can show that it ran.
+      return node.automatic && !("world" in node.automatic) ? "page.expectScript" : undefined
     case "Browser.Popup":
       return "popup.open"
+    case "Chrome.NewTab":
+      return "newTab.open"
   }
 }
 
@@ -75,6 +78,7 @@ export function installedObservation(id: string, required: Operation, scenario: 
   let baseline: "document" | "click" | undefined
   let script: string | undefined
   let terminated = false
+  let tab = false
   let trigger: BrowserOperation | undefined
   let reply:
     | { action: string; caller: string; outcome: BrowserOperation; reply: "success" | "failure" }
@@ -84,7 +88,21 @@ export function installedObservation(id: string, required: Operation, scenario: 
     if (control === "preview") preview = true
     if (control === "endPreview") preview = false
     if (op === "background.terminate") terminated = true
-    if (op === "page.open" || op === "page.navigate" || op === "popup.open") {
+    if (op.startsWith("newTab.")) {
+      if (terminated && (op === "newTab.open" || op === "newTab.reload")) trigger = op
+      if (op === "newTab.open" && resource === id) tab = true
+      if (
+        required === "newTab.open" &&
+        tab &&
+        (op === "newTab.expectText" || op === "newTab.expectAttached")
+      )
+        return { outcome: op }
+      // Another document's input or startup cannot be credited to this page's script.
+      if (op === "newTab.open" || op === "newTab.click" || op === "newTab.fill") {
+        script = undefined
+        baseline = undefined
+      }
+    } else if (op === "page.open" || op === "page.navigate" || op === "popup.open") {
       if (terminated) trigger = op
       panel = op === "popup.open" ? resource : undefined
       script = undefined
@@ -180,7 +198,12 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
   if (steps.length && (steps[0]?.op === "extension.installPrevious") !== !!previous) return false
   if (previousSha256 !== (steps.length ? previous : undefined)) return false
   const owner = installedRequirement(resources.get(test.id))
-  if (owner !== "worker.run" && owner !== "page.expectScript" && owner !== "popup.open")
+  if (
+    owner !== "worker.run" &&
+    owner !== "page.expectScript" &&
+    owner !== "popup.open" &&
+    owner !== "newTab.open"
+  )
     return false
   const validProbe = probeValidator()
   const scripts = new Set<string>()
@@ -189,6 +212,7 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
   let sameId = false
   let page = false
   let panel: string | undefined
+  let tabs = 0
   let checkpoint = false
   let faults = 0
   let confirmed = 0
@@ -225,7 +249,14 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
     )
       return false
     if (cold === "stopped") {
-      if (op !== "page.open" && op !== "page.navigate" && op !== "popup.open") return false
+      if (
+        op !== "page.open" &&
+        op !== "page.navigate" &&
+        op !== "popup.open" &&
+        op !== "newTab.open" &&
+        op !== "newTab.reload"
+      )
+        return false
       cold = "triggered"
     } else if (
       cold === "triggered" &&
@@ -248,7 +279,16 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
     }
     if (op === "fixture.expectPending" && online === false) return false
 
+    if (op.startsWith("newTab.") && op !== "newTab.open" && !tabs) return false
+
     switch (op) {
+      case "newTab.open":
+        if (panel || node?.type !== "Chrome.NewTab") return false
+        tabs++
+        continue
+      case "newTab.close":
+        tabs--
+        break
       case "keyboard.press":
       case "menu.choose":
       case "clipboard.expectText":
@@ -296,7 +336,7 @@ export function validInstallation(scenario: Scenario, test: TestRef, resources: 
         if (index !== 0 || !previous) return false
         break
       case "extension.upgrade":
-        if (!previous || upgraded || panel) return false
+        if (!previous || upgraded || panel || tabs) return false
         upgraded = true
         scripts.clear()
         page = false

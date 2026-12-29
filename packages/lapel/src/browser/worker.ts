@@ -75,7 +75,8 @@ export function installWorker(
       const inFrame =
         info.frameUrl !== undefined ||
         (route.contexts.length === 1 && route.contexts[0] === "frame")
-      invoke(route, tab?.id, info.frameId ?? (inFrame ? -1 : 0), direct)
+      const clicked = info.frameId ?? (inFrame ? -1 : 0)
+      invoke(route, tab?.id, route.frame === "top" ? 0 : clicked, direct)
     })
   }
 }

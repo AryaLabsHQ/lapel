@@ -1,6 +1,6 @@
 import { Cause, Data, Duration, Effect, Schema, type Scope } from "effect"
 import type { Command, ContextMenu } from "../browser/index.ts"
-import { type Storage as LocalStorage, storageCodec } from "../chrome/storage.ts"
+import { type StorageArea, type Storage as LocalStorage, storageCodec } from "../chrome/storage.ts"
 import type { Method, methods } from "../chrome/worker-actions.ts"
 import type { ScriptRegistration } from "../registration.ts"
 import type { Resource } from "../resource.ts"
@@ -12,11 +12,17 @@ import {
   popupControls,
 } from "./controls.ts"
 import { clockApi, corruptApi, documentFixtures, faultApi, fixtureApi } from "./fixture-session.ts"
-import { type BrowserService, BrowserStep, type Installation, isFixturePage } from "./protocol.ts"
+import {
+  type BrowserService,
+  BrowserStep,
+  type Installation,
+  isFixturePage,
+  type Refusal,
+} from "./protocol.ts"
 import { BrowserScenario, Driver, type Execute } from "./session.ts"
 
 export type { Fault } from "./fixture-session.ts"
-export type { Installation } from "./protocol.ts"
+export type { Installation, Refusal } from "./protocol.ts"
 
 export const Page = "page" as const
 export const Network = "fixture" as const
@@ -25,6 +31,8 @@ export const Clipboard = "clipboard" as const
 export const Storage = "storage" as const
 export const Menu = "menu" as const
 export const Popup = "popup" as const
+/** Drive the extension's Chrome new tab page. */
+export const NewTab = "newTab" as const
 export const Background = "background" as const
 export const Extension = "extension" as const
 /** Inject storage and reply faults into the installed worker. */
@@ -34,10 +42,11 @@ export const Clock = "clock" as const
 
 type Shortcut = ReturnType<typeof Command>
 type MenuItem = ReturnType<typeof ContextMenu> & { readonly shortcut?: never }
-type Panel = Resource<void> & { readonly commands: unknown }
+type Panel = Resource<void> & { readonly commands: unknown; readonly surface?: never }
+type NewTabPage = Resource<void> & { readonly surface: "newtab" }
 type Script = Resource<ScriptRegistration> & { readonly matches: readonly string[] }
 type Worker = Resource<void> & { readonly [methods]: Readonly<Record<string, unknown>> }
-type InstalledTarget = Panel | Worker | Script
+type InstalledTarget = Panel | NewTabPage | Worker | Script
 type ActionArgs<P, S, E> = NoInfer<
   ([P] extends [typeof Schema.Void.Type] ? { readonly payload?: P } : { readonly payload: P }) &
     (
@@ -56,6 +65,7 @@ type Fields<A> = {
 type StringKey<A> = { [K in keyof A]-?: A[K] extends string ? K : never }[keyof A] & string
 type Frame = { readonly frame?: string }
 type Match = { readonly contains?: boolean }
+type Area = { readonly area?: StorageArea }
 type Step = BrowserStep["op"]
 type Request<Op extends Step> = Omit<Extract<BrowserStep, { op: Op }>, "op">
 type FieldRequest = { readonly op: "storage.expectFields"; readonly fields: object } & Omit<
@@ -66,12 +76,54 @@ export class ScenarioError extends Data.TaggedError("ScenarioError")<{
   readonly operation: Step
   readonly reason: "Closed" | "Busy" | "StaleDocument" | "InvalidStep" | "DriverFailed"
   readonly cause?: unknown
-}> {}
+  readonly detail?: Refusal
+}> {
+  override get message() {
+    return this.detail ?? ""
+  }
+}
 
 const strict = { onExcessProperty: "error" } as const
 const decodeStep = Schema.decodeUnknownEffect(BrowserStep, strict)
 const decodeScenario = Schema.decodeUnknownOption(BrowserScenario, strict)
-const invalid = (operation: Step) => new ScenarioError({ operation, reason: "InvalidStep" })
+const invalid = (operation: Step, detail?: Refusal) =>
+  new ScenarioError({ operation, reason: "InvalidStep", ...(detail && { detail }) })
+const inArea = ({ area }: Area) => (area && area !== "local" ? { area } : {})
+
+const unavailable = "This operation is not available at this point of the scenario."
+const installedOnly: ReadonlySet<Step> = new Set<Step>([
+  "extension.installPrevious",
+  "extension.upgrade",
+  "extension.expectSameId",
+  "fixture.expectPending",
+  "fixture.service",
+  "fixture.disconnect",
+  "fixture.reconnect",
+  "clock.pause",
+  "clock.advance",
+  "clock.resume",
+  "fault.refuseWrite",
+  "fault.storageUnavailable",
+  "fault.dropReply",
+  "fault.holdReply",
+  "fault.expectInjected",
+  "fault.recover",
+  "page.expectActive",
+  "page.history",
+  "page.fetch",
+  "page.permission",
+  "page.viewport",
+  "page.media",
+  "page.time",
+  "page.control",
+  "page.expectScript",
+  "page.expectAction",
+  "popup.control",
+  "popup.expectAction",
+  "storage.corrupt",
+  "storage.checkpoint",
+  "storage.expectUnchanged",
+])
 
 function services(execute: Execute, { installation, covers }: BrowserScenario) {
   const scripts = new Set<string>()
@@ -89,93 +141,116 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
     : "current"
   const checkpoints = new WeakMap<StorageCheckpoint, number>()
   let nextToken = 0
+  const tabs = new Set<number>()
+  let nextTab = 0
 
-  function allowed(step: BrowserStep) {
-    if (phase === "pending") return step.op === "extension.installPrevious"
+  function refusal(step: BrowserStep): Refusal | undefined {
+    const when = (ok: boolean, why: Refusal = unavailable) => (ok ? undefined : why)
+    if (!installation && installedOnly.has(step.op))
+      return "This operation requires an installed scenario."
+    if (phase === "pending") return when(step.op === "extension.installPrevious")
     if (step.op === "popup.control" || step.op === "page.control") {
       const { control } = step
       if ("command" in control) {
-        if (preview || phase === "previous") return false
+        if (preview || phase === "previous") return unavailable
         const owner = control.command.split("/")[0]
         if (!owner || (step.op === "popup.control" ? owner !== popup?.id : !scripts.has(owner)))
-          return false
+          return unavailable
       }
     }
     switch (step.op) {
       case "extension.installPrevious":
-        return false
+        return unavailable
       case "extension.upgrade":
-        return phase === "previous" && !preview
+        if (tabs.size) return "Close every new tab before upgrading."
+        return when(phase === "previous" && !preview)
       case "extension.expectSameId":
-        return phase === "upgraded"
+        return when(phase === "upgraded")
       case "page.open":
       case "page.navigate":
-        if (!installation) return step.url === undefined
-        if (step.op === "page.open" ? document !== undefined : document === undefined) return false
-        return !popup && isFixturePage(step, installation)
+        if (!installation)
+          return when(
+            step.url === undefined,
+            "Only an installed scenario can set a fixture url or responses.",
+          )
+        if (popup) return "Close the popup first."
+        return when(
+          (step.op === "page.open" ? document === undefined : document !== undefined) &&
+            isFixturePage(step, installation),
+        )
       case "fixture.expectPending":
-        return online !== false && !!installation?.origins.includes(new URL(step.route.url).origin)
+        return when(
+          online !== false && !!installation?.origins.includes(new URL(step.route.url).origin),
+        )
       case "fixture.service":
-        return !!installation?.origins.includes(new URL(step.route.url).origin)
+        return when(!!installation?.origins.includes(new URL(step.route.url).origin))
       case "fixture.disconnect":
       case "fixture.reconnect":
-        return !!installation && online !== (step.op === "fixture.reconnect")
+        return when(online !== (step.op === "fixture.reconnect"))
       case "clock.pause":
       case "clock.advance":
       case "clock.resume":
-        return !!installation && phase !== "previous" && paused === (step.op !== "clock.pause")
+        return when(phase !== "previous" && paused === (step.op !== "clock.pause"))
       case "fault.refuseWrite":
       case "fault.storageUnavailable":
       case "fault.dropReply":
       case "fault.holdReply":
       case "fault.expectInjected":
       case "fault.recover":
-        return !!installation && phase !== "previous"
+        return when(phase !== "previous")
       case "page.expectActive":
-        return !!installation && !!document
+        return when(!!document, "Open a fixture page with page.open first.")
       case "page.history":
       case "page.fetch":
-        return (
-          !!installation &&
-          !!document &&
-          new URL(step.url).origin === origin &&
-          (step.op === "page.fetch" || !popup)
-        )
+        if (!document) return "Open a fixture page with page.open first."
+        if (new URL(step.url).origin !== origin) return unavailable
+        return when(step.op === "page.fetch" || !popup, "Close the popup first.")
       case "page.permission":
-        return !!installation && !!document && !popup && !!origin?.startsWith("https://")
+        if (popup) return "Close the popup first."
+        return when(!!document && !!origin?.startsWith("https://"))
       case "page.viewport":
       case "page.media":
       case "page.time":
       case "page.control":
-        return !!installation && !!document && !popup
+        if (!document) return "Open a fixture page with page.open first."
+        return when(!popup, "Close the popup first.")
       case "popup.open":
-        return !installation || (!!document && !popup)
+        if (!installation) return
+        if (!document) return "Open a fixture page with page.open first."
+        return when(!popup, "Close the popup first.")
       case "popup.control": {
-        if (!installation || !popup) return false
+        if (!popup) return "Open the popup first."
         const { control } = step
-        if (control.kind === "preview") return !preview
-        if (control.kind === "endPreview") return preview
-        return true
+        if (control.kind === "preview") return when(!preview, "End the popup preview first.")
+        return when(control.kind !== "endPreview" || preview)
       }
       case "popup.close":
       case "popup.click":
       case "popup.expectText":
-        return !installation || (!!popup && !preview)
+        if (!installation) return
+        if (!popup) return "Open the popup first."
+        return when(!preview, "End the popup preview first.")
       case "popup.expectAction":
-        return !!installation && !!popup && !preview && phase !== "previous"
+        if (!popup) return "Open the popup first."
+        if (preview) return "End the popup preview first."
+        return when(phase !== "previous")
       case "page.expectScript":
       case "page.expectAction":
-        return !!installation && !!document && !popup && phase !== "previous"
-      case "storage.expectAll":
-      case "storage.expectAbsent":
-      case "storage.seed":
-      case "storage.corrupt":
-      case "storage.expectRaw":
-      case "storage.checkpoint":
-      case "storage.expectUnchanged":
-        return !!installation
+        if (!document) return "Open a fixture page with page.open first."
+        if (popup) return "Close the popup first."
+        return when(phase !== "previous")
+      case "newTab.open":
+        return when(!popup, "Close the popup first.")
+      case "newTab.click":
+      case "newTab.fill":
+      case "newTab.expectText":
+      case "newTab.expectAttached":
+      case "newTab.expectAbsent":
+      case "newTab.reload":
+      case "newTab.close":
+        return when(tabs.has(step.token), "This new tab is not open.")
       default:
-        return true
+        return
     }
   }
 
@@ -193,7 +268,8 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       return Effect.suspend(() => decodeStep(step)).pipe(
         Effect.catchCause(() => Effect.fail(invalid(operation))),
         Effect.flatMap((request) => {
-          if (!allowed(request)) return Effect.fail(invalid(operation))
+          const refused = refusal(request)
+          if (refused) return Effect.fail(invalid(operation, refused))
           if (
             (request.op === "popup.control" || request.op === "page.control") &&
             "command" in request.control &&
@@ -237,6 +313,8 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
             Effect.tap(
               Effect.sync(() => {
                 if (request.op === "page.expectScript") scripts.add(request.script)
+                if (request.op === "newTab.open") tabs.add(request.token)
+                if (request.op === "newTab.close") tabs.delete(request.token)
                 if (request.op === "popup.control") {
                   if (request.control.kind === "preview") preview = true
                   if (request.control.kind === "endPreview") preview = false
@@ -348,6 +426,24 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
     }
   }
 
+  function tabApi(token: number) {
+    const element =
+      (op: "newTab.click" | "newTab.expectAttached" | "newTab.expectAbsent") =>
+      (selector: string) =>
+        send({ op, token, selector })
+    return {
+      click: element("newTab.click"),
+      fill: (selector: string, value: string) =>
+        send({ op: "newTab.fill", token, selector, value }),
+      expectText: (selector: string, text: string, options: Match = {}) =>
+        send({ ...options, op: "newTab.expectText", token, selector, text }),
+      expectAttached: element("newTab.expectAttached"),
+      expectAbsent: element("newTab.expectAbsent"),
+      reload: () => send({ op: "newTab.reload", token }),
+      close: () => send({ op: "newTab.close", token }),
+    }
+  }
+
   const session = { send, active: () => live && !settled }
   const faults = faultApi(session)
   const api = {
@@ -362,6 +458,15 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
     page: {
       open: (input: Request<"page.open">) => load("page.open", input),
       navigate: (input: Request<"page.navigate">) => load("page.navigate", input),
+    },
+    newTab: {
+      /** Open the extension's page through chrome://newtab. Each call opens another tab. */
+      open: (page: NewTabPage) =>
+        Effect.gen(function* () {
+          const token = ++nextTab
+          yield* send({ op: "newTab.open", newTab: page.id, token })
+          return tabApi(token)
+        }),
     },
     keyboard: {
       press: (command: Shortcut, options: { readonly keys?: string } = {}) =>
@@ -394,12 +499,19 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
         send({ ...options, op: "clipboard.expectText", text }),
     },
     storage: {
-      expectAll: (values: Schema.JsonObject) => send({ op: "storage.expectAll", values }),
-      expectAbsent: (key: string) => send({ op: "storage.expectAbsent", key }),
-      seed: (values: Schema.JsonObject) => send({ op: "storage.seed", values }),
+      expectAll: (values: Schema.JsonObject, options: Area = {}) =>
+        send({ ...inArea(options), op: "storage.expectAll", values }),
+      expectAbsent: (key: string, options: Area = {}) =>
+        send({ ...inArea(options), op: "storage.expectAbsent", key }),
+      seed: (values: Schema.JsonObject, options: Area = {}) =>
+        send({ ...inArea(options), op: "storage.seed", values }),
       corrupt: corruptApi(send),
-      expectRaw: (key: string, path: Request<"storage.expectRaw">["path"], expected: Schema.Json) =>
-        send({ op: "storage.expectRaw", key, path, expected }),
+      expectRaw: (
+        key: string,
+        path: Request<"storage.expectRaw">["path"],
+        expected: Schema.Json,
+        options: Area = {},
+      ) => send({ ...inArea(options), op: "storage.expectRaw", key, path, expected }),
       checkpoint: (keys: readonly string[]) =>
         Effect.gen(function* () {
           const token = ++nextToken
@@ -431,7 +543,7 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
                 Effect.catchCause(() => Effect.fail(invalid("storage.expect"))),
               )
             : yield* encode(expected)
-          yield* send({ op: "storage.expect", key, record })
+          yield* send({ ...inArea(store), op: "storage.expect", key, record })
         }),
       /** Match selected primitive fields of the stored JSON, allowing dynamic sibling values. */
       expectFields: <A extends object>(
@@ -441,6 +553,7 @@ function services(execute: Execute, { installation, covers }: BrowserScenario) {
       ) => {
         const { key, version } = store[storageCodec]
         return send({
+          ...inArea(store),
           op: "storage.expectFields",
           key,
           version,
@@ -472,10 +585,12 @@ type Api = ReturnType<typeof services>["api"]
 export type Document = Effect.Success<ReturnType<Api["page"]["open"]>>
 export type StorageDriver = Api["storage"]
 export type Popup = Api["popup"]
+/** One open new tab. Its handle keeps working across reload. */
+export type NewTabDocument = Effect.Success<ReturnType<Api["newTab"]["open"]>>
 type Resolved<U extends Uses> = { readonly [K in keyof U]: Api[U[K]] }
 type ScenarioTarget =
   | {
-      readonly target: Shortcut | MenuItem | Panel
+      readonly target: Shortcut | MenuItem | Panel | NewTabPage
       readonly installation?: never
       readonly covers?: never
     }

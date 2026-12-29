@@ -1,8 +1,10 @@
 import type { BrowserContext, Frame, Page } from "playwright"
-import { type BrowserStep, matchesStorage } from "../testing/protocol.ts"
+import { type BrowserStep, Refused } from "../testing/protocol.ts"
 import type { Menus, ScenarioDriver, StepObservation } from "./browser-driver.ts"
 import type { NativeDisplay } from "./chrome-native.ts"
+import { newTabs } from "./chrome-newtab.ts"
 import * as Observation from "./observations.ts"
+import { storageCheckpoints, type StorageCheckpoints } from "./storage-checkpoints.ts"
 import { openToolbar, resetStorage } from "./test-chrome.ts"
 
 async function observe(predicate: () => Promise<boolean>) {
@@ -16,14 +18,14 @@ async function observe(predicate: () => Promise<boolean>) {
 
 // Serialized into the actual popup target. The protocol carries data only.
 export async function interact(
-  step: Extract<BrowserStep, { op: "popup.click" | "popup.expectText" }>,
+  step: Extract<BrowserStep, { op: "popup.click" | "popup.expectText" | "newTab.expectText" }>,
   system: boolean,
 ) {
   const deadline = performance.now() + 4000
   while (performance.now() < deadline) {
     const el = document.querySelector(step.selector)
     if (document.readyState === "complete" && el instanceof HTMLElement && el.checkVisibility()) {
-      if (step.op === "popup.expectText") {
+      if (step.op !== "popup.click") {
         if (step.contains ? el.textContent?.includes(step.text) : el.textContent === step.text)
           return true
       } else if (!el.matches(':disabled, [aria-disabled="true"]')) {
@@ -85,14 +87,22 @@ export async function chromeScenario(
   id: string,
   display: NativeDisplay | undefined,
   menus: Menus,
+  uses: readonly string[] = [],
 ): Promise<ScenarioDriver> {
   const pages: Page[] = []
   let popup: Awaited<ReturnType<typeof openToolbar>> | undefined
+  let checkpoints: StorageCheckpoints | undefined
+  const tabs = newTabs(context, id)
   async function close() {
     try {
       await popup?.[Symbol.asyncDispose]()
     } finally {
-      await Promise.all(pages.map((page) => page.close()))
+      try {
+        await tabs[Symbol.asyncDispose]()
+        await checkpoints?.[Symbol.asyncDispose]()
+      } finally {
+        await Promise.all(pages.map((page) => page.close()))
+      }
     }
   }
   try {
@@ -100,6 +110,8 @@ export async function chromeScenario(
     const storage = await context.newPage()
     pages.push(storage)
     await resetStorage(storage, id)
+    // A tab opened later would dismiss an open popup.
+    if (uses.includes("storage")) checkpoints = await storageCheckpoints(context, id)
     await display?.clear()
     const page = await context.newPage()
     pages.push(page)
@@ -140,7 +152,41 @@ export async function chromeScenario(
           await page.bringToFront()
           return Observation.fixture
         }
-        if (!url || page.url() !== url) throw new Error("Expected a fixture page")
+        // Opening a tab dismisses the toolbar popup.
+        if (step.op === "newTab.open" && popup) throw new Refused("Close the popup first.")
+        switch (step.op) {
+          case "newTab.open":
+          case "newTab.click":
+          case "newTab.fill":
+          case "newTab.expectText":
+          case "newTab.expectAttached":
+          case "newTab.expectAbsent":
+          case "newTab.reload":
+          case "newTab.close":
+            await tabs.step(step)
+            return Observation.playwright
+          case "storage.seed":
+          case "storage.expect":
+          case "storage.expectFields":
+          case "storage.expectAll":
+          case "storage.expectAbsent":
+          case "storage.expectRaw":
+            checkpoints ??= await storageCheckpoints(context, id)
+            await checkpoints.step(step)
+            return step.op === "storage.seed" ? Observation.fixture : Observation.playwright
+          case "background.terminate":
+            await stopWorker(context, page, id)
+            return Observation.cdp
+          case "background.expectRunning":
+            await observe(async () =>
+              context
+                .serviceWorkers()
+                .some((worker) => worker.url() === `chrome-extension://${id}/worker.js`),
+            )
+            return Observation.playwright
+        }
+        if (!url || page.url() !== url)
+          throw new Refused("Open a fixture page with page.open first.")
         switch (step.op) {
           case "page.selectText":
           case "page.click":
@@ -195,18 +241,6 @@ export async function chromeScenario(
             })
             return Observation.x11
           }
-          case "storage.expect":
-          case "storage.expectFields":
-            await observe(async () =>
-              matchesStorage(
-                step,
-                await storage.evaluate(
-                  async (key) => (await chrome.storage.local.get(key))[key],
-                  step.key,
-                ),
-              ),
-            )
-            return Observation.playwright
           case "popup.open":
             if (popup) throw new Error("Popup already open")
             popup = await openToolbar(page, id)
@@ -224,16 +258,6 @@ export async function chromeScenario(
             await popup[Symbol.asyncDispose]()
             popup = undefined
             return Observation.cdp
-          case "background.terminate":
-            await stopWorker(context, page, id)
-            return Observation.cdp
-          case "background.expectRunning":
-            await observe(async () =>
-              context
-                .serviceWorkers()
-                .some((worker) => worker.url() === `chrome-extension://${id}/worker.js`),
-            )
-            return Observation.playwright
           default:
             throw new Error("Expected an installed Chrome scenario")
         }

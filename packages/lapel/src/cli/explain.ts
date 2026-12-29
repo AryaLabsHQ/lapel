@@ -1,6 +1,8 @@
 import { panelDefinition } from "../chrome/panel.ts"
 import type { Plan } from "../plan.ts"
+import { isPageCommand } from "./check.ts"
 import { resourceIndex } from "./discovery.ts"
+import { storageOperation } from "./discovery/sources.ts"
 import { explainSources, safeFile } from "./explain-source.ts"
 import { appliesTo, matchesId, type TestRef, validateResources } from "./protocol.ts"
 
@@ -33,7 +35,7 @@ export function explain(plan: Plan, entry: string, catalog: readonly TestRef[], 
   )
   const lookup = explainSources(source)
   const unknowns: string[] = []
-  function popup(key: string) {
+  function pageCommand(key: string) {
     const owner = source.owners?.get(key)
     if (!owner || !("commands" in owner) || !owner.commands || typeof owner.commands !== "object")
       return
@@ -41,15 +43,17 @@ export function explain(plan: Plan, entry: string, catalog: readonly TestRef[], 
     if (!spec) return
     const name = key.slice(key.lastIndexOf("/") + 1)
     return {
-      ...lookup.panel(owner.commands, name, current.implementation, spec.query),
+      ...lookup.panel(owner.commands, name, current.implementation, spec),
       commandHandler: lookup.exported(spec.run),
       invalidates: spec.invalidates ?? [],
       query: !!spec.query,
+      subscription: !!spec.subscription,
     }
   }
-  const panel = current.type === "Browser.PopupCommand" ? popup(id) : undefined
-  if (current.type === "Browser.PopupCommand" && !panel) unknowns.push(`${id} command metadata`)
-  if (panel && !panel.query && !panel.handlers.length) unknowns.push(`${id} UI dispatch site`)
+  const panel = isPageCommand(current.type) ? pageCommand(id) : undefined
+  if (isPageCommand(current.type) && !panel) unknowns.push(`${id} command metadata`)
+  if (panel && !panel.query && !panel.handlers.length)
+    unknowns.push(`${id} ${panel.subscription ? "subscription" : "UI dispatch"} site`)
   const invalidates = panel?.invalidates ?? []
   const roots = [current, ...invalidates.map((query) => node(query))]
   const seen = new Set<string>()
@@ -94,7 +98,7 @@ export function explain(plan: Plan, entry: string, catalog: readonly TestRef[], 
       }
     })
   const persistence = reached.flatMap((item) => {
-    if (!/^Storage(?:Record)?\/[^/]+\/(read|write)$/.test(item.id)) return []
+    if (!storageOperation.test(item.id)) return []
     const definition = safeFile(item.definition)
     if (!definition) unknowns.push(`${item.id} storage declaration`)
     return [
@@ -115,7 +119,7 @@ export function explain(plan: Plan, entry: string, catalog: readonly TestRef[], 
   const consumers = new Set([id])
   for (const key of consumers) {
     for (const caller of node(key).consumers) {
-      if (caller === plan.popup?.id) continue
+      if (caller === plan.popup?.id || caller === plan.newTab?.id) continue
       consumers.add(caller)
       related.add(caller)
     }
@@ -133,6 +137,7 @@ export function explain(plan: Plan, entry: string, catalog: readonly TestRef[], 
     entry: safeFile(current.implementation),
     commandHandler: panel?.commandHandler,
     uiHandlers: panel?.handlers ?? [],
+    ...(panel?.subscription && { subscription: true as const }),
     invalidates,
     bindings,
     actions,

@@ -191,12 +191,22 @@ export function explainSources({ root, owners, locations }: Index) {
     return at(ref.file, source && declaration(source.body, ref.name), ref.name)
   }
 
-  function panel(commands: object, name: string, file: string | undefined, query?: object) {
+  function panel(
+    commands: object,
+    name: string,
+    file: string | undefined,
+    { query, subscription }: { readonly query?: object; readonly subscription?: true },
+  ) {
     const table = exported(commands)
     const source = read(table?.file)
     const call = source && table?.name && initial(declaration(source.body, table.name))
     const spec =
-      call && call.type === "CallExpression" ? property(call.arguments[1], name) : undefined
+      call && call.type === "CallExpression"
+        ? property(
+            subscription ? value(call.arguments[2], "subscriptions") : call.arguments[1],
+            name,
+          )
+        : undefined
     const definition = query
       ? exported(query)
       : spec && source
@@ -211,9 +221,14 @@ export function explainSources({ root, owners, locations }: Index) {
       const module = ref?.source ?? entry
       if (view)
         walk(view, (node) => {
-          if (node.type !== "CallExpression") return
-          const path = member(node.callee)
-          if (path.pop() !== "make" || path.pop() !== name) return
+          // A component dispatches a command with make and lists a subscription by name.
+          let path: string[]
+          if (subscription) path = member(node)
+          else if (node.type === "CallExpression") {
+            path = member(node.callee)
+            if (path.pop() !== "make") return
+          } else return
+          if (path.pop() !== name) return
           const command = lookup(module, path)
           if (command?.source.file === table.file && command.name === table.name)
             handlers.push(at(module.file, node, name))

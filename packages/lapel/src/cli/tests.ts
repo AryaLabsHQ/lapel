@@ -3,8 +3,9 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { Schema } from "effect"
 import type { BrowserContext } from "playwright"
+import { keyId } from "../chrome/storage-area.ts"
 import type { TargetName } from "../target.ts"
-import { BrowserStep } from "../testing/protocol.ts"
+import { BrowserOperation, BrowserStep, Refusal, Refused } from "../testing/protocol.ts"
 import { ToolbarFixture, testLayers } from "../testing.ts"
 import type { BrowserSession, Menus, StepObservation } from "./browser-driver.ts"
 import {
@@ -26,10 +27,13 @@ import { collectVisuals } from "./visual.ts"
 
 const Layer = Schema.Literals(testLayers)
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const Refusing = Schema.Struct({ operation: BrowserOperation, reason: Refusal })
 const ScenarioResult = Schema.Struct({
   name: Schema.String,
   status: Schema.Literals(["passed", "blocked", "failed"]),
   failedStep: Schema.optionalKey(Schema.String),
+  /** Why the scenario asked for something its browser or registration does not allow. */
+  refusal: Schema.optionalKey(Refusing),
   code: Schema.optionalKey(InstallationFailure),
   previousSha256: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
   steps: Schema.Array(Observation),
@@ -80,6 +84,9 @@ export function invalidCatalog() {
 const decodeRequest = Schema.decodeUnknownOption(Schema.Struct({ step: BrowserStep }), {
   onExcessProperty: "error",
 })
+const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ refusal: Refusing }), {
+  onExcessProperty: "error",
+})
 async function catalog(
   entry: string,
   selection?: Selection,
@@ -88,6 +95,7 @@ async function catalog(
     installed: boolean
     timeout: number
     execute: (step: BrowserStep, active: () => boolean) => Promise<boolean>
+    refuse: (refusal: typeof Refusing.Type) => void
   },
 ) {
   const path = resolve(dirname(entry), "lapel.tests.ts")
@@ -123,6 +131,8 @@ async function catalog(
             ...(scenario && { name: scenario.name }),
           })
         } else if (scenario && ready && !Array.isArray(message) && message !== "stale") {
+          const refused = decodeRefusal(message)
+          if (refused._tag === "Some") return scenario.refuse(refused.value.refusal)
           const request = decodeRequest(message)
           // Never queue a second input while a previous effect may still be in flight.
           if (request._tag === "None" || pending || messages.length || invalid) {
@@ -259,9 +269,11 @@ function observed(
       return { ...evidence, resource: step.menu }
     case "storage.expect":
     case "storage.expectFields":
-      return { ...evidence, resource: `Storage/${step.key}` }
+      return { ...evidence, resource: keyId(step.area ?? "local", step.key) }
     case "popup.open":
       return { ...evidence, resource: step.popup }
+    case "newTab.open":
+      return { ...evidence, resource: step.newTab }
     default:
       return evidence
   }
@@ -286,8 +298,33 @@ async function runScenario(
     return { name, status: "blocked", steps, failedStep: "display" }
   let failedStep: string | undefined
   let blocked = false
-  const detail: { previousSha256?: string; failure?: FailureDetail } = {}
+  const detail: {
+    previousSha256?: string
+    failure?: FailureDetail
+    refusal?: typeof Refusing.Type
+  } = {}
   const control = controlObserver()
+  // Without a resource catalog the browser itself reports a missing page.
+  const absent = (id: string, type: string) =>
+    selection.nodes?.every((node) => node.id !== id || node.type !== type)
+  // A standard scenario proves its own target. A successful effect from a
+  // different native input cannot stand in for it.
+  function restriction(step: BrowserStep): Refusal | undefined {
+    if (step.op === "keyboard.press" && step.command !== ref.id)
+      return "A standard scenario presses only its target shortcut."
+    if (step.op === "menu.choose" && step.menu !== ref.id)
+      return "A standard scenario chooses only its target menu."
+    if (installed) return
+    if (step.op === "popup.open" && absent(step.popup, "Browser.Popup"))
+      return "The extension has no popup with this id."
+    if (step.op === "newTab.open" && absent(step.newTab, "Chrome.NewTab"))
+      return "The extension has no new tab page with this id."
+    if (
+      (step.op === "page.open" || step.op === "page.navigate") &&
+      (step.url !== undefined || step.responses !== undefined)
+    )
+      return "Only an installed scenario can set a fixture url or responses."
+  }
   const timeout = () =>
     Math.min(installed ? 90_000 : 30_000, Math.floor((deadline ?? Infinity) - performance.now()))
   try {
@@ -304,21 +341,16 @@ async function runScenario(
         timeout: remaining,
         async execute(step, active) {
           if (failedStep) return false
-          // A successful effect from a different native input cannot prove this
-          // registration. The browser starts each scenario with fresh storage.
-          if (
-            (step.op === "keyboard.press" && step.command !== ref.id) ||
-            (step.op === "menu.choose" && step.menu !== ref.id) ||
-            (!installed && step.op === "popup.open" && step.popup !== ref.id) ||
-            (!installed &&
-              (step.op === "page.open" || step.op === "page.navigate") &&
-              (step.url !== undefined || step.responses !== undefined))
-          ) {
+          const reason =
+            restriction(step) ??
+            (!uses.includes(step.op.split(".")[0] ?? "")
+              ? "Declare this operation's service in uses."
+              : steps.length >= 256
+                ? "A scenario can record at most 256 operations."
+                : undefined)
+          if (reason) {
             failedStep = step.op
-            return false
-          }
-          if (!uses.includes(step.op.split(".")[0] ?? "") || steps.length >= 256) {
-            failedStep = step.op
+            detail.refusal = { operation: step.op, reason }
             return false
           }
           // Keep the outstanding operation for a child that dies mid-step.
@@ -346,9 +378,14 @@ async function runScenario(
             failedStep = undefined
             return true
           } catch (error) {
+            if (error instanceof Refused)
+              detail.refusal = { operation: step.op, reason: error.reason }
             detail.failure = browserFailure(step, error, steps.length + 1)
             return false
           }
+        },
+        refuse(refusal) {
+          detail.refusal ??= refusal
         },
       },
     )
@@ -377,7 +414,10 @@ async function runScenario(
     const trigger = steps.findIndex(
       (step) =>
         step.resource === ref.id &&
-        (step.op === "keyboard.press" || step.op === "menu.choose" || step.op === "popup.open"),
+        (step.op === "keyboard.press" ||
+          step.op === "menu.choose" ||
+          step.op === "popup.open" ||
+          step.op === "newTab.open"),
     )
     const asserted = steps.some((step, i) => i > trigger && step.op.includes(".expect"))
     if (trigger === -1 || !asserted)

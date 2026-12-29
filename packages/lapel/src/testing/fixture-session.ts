@@ -1,5 +1,5 @@
 import { Duration, Effect, type Scope } from "effect"
-import { recordCodec, storageCodec } from "../chrome/storage.ts"
+import { recordCodec, type StorageArea, storageCodec } from "../chrome/storage.ts"
 import { ScenarioError } from "./browser.ts"
 import type { FaultArm, faultSteps } from "./fault-protocol.ts"
 import type { fixtureSteps } from "./fixture-protocol.ts"
@@ -26,7 +26,10 @@ interface Session {
 }
 type Held<A = void> = Effect.Effect<A, ScenarioError, Scope.Scope>
 type Method = { readonly id: string; readonly rpc: { readonly _tag: string } }
-type Store = { readonly [storageCodec]: { readonly key: string } }
+type Store = {
+  readonly area?: StorageArea
+  readonly [storageCodec]: { readonly key: string }
+}
 
 // Call send before returning the Effect. Its captured stack points at the author's line.
 function scoped(
@@ -96,6 +99,7 @@ export function faultApi(session: Session) {
 }
 
 type StoredRecord<K extends string = string> = {
+  readonly area?: StorageArea
   readonly [recordCodec]: {
     readonly decode: (
       items: unknown,
@@ -114,10 +118,13 @@ export function corruptApi(send: Send) {
     field: NoInfer<K>,
   ): Effect.Effect<void, ScenarioError>
   function corrupt(store: Store | StoredRecord, field?: string) {
+    const area = store.area === "sync" ? { area: store.area } : {}
     // A versioned store reads only { version, value }, so null never decodes.
     if (storageCodec in store)
-      return send({ op: "storage.corrupt", key: store[storageCodec].key, value: null })
-    const steps = malformed.map((value) => send({ op: "storage.corrupt", key: field ?? "", value }))
+      return send({ ...area, op: "storage.corrupt", key: store[storageCodec].key, value: null })
+    const steps = malformed.map((value) =>
+      send({ ...area, op: "storage.corrupt", key: field ?? "", value }),
+    )
     return Effect.gen(function* () {
       for (const [index, value] of malformed.entries()) {
         const decoded = yield* Effect.exit(

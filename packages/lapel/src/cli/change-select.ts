@@ -166,17 +166,23 @@ function planForGraph(entry: string, after: GraphSnapshot, base: GitBase | null)
   // unknown. In that case select the entire current graph. Today's owners
   // cannot identify a removed registration or a newly wired trigger.
   const changes = impact(before, after, basename(entry), base?.files)
-  // A popup registration may target its panel or a child command. Include
-  // browser registrations for that panel without widening lower-layer tests.
+  // A registration may target a page, such as a popup, or one of its commands,
+  // or open it from another resource's scenario. Include those browser
+  // registrations without widening lower-layer tests.
   const ids = new Set(changes.affected.ids)
-  const popup = after.nodes.find((node) => node.type === "Browser.Popup" && ids.has(node.id))
-  if (popup) {
+  for (const [type, service, layers] of [
+    ["Browser.Popup", "popup", ["browser", "chrome", "toolbar"]],
+    ["Chrome.NewTab", "newTab", ["browser"]],
+  ] as const) {
+    const page = after.nodes.find((node) => node.type === type && ids.has(node.id))
+    if (!page) continue
     const selected = new Set(changes.affected.tests)
+    const registrations: readonly string[] = layers
     changes.affected.tests = after.tests.filter(
       (test) =>
         selected.has(test) ||
-        ((test.layer === "chrome" || test.layer === "toolbar" || test.layer === "browser") &&
-          popup.uses.includes(test.id)),
+        (registrations.includes(test.layer) &&
+          (test.id === page.id || page.uses.includes(test.id) || !!test.uses?.includes(service))),
     )
   }
   return {

@@ -3,12 +3,13 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Cause, Console, Effect, Option } from "effect"
 import { Argument, CliConfig, CliError, CliOutput, Command, Flag } from "effect/cli"
 import { version } from "../../package.json" with { type: "json" }
-import { BuildError, build, type Plan, plan } from "../build/index.ts"
+import { BuildError, type Plan, plan } from "../build/index.ts"
 import { targetNames } from "../target.ts"
 import { testLayers } from "../testing.ts"
-import { archive } from "./archive.ts"
+import { compile } from "./archive.ts"
 import { defaultOutdir, workdir } from "./cache.ts"
 import { create } from "./create.ts"
+import { localPath } from "./discovery/sources.ts"
 import { load } from "./load.ts"
 import {
   Diagnostic,
@@ -17,7 +18,15 @@ import {
   matchesId,
   safariSetup,
 } from "./protocol.ts"
-import { emit, failure, projectReport, report, required, validatedCatalog } from "./report.ts"
+import {
+  compileReport,
+  emit,
+  failure,
+  projectReport,
+  report,
+  required,
+  validatedCatalog,
+} from "./report.ts"
 import { sourceRevision } from "./revision.ts"
 import { safariNativeSetup } from "./safari/fixture.ts"
 
@@ -49,16 +58,32 @@ function diagnostic(cause: unknown) {
   return new CliError.UserError({ cause })
 }
 
-function describe(graph: Plan) {
+function describe(graph: Plan, root: string) {
   const gestures = graph.bindings.filter((edge) => edge.requiresUserGesture)
   const hosts = Object.entries(graph.worker?.hosts ?? {})
-  const automatic = graph.scripts.flatMap(({ id, automatic }) =>
-    automatic ? [`  ${id}  ${automatic.runAt}  ${automatic.matches.join(", ")}`] : [],
-  )
+  const automatic = graph.scripts.flatMap(({ id, automatic }) => {
+    if (!automatic) return []
+    const { runAt, matches, world, broadAccess } = automatic
+    return [
+      `  ${id}  ${runAt}  ${matches.join(", ")}${world ? `  ${world} world` : ""}`,
+      ...(broadAccess === undefined ? [] : [`    broad access  ${broadAccess}`]),
+    ]
+  })
+  const { newTab } = graph
+  const topFrame = new Set(graph.menus.flatMap(({ name, frame }) => (frame ? [name] : [])))
   return [
     `${graph.manifest.name} ${graph.manifest.version}`,
     `Target  ${graph.target.name}`,
-    ...graph.resources.map(({ type, id }) => `  ${type}  ${id}`),
+    ...graph.resources.map(({ type, id }) => {
+      const top = type === "Browser.ContextMenu" && topFrame.has(id.slice(id.indexOf("/") + 1))
+      return `  ${type}  ${id}${top ? "  frame top" : ""}`
+    }),
+    ...(newTab
+      ? [
+          `New tab  ${newTab.id}  ${localPath(root, newTab.entry)}`,
+          ...(newTab.commands ?? []).map(({ id }) => `  ${id}`),
+        ]
+      : []),
     ...(graph.omissions.length
       ? [
           "Omissions",
@@ -135,7 +160,7 @@ const inspect = Command.make(
         )
       : Effect.gen(function* () {
           const graph = yield* plan(yield* load(entry), target)
-          yield* Console.log(describe(graph))
+          yield* Console.log(describe(graph, dirname(resolve(entry))))
         }).pipe(Effect.mapError(diagnostic)),
 ).pipe(Command.withDescription("Explain resources and permissions without writing files"))
 
@@ -466,32 +491,18 @@ const verifyRunner = Command.make("verify-runner", { entry }, ({ entry }) =>
   }),
 ).pipe(Command.withDescription("Execute one verification job from stdin on a prepared runner"))
 
-function compile(name: "build" | "zip") {
-  return Command.make(name, output, ({ entry, target, outdir }) =>
-    Effect.gen(function* () {
-      const root = dirname(resolve(entry))
-      const dir = resolve(
-        root,
-        Option.getOrElse(outdir, () => defaultOutdir(target)),
-      )
-      const extension = yield* load(entry)
-      const graph = yield* build(extension, {
-        target,
-        package: name === "zip",
-        outdir: dir,
-        publicDir: join(root, "public"),
-      })
-      if (name === "zip") {
-        const path = yield* Effect.try({
-          try: () => archive(dir, graph.manifest),
-          catch: diagnostic,
-        })
-        yield* Console.log(`Packaged ${path}`)
-      } else {
-        yield* Console.log(`Built ${dir}`)
-      }
-    }).pipe(Effect.mapError(diagnostic)),
-  )
+function compileCommand(name: "build" | "zip") {
+  return Command.make(name, { ...output, json }, ({ entry, target, outdir, json }) => {
+    const dir = resolve(
+      dirname(resolve(entry)),
+      Option.getOrElse(outdir, () => defaultOutdir(target)),
+    )
+    if (json) return report(name, json, () => compileReport(name, resolve(entry), target, dir))
+    return Effect.gen(function* () {
+      const { path } = yield* compile(name, entry, target, dir)
+      yield* Console.log(path === undefined ? `Built ${dir}` : `Packaged ${path}`)
+    }).pipe(Effect.mapError(diagnostic))
+  })
 }
 
 const develop = Command.make(
@@ -563,22 +574,17 @@ const cli = Command.make("lapel").pipe(
     trace,
     verify,
     verifyRunner,
-    compile("build").pipe(Command.withDescription("Build an unpacked extension")),
+    compileCommand("build").pipe(Command.withDescription("Build an unpacked extension")),
     develop,
-    compile("zip").pipe(Command.withDescription("Build and package a reproducible ZIP")),
+    compileCommand("zip").pipe(Command.withDescription("Build and package a reproducible ZIP")),
   ]),
 )
 
 export function run(args: readonly string[]) {
   const json = args.includes("--json")
   const [name] = args
-  const command =
-    name &&
-    ["api", "doctor", "explain", "inspect", "check", "test", "dev", "trace", "verify"].includes(
-      name,
-    )
-      ? name
-      : "lapel"
+  const reported = ["api", "doctor", "explain", "inspect", "check", "test", "dev", "trace"]
+  const command = name && [...reported, "verify", "build", "zip"].includes(name) ? name : "lapel"
   const program = Command.runWith(cli, { version, renderErrors: !json })(args)
   const handled = json
     ? program.pipe(

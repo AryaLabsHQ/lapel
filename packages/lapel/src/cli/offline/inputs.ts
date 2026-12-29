@@ -153,8 +153,9 @@ function installInputs(
     build.set(name, encoded)
   }
   if (preview) {
-    const { name, version, dependencies, devDependencies, peerDependencies, bin } = framework
-    workspaces[previewDir] = { name, version, dependencies, devDependencies, peerDependencies, bin }
+    // The consumer's lock covers what the package needs, never what Lapel is developed with.
+    const { name, version, dependencies, peerDependencies, bin } = framework
+    workspaces[previewDir] = { name, version, dependencies, peerDependencies, bin }
     build.set(join(previewDir, "package.json"), JSON.stringify(workspaces[previewDir]))
     stageCore(previewDir)
   }

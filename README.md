@@ -42,6 +42,7 @@ For an agent working in an existing extension, start with the [Lapel skill](skil
 ## Guides
 
 - [Choose targets and package an extension](docs/tooling.md), [check your environment](docs/doctor.md) and [reload on save](docs/dev.md).
+- [Replace the new tab page](docs/new-tab.md), [match every site](docs/chrome.md#match-every-page) or [show an overlay in place of a page](docs/chrome.md#decide-before-mounting).
 - [Share an action across a popup and a menu](docs/runtime.md), [explain its dependencies](docs/explain.md) and [trace a call](docs/trace.md).
 - [Bind a Chrome worker action to an Effect service](docs/chrome.md#bind-an-effect-service), [refresh an open popup](docs/panel-state.md) and [restore saved preferences](docs/persistent-state.md).
 - [Test shortcuts and menus](docs/browser-tests.md) or [check an upgrade](docs/installed.md) in [offline Chrome](docs/offline.md). [Compose a fixture](docs/fixtures.md), [verify a command's outcome](docs/journeys.md) and [compare screenshots](docs/visual.md).
@@ -80,7 +81,7 @@ export const Page = Browser.ContentScript("Page", {
 
 In [page.ts](examples/shortcut/page.ts), `Page.implement` requires a handler for each action. `Mark` declares `uses: { doc: Browser.document, read: Page.ReadTitle }`. Lapel gives it the current document and a typed `read()` function. That call stays inside the page. Only `Mark` accepts messages from the worker.
 
-See the [runtime guide](docs/runtime.md) to share actions between a popup and page, target a context menu, [read existing storage keys](docs/runtime.md#read-existing-local-storage-keys) and mount a page overlay.
+See the [runtime guide](docs/runtime.md) to share actions between a popup and page, target a context menu, [read existing storage keys](docs/runtime.md#read-existing-storage-keys) and mount a page overlay.
 
 ## Try Markdown It
 
@@ -108,7 +109,7 @@ The [WXT porting guide](examples/markdown-it/PORTING.md) traces each route from 
 - **Planning** follows each handler’s named dependencies in `uses` and combines their permissions with explicit Chrome worker grants. The planner imports the entries with the privileges of the build process. Keep module initialization and declarations free of side effects and only build trusted projects.
 - **The background script** registers listeners at startup in a Chrome service worker or a Firefox or Safari event page. A shortcut grants access to the event tab. Chrome and Firefox send the action request to the document ID returned by injection. Safari runs the action during injection to preserve the user gesture. Lapel never redirects or replays a request when a page disappears.
 - **An on-demand script** initializes the handler lazily and runs it for every invocation. Use Effect schemas for `payload`, `success` and `error`. Omitting them means a void request, a void reply and no declared error. Lapel sends a void value as `null`.
-- **An automatic script** starts in an isolated world when Chrome loads a matching document. It can call a worker action, receive requests addressed to that document or [mount Effect UI in a shadow root](docs/chrome.md#mount-effect-ui-on-the-page).
+- **An automatic script** starts in an isolated world when Chrome loads a matching document. It can call a worker action, receive requests addressed to that document or [mount Effect UI in a shadow root](docs/chrome.md#mount-effect-ui-on-the-page). A script can opt into [the page’s own world](docs/chrome.md#run-in-the-pages-world) without any extension access.
 
 In the shortcut example, `page.ts` default-exports `Page.implement({ ... })` and keeps DOM work inside `run`. Use `bun lapel inspect examples/shortcut/extension.ts` to see why the extension needs each permission.
 

@@ -115,7 +115,12 @@ export async function openToolbar(page: Page, id: string) {
             if (preview) await endPreview()
             const { targetInfos } = await cdp.send("Target.getTargets")
             if (targetInfos.some((t) => t.targetId === target.targetId))
-              await cdp.send("Target.closeTarget", { targetId: target.targetId })
+              await cdp
+                .send("Target.closeTarget", { targetId: target.targetId })
+                .catch((error: Error) => {
+                  // A popup that closed itself can vanish between the listing and this request.
+                  if (!error.message.includes("No target with given id")) throw error
+                })
           } finally {
             await cdp.detach()
           }

@@ -5,6 +5,11 @@ export type { Sender } from "./channel.ts"
 export { type Startup, Worker, type WorkerProps, type WorkerResource } from "./entry.ts"
 export { Debugger, Navigation, sender, Tabs } from "./events.ts"
 export { type ContentContext, context } from "./navigation.ts"
+export { NewTab, type NewTabProps } from "./new-tab.ts"
 export { ChromePopup as Popup } from "./panel.ts"
-export { type AutomaticContentScriptProps, ChromeContentScript as ContentScript } from "./script.ts"
+export {
+  type AutomaticContentScriptProps,
+  ChromeContentScript as ContentScript,
+  type MainContentScriptProps,
+} from "./script.ts"
 export { Overlay, type ShadowMount } from "./shadow.ts"

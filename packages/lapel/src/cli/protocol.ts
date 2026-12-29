@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema"
-import { targetNames } from "../target.ts"
+import { targetLabels, targetNames } from "../target.ts"
 import { Covers, Installation } from "../testing/protocol.ts"
 
 export { schemaVersion } from "./version.ts"
@@ -108,7 +108,35 @@ export function validateResources(
   target: typeof TargetName.Type,
 ) {
   const types = new Map(nodes.map(({ id, type }) => [id, type]))
+  const inMainWorld = new Set(
+    nodes.flatMap(({ id, automatic }) =>
+      typeof automatic === "object" &&
+      automatic !== null &&
+      "world" in automatic &&
+      automatic.world === "main"
+        ? [id]
+        : [],
+    ),
+  )
   for (const { id, layer, uses, targets, installation, covers } of tests) {
+    // Say why before the generic checks, which cannot.
+    const refuse = (code: string, resource: string, message: string, next: string) =>
+      new Diagnostic({
+        code,
+        phase: "test",
+        source: "lapel.tests.ts",
+        target,
+        resource,
+        message,
+        next,
+      })
+    if (layer === "browser" && target !== "chrome" && uses?.includes("newTab"))
+      throw refuse(
+        "LAPEL_TARGET_UNSUPPORTED",
+        id,
+        `New tab scenarios require Chrome. ${targetLabels[target]} has no Chrome.NewTab support.`,
+        'Restrict this registration with Test.forTargets(["chrome"], ...).',
+      )
     const type = types.get(id)
     if (!type)
       throw new Diagnostic({
@@ -121,12 +149,30 @@ export function validateResources(
         next: `Run bun lapel inspect --target ${target} --json and select a reachable nodes[].id, or restrict this registration with Test.forTargets.`,
       })
     if (installation || covers || uses?.includes("extension")) {
+      for (const key of [id, ...(covers ?? [])]) {
+        if (types.get(key) === "Chrome.NewTabCommand")
+          throw refuse(
+            "LAPEL_INSTALLATION_TARGET",
+            key,
+            "Installed scenarios cannot prove new tab commands. Only popup and overlay commands can be covered.",
+            "Remove the command from covers. Check its effect with newTab assertions.",
+          )
+        if (inMainWorld.has(key))
+          throw refuse(
+            "LAPEL_INSTALLATION_TARGET",
+            key,
+            "Main-world scripts have no trace hooks, so page.expectScript cannot observe them.",
+            "Target an isolated script, or check what the script does with page.expectAttached.",
+          )
+      }
       const allowed = (key: string, primary: boolean) => {
         switch (types.get(key)) {
           case "Chrome.Worker":
             return true
           case "Browser.Popup":
             return !!uses?.includes("popup")
+          case "Chrome.NewTab":
+            return !!uses?.includes("newTab")
           case "Browser.ContentScript":
             return !!nodes.find((node) => node.id === key)?.automatic
           case "Chrome.WorkerAction":
@@ -158,12 +204,12 @@ export function validateResources(
           source: "lapel.tests.ts",
           resource: id,
           message:
-            "Installed scenarios require a reachable Chrome worker, automatic script or popup.",
+            "Installed scenarios require a reachable Chrome worker, automatic script, popup or new tab.",
           next: "Check the Chrome target, declared services and covered controls, worker actions or resources. Native input requires a separate scenario.",
         })
-      // A popup needs an active tab. Worker proof also starts with a document
-      // or its popup, whether it observes a cold wake or a direct action.
-      if (!uses.includes("page") || !installation.origins.length)
+      // A popup needs an active tab. Worker proof also starts with a document,
+      // its popup or a new tab, whether it observes a cold wake or a direct action.
+      if (!uses.includes("newTab") && (!uses.includes("page") || !installation.origins.length))
         throw new Diagnostic({
           code: "LAPEL_INSTALLATION_TARGET",
           target,
@@ -193,7 +239,9 @@ export function validateResources(
           ? "menu"
           : type === "Browser.Popup"
             ? "popup"
-            : null
+            : type === "Chrome.NewTab"
+              ? "newTab"
+              : null
     if (!service || !uses?.includes(service))
       throw new Diagnostic({
         code: "LAPEL_TEST_TRIGGER",
@@ -202,7 +250,7 @@ export function validateResources(
         source: "lapel.tests.ts",
         resource: id,
         message: "A browser scenario must declare the service for its target trigger.",
-        next: "Register a command with Keyboard, context menu with Menu or panel with Popup.",
+        next: "Register a command with Keyboard, context menu with Menu, panel with Popup or new tab page with NewTab.",
       })
   }
 }

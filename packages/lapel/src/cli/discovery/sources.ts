@@ -4,8 +4,13 @@ import { fileURLToPath } from "node:url"
 import { Schema, SchemaAST } from "effect"
 import { Rpc } from "effect/rpc"
 import { resolveThroughParent } from "../../build/paths.ts"
+import { isStorageArea } from "../../chrome/storage-area.ts"
 import { declarations, type Plan } from "../../plan.ts"
+import { isPageCommand } from "../check.ts"
 import { workspace } from "../workspace.ts"
+
+export const storageOperation =
+  /^(?:(?:Sync)?Storage|StorageRecord|StorageCollection)\/[^/]+\/(?:read|write|remove|entries|changes)$/
 
 export function localPath(root: string, path: string) {
   const file = path.startsWith("file:") ? fileURLToPath(path) : resolve(root, path)
@@ -93,29 +98,35 @@ export function sources(plan: Plan, entry: string) {
       (script) => script.id === id || script.actions.some((a) => a.id === id),
     )
     const action = script?.actions.find((a) => a.id === id)
-    const { popup, worker } = plan
-    const command =
-      type === "Browser.PopupCommand" && owner && "commands" in owner ? owner.commands : undefined
-    const storage = /^Storage(?:Record)?\/[^/]+\/(?:read|write)$/.test(id)
+    const { popup, newTab, worker } = plan
+    const command = isPageCommand(type) && owner && "commands" in owner ? owner.commands : undefined
+    const storage = storageOperation.test(id)
       ? owners?.get(id.slice(0, id.lastIndexOf("/")))
       : undefined
     const host = operation?.host ?? (action && script)
     const resource = host ? owners?.get(host.id) : (command ?? storage ?? owner)
-    const record =
-      id.startsWith("StorageRecord/") &&
+    const stored =
+      /^Storage(?:Record|Collection)\//.test(id) &&
       resource &&
       typeof resource === "object" &&
       "area" in resource &&
-      resource.area === "local" &&
-      "keys" in resource &&
-      Array.isArray(resource.keys)
-        ? { area: resource.area, keys: resource.keys }
+      isStorageArea(resource.area)
+        ? {
+            area: resource.area,
+            ...("keys" in resource && Array.isArray(resource.keys) && { keys: resource.keys }),
+            ...("prefix" in resource &&
+              typeof resource.prefix === "string" && { prefix: resource.prefix }),
+          }
         : undefined
     const definition = locations.get(resource)?.file
-    const module =
-      host ??
-      script ??
-      (popup?.id === id || command ? popup : worker?.id === id ? worker : undefined)
+    const page =
+      type === "Chrome.NewTabCommand" || newTab?.id === id
+        ? newTab
+        : popup?.id === id || command
+          ? popup
+          : undefined
+    const module = host ?? script ?? page ?? (worker?.id === id ? worker : undefined)
+    const menu = type === "Browser.ContextMenu" && plan.menus.find(({ name }) => name === id)
     const implementation = module && localPath(root, module.entry)
     const rpc =
       (action || operation?.entry.kind === "action") && owner && "rpc" in owner
@@ -128,9 +139,10 @@ export function sources(plan: Plan, entry: string) {
       ...(operation?.entry.from && { from: operation.entry.from }),
       ...(operation?.entry.source && { source: operation.entry.source }),
       ...(operation?.handler && { handler: operation.handler }),
-      ...record,
+      ...stored,
+      ...(menu && menu.frame && { frame: menu.frame }),
       ...(script?.automatic && { automatic: script.automatic }),
-      ...(popup?.id === id && popup.mount && { mount: true as const }),
+      ...(page?.id === id && page.mount && { mount: true as const }),
       ...(action && { remote: action.remote }),
       ...(Rpc.isRpc(rpc)
         ? {

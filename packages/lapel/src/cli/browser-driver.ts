@@ -181,7 +181,7 @@ export async function openBrowser(
         if (!test?.installation) {
           const { id, errors } = extension()
           const driver = errors.guard(
-            await shared(() => chromeScenario(profile, id, display, menus)),
+            await shared(() => chromeScenario(profile, id, display, menus, test?.uses)),
           )
           return {
             step: (step) => shared(() => driver.step(step)),

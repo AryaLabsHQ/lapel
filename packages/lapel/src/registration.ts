@@ -14,6 +14,10 @@ export interface WorkerRegistration {
 
 export interface AutomaticScript {
   readonly matches: readonly string[]
+  /** Why the script needs patterns that cover every host or local files. */
+  readonly broadAccess?: string
+  /** Set for a script that shares the page's own JavaScript world. */
+  readonly world?: "main"
   readonly runAt: "document_start" | "document_end" | "document_idle"
 }
 
@@ -38,6 +42,11 @@ export interface PopupRegistration {
   readonly entry: string
   readonly declaration: object
   readonly bindings: readonly string[]
+}
+
+export interface NewTabRegistration extends PopupRegistration {
+  readonly description?: string
+  readonly html: { readonly lang: string; readonly class?: string }
 }
 
 interface Shortcut {

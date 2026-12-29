@@ -1,6 +1,6 @@
 # Keep worker preferences through restarts
 
-Use `Browser.Storage.persistent` when callbacks need an immediate answer while the worker reads storage. Create one cell in the worker's service layer and route all changes to those keys through it. For a single read or write, use [the storage bindings](runtime.md#read-existing-local-storage-keys) directly.
+Use `Browser.Storage.persistent` when callbacks need an immediate answer while the worker reads storage. Create one cell in the worker's service layer and route all changes to those keys through it. For a single read or write, use [the storage bindings](runtime.md#read-existing-storage-keys) directly.
 
 Suppose a reader has a pause switch. Start paused until the first successful read. A missing key means the user has never paused the reader. If the stored flag is unreadable, keep the reader paused.
 

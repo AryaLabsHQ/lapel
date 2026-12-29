@@ -314,6 +314,22 @@ for (const key of ["Escape", "Space"] as const) {
   )
   assert.equal(downs, 1)
 }
+// Escape can close the bubble before Chrome acknowledges the keyDown that did it.
+{
+  await using current = await openToolbar(page, id)
+  let events = 0
+  const send: CDPSession["send"] = async (method, params) => {
+    if (method !== "Input.dispatchKeyEvent") return current.send(method, params)
+    events++
+    await current.send(method, params).catch((error: unknown) => {
+      if (!(error instanceof ToolbarClosed)) throw error
+    })
+    await waitClosed()
+    throw new ToolbarClosed(true)
+  }
+  await chromeControl({ send }, { kind: "press", key: "Escape" })
+  assert.equal(events, 1)
+}
 await monitor.detach()
 await using storage = await context.newPage()
 await storage.goto(`chrome-extension://${id}/manifest.json`)
@@ -345,4 +361,15 @@ await assert.rejects(
   chromeControl({ send: beforeRelease }, { kind: "press", key: "Space", locator: button }),
   ToolbarClosed,
 )
+// A keyDown that never reached Chrome closed nothing, and a lost Space was never released.
+for (const [key, dispatched] of [
+  ["Escape", false],
+  ["Space", true],
+] as const) {
+  const send: CDPSession["send"] = async (method, params) => {
+    if (method === "Input.dispatchKeyEvent") throw new ToolbarClosed(dispatched)
+    return premature.send(method, params)
+  }
+  await assert.rejects(chromeControl({ send }, { kind: "press", key }), ToolbarClosed)
+}
 console.log("Chrome toolbar input and previews passed")

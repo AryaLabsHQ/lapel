@@ -1,12 +1,16 @@
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { networkInterfaces } from "node:os"
+import { join } from "node:path"
+import { Schema } from "effect"
 import type { CDPSession } from "playwright"
+import { keyId } from "../chrome/storage-area.ts"
 import type { TargetName } from "../target.ts"
-import type { BrowserStep, Installation } from "../testing/protocol.ts"
+import { type BrowserStep, type Installation, Refused } from "../testing/protocol.ts"
 import { interact } from "./browser-chrome.ts"
 import type { ScenarioDriver, StepObservation } from "./browser-driver.ts"
 import { observeChromeErrors } from "./browser-errors.ts"
 import { chromeControl } from "./chrome-controls.ts"
+import { newTabs } from "./chrome-newtab.ts"
 import { controlFailure } from "./control-failure.ts"
 import { launchBrowser } from "./dev/browser.ts"
 import { fixtureNetwork } from "./fixture-network.ts"
@@ -24,6 +28,24 @@ import type { Catalog } from "./report.ts"
 import { storageCheckpoints } from "./storage-checkpoints.ts"
 import { openToolbar } from "./test-chrome.ts"
 import { captureVisual, type VisualBudget } from "./visual.ts"
+
+const Manifest = Schema.Struct({
+  content_scripts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        js: Schema.optionalKey(Schema.Array(Schema.String)),
+        world: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
+})
+
+// The catalog can name a script without saying which JavaScript world it shares.
+function mainWorldFiles(unpacked: string) {
+  const manifest = JSON.parse(readFileSync(join(unpacked, "manifest.json"), "utf8"))
+  const { content_scripts = [] } = Schema.decodeUnknownSync(Manifest)(manifest)
+  return new Set(content_scripts.flatMap(({ js = [], world }) => (world === "MAIN" ? js : [])))
+}
 
 // Request interception cannot isolate an extension worker, WebSocket or
 // browser API. Require an externally isolated network namespace as well.
@@ -49,6 +71,7 @@ export async function installedScenario(
 ): Promise<ScenarioDriver> {
   requireOffline("chrome")
   const resources = installationResources(nodes)
+  const mainWorld = mainWorldFiles(unpacked)
   const cleanup = new AsyncDisposableStack()
   const context = await launchBrowser(true).catch(() => {
     throw new Diagnostic(installationIssue("LAPEL_INSTALLATION_SETUP"))
@@ -86,6 +109,7 @@ export async function installedScenario(
     let panel: string | undefined
     let preview = false
     const scripts = new Set<string>()
+    const tabs = newTabs(context, pkg.id)
     let started = !pkg.previous
     let cold: "stopped" | "triggered" | undefined
     const online = () => network.online
@@ -164,7 +188,13 @@ export async function installedScenario(
         // Opening a second tab first could wake the worker before the intended trigger.
         if (step.op === "page.open" && step.decoy)
           throw new Error("Open the decoy before termination")
-        if (step.op !== "page.open" && step.op !== "page.navigate" && step.op !== "popup.open")
+        if (
+          step.op !== "page.open" &&
+          step.op !== "page.navigate" &&
+          step.op !== "popup.open" &&
+          step.op !== "newTab.open" &&
+          step.op !== "newTab.reload"
+        )
           throw new Error("Expected a cold worker trigger")
         cold = "triggered"
       } else if (
@@ -273,7 +303,7 @@ export async function installedScenario(
           if (!storage) throw new Error("Storage unavailable")
           if (
             (step.op === "storage.expect" || step.op === "storage.expectFields") &&
-            resources.get(`Storage/${step.key}`)?.type !== "Browser.Storage"
+            resources.get(keyId(step.area ?? "local", step.key))?.type !== "Browser.Storage"
           )
             throw new Error("Unknown storage record")
           const changed = await storage.step(step)
@@ -291,6 +321,32 @@ export async function installedScenario(
         case "keyboard.press":
         case "menu.choose":
           throw new Error("Native input is unavailable")
+        case "newTab.open":
+        case "newTab.click":
+        case "newTab.fill":
+        case "newTab.expectText":
+        case "newTab.expectAttached":
+        case "newTab.expectAbsent":
+        case "newTab.reload":
+        case "newTab.close": {
+          if (step.op === "newTab.open") {
+            if (popup) throw new Refused("Close the popup first.")
+            if (resources.get(step.newTab)?.type !== "Chrome.NewTab")
+              throw new Refused("The extension has no new tab page with this id.")
+          }
+          // A change counts only from here, the latest input or document.
+          if (
+            step.op === "newTab.open" ||
+            step.op === "newTab.click" ||
+            step.op === "newTab.fill" ||
+            step.op === "newTab.reload"
+          ) {
+            await storage?.baseline()
+            await pkg.beforeTrigger()
+          }
+          await tabs.step(step)
+          return Observation.playwright
+        }
         default: {
           if (popup && step.op !== "page.fetch" && step.op !== "page.expectActive")
             throw new Error("Close the popup before using the document")
@@ -301,6 +357,10 @@ export async function installedScenario(
           if (step.op === "page.expectScript" || step.op === "page.expectAction") {
             if (!resources.get(step.script)?.automatic)
               throw new Error("Expected an automatic script")
+            if (mainWorld.has(`content/${step.script}.js`))
+              throw new Refused(
+                "Main-world scripts have no trace hooks, so page.expectScript cannot observe them.",
+              )
             if (step.op === "page.expectAction") authorize(step.action, step.script)
           }
           const result = await page.step(step)
