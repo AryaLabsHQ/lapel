@@ -293,12 +293,13 @@ async function deferredScript(output: Output, script: ScriptPlan, activation: Ac
   }
   if (activation.load === "worker") {
     const key = JSON.stringify(handoffKey(id))
-    // Take the handoff once. Without one the document declined or already runs this script.
+    // Take the handoff once. Without one the document declined or already runs this script. The
+    // activation cannot catch a failure here, so end its listeners before the error leaves.
     await bundle(output, {
       ...full,
       wrap: {
-        banner: `{const key = Symbol.for(${key}), handoff = globalThis[key]; if (handoff) {delete globalThis[key]; (${run}`,
-        footer: "})(handoff)}}",
+        banner: `{const key = Symbol.for(${key}), handoff = globalThis[key]; if (handoff) {delete globalThis[key]; try {(${run}`,
+        footer: "})(handoff)} catch (error) {handoff.close(); throw error}}}",
       },
     })
     await bundleEarly()

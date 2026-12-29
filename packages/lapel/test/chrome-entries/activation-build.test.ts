@@ -1,10 +1,12 @@
-import { expect, test } from "bun:test"
+import { expect, mock, test } from "bun:test"
 import { mkdtempDisposableSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
+import { createContext, Script } from "node:vm"
 import { Extension } from "@lapeljs/core"
 import { build, plan } from "@lapeljs/core/build"
 import { Effect } from "effect"
+import { handoffKey } from "../../src/browser/activation.ts"
 
 const matches = ["https://example.test/*"]
 const scripting = { scripting: "Load the reader after a click" }
@@ -16,10 +18,14 @@ interface Options {
   readonly world?: "isolated" | "main"
   readonly worker?: object
   readonly start?: string
+  readonly reader?: string
 }
 
 /** Entries belong to one declaration, so each case gets its own project. */
-async function project(path: string, { activation, world = "isolated", worker, start }: Options) {
+async function project(
+  path: string,
+  { activation, world = "isolated", worker, start, reader }: Options,
+) {
   const files = {
     "extension.ts": `
       import { Extension } from "@lapeljs/core"
@@ -38,7 +44,9 @@ async function project(path: string, { activation, world = "isolated", worker, s
         ...(activation !== undefined && { activation }),
       })})
       export const Loader = Chrome.Worker("Loader", ${JSON.stringify({ entry: "./worker.ts", ...worker })})`,
-    "reader.ts": `
+    "reader.ts":
+      reader ??
+      `
       import { Effect } from "effect"
       import { Reader } from "./resources.ts"
       export default Reader.implement(Effect.sync(() => { document.title = "article opened" }))`,
@@ -136,6 +144,46 @@ test("a worker load keeps the full script in a file that no page can request", a
   expect(await text("content/Reader.js")).not.toContain("article opened")
   expect(await text("content/Reader.full.js")).toContain("article opened")
   expect(await text("worker.js")).toContain("content/Reader.full.js")
+})
+
+test("a worker-loaded script that fails to start closes its activation", async () => {
+  using temp = temporary()
+  const extension = await project(temp.path, {
+    activation: injected,
+    worker: { permissions: scripting, hosts },
+    reader: `
+      import { Effect } from "effect"
+      import { Reader } from "./resources.ts"
+      if (globalThis.broken === "module") throw new Error("broken module")
+      export default Reader.implement(Effect.sync(() => {
+        if (globalThis.broken === "setup") throw new Error("broken setup")
+        globalThis.opened = true
+      }))`,
+  })
+  const outdir = join(temp.path, "dist")
+  await Effect.runPromise(build(extension, { outdir }))
+  const script = new Script(await Bun.file(join(outdir, "content/Reader.full.js")).text())
+  const key = Symbol.for(handoffKey("Reader"))
+  for (const broken of ["module", "setup", undefined]) {
+    const close = mock(() => {})
+    const handoff = { value: undefined, active: () => true, close, onClose: () => {} }
+    const context = createContext({
+      AbortController,
+      clearTimeout,
+      queueMicrotask,
+      setImmediate,
+      setTimeout,
+      broken,
+    })
+    Reflect.set(context, key, handoff)
+    const inject = () => script.runInContext(context)
+    if (broken) expect(inject).toThrow(`broken ${broken}`)
+    else inject()
+    expect(close).toHaveBeenCalledTimes(broken ? 1 : 0)
+    expect(context.opened).toBe(broken ? undefined : true)
+    // The offer is taken once, whether or not the script starts.
+    expect(Reflect.has(context, key)).toBe(false)
+  }
 })
 
 test("the build refuses an activation that brings in resource declarations", async () => {
