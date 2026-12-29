@@ -375,7 +375,7 @@ export default Viewer.implement({
 
 Declare matching `props` on the component as a schema, such as `Schema.Struct({ text: Schema.String, showSizes: Schema.Boolean })`. Handle typed failures in `prepare`. After an unexpected failure Lapel leaves the page alone and logs the error’s name and code locations to the page’s console. It leaves out the message, which can quote the page.
 
-`placement: "page"` shows the overlay in place of the body’s content. Closing the overlay or a failure while rendering puts the original nodes back. If the page has replaced its own content meanwhile, that content stays. The default placement covers the viewport, and `"inline"` adds the host to the end of the body.
+`placement: "page"` waits for the page to finish parsing, then shows the overlay in place of the body’s content. Closing the overlay or a failure while rendering puts the original nodes back. If the page has replaced its own content meanwhile, that content stays. The default placement covers the viewport, and `"inline"` adds the host to the end of the body.
 
 ### Follow the page
 

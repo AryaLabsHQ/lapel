@@ -187,6 +187,24 @@ for (const mode of ["explode", "Break"]) {
   assert.equal(await intact(), true, mode)
 }
 
+// An entry that runs while the page is still loading replaces all of it, not only the start.
+await page.route("https://example.test/loading*", (route) =>
+  route.request().url().endsWith(".js")
+    ? route.fulfill({ path: join(prepared, "content/Prepared.js") })
+    : route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html data-mode="Loading"><script>
+          Object.defineProperty(chrome, "runtime", { value: { id: "active" }, configurable: true })
+        </script><body><p>First</p><script src="/loading.js"></script><p>Last</p></body></html>`,
+      }),
+)
+await page.goto("https://example.test/loading")
+await overlay.getByRole("button", { name: "Loading" }).waitFor()
+assert.equal(await page.evaluate(() => document.body.childNodes.length), 1)
+await revoke()
+await released.waitFor()
+assert.deepEqual(await page.locator("body > p").allTextContents(), ["First", "Last"])
+
 // A site that rewrites its own body keeps what it wrote.
 await prepare("Rewritten")
 await overlay.getByRole("button", { name: "Rewritten" }).waitFor()

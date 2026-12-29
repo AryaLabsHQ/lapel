@@ -58,7 +58,7 @@ function attach(page: Page, mount: ShadowMount, close: () => void, render: Rende
   })
 }
 
-/** The entry owns its mount, including any pending wait for document.body at document_start. */
+/** The entry owns its mount, including any pending wait for the document at document_start. */
 export function mountShadow(
   id: string,
   mount: ShadowMount,
@@ -85,10 +85,17 @@ export function mountShadow(
       }),
     )
     const run = attach(page, mount, close, render)
-    if (page.body) return yield* Scope.provide(run, scope)
-    const ready = new MutationObserver(() => {
-      if (!page.body) return
+    // The parser would add the rest of a loading page after an overlay that replaced its start.
+    const parsed = () =>
+      !!page.body && (mount.placement !== "page" || page.readyState !== "loading")
+    if (parsed()) return yield* Scope.provide(run, scope)
+    const release = () => {
       ready.disconnect()
+      page.removeEventListener("readystatechange", check)
+    }
+    const check = () => {
+      if (!parsed()) return
+      release()
       if (current.get(id) !== close || (lifetime && !lifetime.active())) return
       try {
         start(run, scope)
@@ -96,11 +103,10 @@ export function mountShadow(
         close()
         throw error
       }
-    })
-    yield* Scope.addFinalizer(
-      scope,
-      Effect.sync(() => ready.disconnect()),
-    )
+    }
+    const ready = new MutationObserver(check)
+    yield* Scope.addFinalizer(scope, Effect.sync(release))
     ready.observe(page, { childList: true, subtree: true })
+    page.addEventListener("readystatechange", check)
   })
 }
