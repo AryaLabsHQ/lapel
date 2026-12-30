@@ -20,7 +20,7 @@ Edit the Markdown under [docs](../docs), the [quickstart](overview.md) or the [M
 
 ## Change the computer
 
-[Studio.astro](studio/Studio.astro) renders the welcome window and links as HTML. Two transparent WebP images stand in for the case and disk until WebGL takes over. Both views use the camera in [projection.js](studio/projection.js). If you change the model or camera, install Chromium and regenerate the images against the local preview.
+[Studio.astro](studio/Studio.astro) renders the welcome window and links as HTML. Two transparent WebP images stand in for the case and disks until WebGL takes over. Both views use the camera in [projection.js](studio/projection.js). If you change the model or camera, install Chromium and regenerate the images against the local preview.
 
 ```sh
 bunx playwright install --no-shell chromium

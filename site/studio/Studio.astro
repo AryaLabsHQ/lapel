@@ -1,6 +1,6 @@
 ---
 import "./studio.css"
-import { description, origin, software, tagline } from "../identity.ts"
+import { description, origin, repository, software, tagline } from "../identity.ts"
 import { initialTransform, landscape, portrait } from "./projection.js"
 import Stickers from "./Stickers.astro"
 
@@ -102,7 +102,7 @@ const structuredData = {
         <source media="(max-width: 760px), (max-aspect-ratio: 1/1)" srcset="/studio-narrow.webp" />
         <img src="/studio.webp" width="970" height="938" alt="" fetchpriority="high" />
       </picture>
-      <canvas id="studio" aria-label="Translucent computer. Drag to rotate or insert the Docs disk to open the guides."></canvas>
+      <canvas id="studio" aria-label="Translucent computer. Drag to rotate or insert a disk to open Docs or GitHub."></canvas>
       <div id="screen" style={{
         "--landscape": initialTransform(landscape),
         "--portrait": initialTransform(portrait),
@@ -156,7 +156,8 @@ const structuredData = {
       <div id="keys">
         <ui-button><button id="butterfly">Butterfly</button></ui-button>
         <ui-button><button id="switch" aria-pressed="true">Power</button></ui-button>
-        <a href="/docs" data-floppy="0">Docs</a>
+        <a href="/docs" data-floppy="docs">Docs</a>
+        <a href={repository} data-floppy="github" aria-label="Open Lapel on GitHub">GitHub</a>
       </div>
     </main>
     <nav id="shortcuts" aria-label="Quick links">

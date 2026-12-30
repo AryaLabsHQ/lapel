@@ -1,6 +1,7 @@
 import { join, posix } from "node:path"
 import { inspectHtml } from "pagegraph"
 import { build } from "./build.ts"
+import { repository } from "./identity.ts"
 import type { Page } from "./reference.ts"
 
 const machineFiles = [
@@ -71,6 +72,7 @@ export function verify(
 
   function readHtml(file: string, html: string) {
     const found = new Set<string>()
+    let hasRepositoryLink = false
     const add = (to: string | null) => to !== null && links.push({ from: file, to })
     new HTMLRewriter()
       .on("[id]", {
@@ -81,6 +83,11 @@ export function verify(
         },
       })
       .on("[href]", { element: (element) => void add(element.getAttribute("href")) })
+      .on('a[aria-label="Open Lapel on GitHub"]', {
+        element(element) {
+          if (element.getAttribute("href") === repository) hasRepositoryLink = true
+        },
+      })
       .on("[src]", {
         element(element) {
           const src = element.getAttribute("src") ?? ""
@@ -99,6 +106,9 @@ export function verify(
         element: (element) => void add(element.getAttribute("content")),
       })
       .transform(html)
+    if (file.endsWith("/index.html") && !hasRepositoryLink) {
+      problems.add(`Missing GitHub link in ${file}`)
+    }
     return found
   }
 
