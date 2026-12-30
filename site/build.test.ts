@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { build, write } from "./build.ts"
 import { descriptions } from "./descriptions.ts"
 import { resolveLinks, validate } from "./guides.ts"
+import { repository } from "./identity.ts"
 import { catalog, type Page, root } from "./reference.ts"
 import { verify, verifyHead } from "./verify.ts"
 
@@ -179,13 +180,14 @@ test("the verifier reports each kind of damage to a finished site", () => {
       ["public/api.json", "{}"],
     ]),
   }
-  const html = `<h2 id="start"><a href="#start">Start</a></h2><img src="/a.webp" srcset="/a.webp 1x, /a.webp 2x">
+  const github = `<a href="${repository}" aria-label="Open Lapel on GitHub"></a>`
+  const html = `${github}<h2 id="start"><a href="#start">Start</a></h2><img src="/a.webp" srcset="/a.webp 1x, /a.webp 2x">
     <a href="/docs/#start">Here</a><a href="https://example.test/">Out</a><meta content="${site}/a.webp">`
   const dist = new Map([
     ["/docs/index.html", html],
     ["/docs.md", "## Start"],
     ["/a.webp", ""],
-    ["/index.html", '<a href="/docs">Docs</a>'],
+    ["/index.html", `${github}<a href="/docs">Docs</a>`],
     ["/index.md", "[Docs](/docs#start)"],
     ["/404.html", ""],
     ["/api.json", "{}"],
@@ -206,6 +208,8 @@ test("the verifier reports each kind of damage to a finished site", () => {
     ["/docs/index.html", html.replace('id="start"', 'id="begin"'), "Missing heading /docs#start"],
     ["/docs/index.html", `${html}<p id="start">`, "Duplicate id in /docs/index.html: start"],
     ["/index.html", '<a href="/gone">', "Broken link in /index.html: /gone"],
+    ["/index.html", "", "Missing GitHub link in /index.html"],
+    ["/docs/index.html", html.replace(repository, "/"), "Missing GitHub link in /docs/index.html"],
     ["/index.html", '<a href="/docs#gone">', "Broken anchor in /index.html: /docs#gone"],
     ["/index.html", '<img src="/gone.png">', "Broken link in /index.html: /gone.png"],
     ["/index.html", '<img srcset="/a.webp 1x, /b.webp 2x">', "Broken link in /index.html: /b.webp"],

@@ -1,0 +1,20 @@
+---
+// Blume links the repository only from its footer. The search slot is the one
+// place in its header that accepts another icon button.
+import Search from "blume/components/layout/Search.astro"
+import { NEW_TAB_ATTRS } from "blume/core/new-tab.ts"
+import { githubMark, repository } from "../identity.ts"
+---
+
+<Search {...Astro.props} />
+<a
+  class="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+  href={repository}
+  aria-label="Open Lapel on GitHub"
+  data-blume-tooltip="GitHub"
+  {...NEW_TAB_ATTRS}
+>
+  <svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 16 16" width="18">
+    <path d={githubMark} />
+  </svg>
+</a>

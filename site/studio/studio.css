@@ -685,11 +685,17 @@ body:not(.interactive) .titlebar {
   display: none;
 }
 body:not(.rendered) #keys a {
-  left: 50%;
+  left: calc(50% + var(--x) * var(--frame-scale));
   top: calc(50% + 320px * var(--frame-scale));
   width: calc(176px * var(--frame-scale));
   height: calc(169px * var(--frame-scale));
   pointer-events: auto;
+}
+[data-floppy="docs"] {
+  --x: -120px;
+}
+[data-floppy="github"] {
+  --x: 120px;
 }
 #screen,
 #keys {

@@ -1,5 +1,6 @@
 import * as T from "three"
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"
+import { githubMark } from "../identity.ts"
 import { aimCamera, landscape, portrait, pose, screenTransform } from "./projection.js"
 import { $, $$, bootUp, display, go, machine, power, quiet } from "./screen.js"
 import { clunk, noise, pop } from "./sound.js"
@@ -356,20 +357,29 @@ function body() {
   })
   flat(C, 0.64, 0.16, badge, 0, -2.128, 2.205)
 }
-function label() {
+function label(number, art) {
   return tex(600, 362, (c, w, h) => {
     c.fillStyle = "#efeada"
     c.fillRect(0, 0, w, h)
     c.fillStyle = "#14161a"
-    c.font = "187px Anton, Impact, sans-serif"
-    c.save()
-    c.translate(25, 249)
-    c.scale(545 / c.measureText("DOCS").width, 1)
-    c.fillText("DOCS", 0, 0)
-    c.restore()
     c.fillRect(28, 286, 544, 5)
     c.font = "26px 'IBM Plex Mono', monospace"
-    c.fillText("LAPEL                  01", 28, 332)
+    c.fillText(`LAPEL                  ${number}`, 28, 332)
+    art(c)
+  })
+}
+// Set a word in the poster face, stretched to fill its width.
+function word(c, text, size, x, width) {
+  c.font = `${size}px Anton, Impact, sans-serif`
+  c.save()
+  c.translate(x, 249)
+  c.scale(width / c.measureText(text).width, 1)
+  c.fillText(text, 0, 0)
+  c.restore()
+}
+const docsLabel = () =>
+  label("01", (c) => {
+    word(c, "DOCS", 187, 25, 545)
     c.translate(496, 85)
     c.rotate(-0.22)
     c.fillStyle = "#70bcff"
@@ -392,24 +402,39 @@ function label() {
     c.lineTo(-9, 34)
     c.stroke()
   })
+const githubLabel = () =>
+  label("02", (c) => {
+    word(c, "GITHUB", 150, 262, 310)
+    c.translate(28, 36)
+    c.scale(213 / 16, 213 / 16)
+    c.fill(new Path2D(githubMark))
+  })
+// Both disks lean outward from the middle of the desk.
+const floppy = (key, side) => ({
+  link: $(`#keys [data-floppy="${key}"]`),
+  group: new T.Group(),
+  rest: v(side * 1.01, -2.682, 2.87),
+  tilt: new T.Euler(-0.42, side * -0.14, side * -0.13, "YXZ"),
+  shadow: null,
+  lift: 0,
+})
+const floppies = {
+  docs: floppy("docs", -1),
+  github: floppy("github", 1),
 }
-const docsDisk = new T.Group(),
-  diskRest = v(0, -2.682, 2.87),
-  diskTilt = new T.Euler(-0.42, 0.14, 0.13, "YXZ")
-let diskShadow,
-  lift = 0
-function floppy() {
-  const p = docsDisk
+function buildFloppy(key, color, map) {
+  const { group: p, rest } = floppies[key]
   scene.add(p)
-  hit(box(p, 1.51, 1.53, 0.105, 0.05, plastic(0x287ec5, { roughness: 0.36 }), 0, 0, 0), "docs")
+  hit(box(p, 1.51, 1.53, 0.105, 0.05, plastic(color, { roughness: 0.36 }), 0, 0, 0), key)
   box(p, 1.02, 0.49, 0.025, 0.012, ink, 0, 0.51, 0.057)
   box(p, 0.925, 0.46, 0.024, 0.01, metal, -0.035, 0.525, 0.076)
   box(p, 0.198, 0.366, 0.015, 0.006, ink, -0.276, 0.522, 0.096)
   box(p, 1.295, 0.85, 0.019, 0.009, ink, 0, -0.225, 0.055)
-  flat(p, 1.264, 0.804, label(), 0, -0.225, 0.07)
+  flat(p, 1.264, 0.804, map, 0, -0.225, 0.07)
   for (const t of [-1, 1]) box(p, 0.086, 0.117, 0.012, 0.004, black, 0.674 * t, -0.603, 0.06)
-  diskShadow = flat(scene, 2.4, 0.55, soft, diskRest.x, -3.346, diskRest.z - 0.08)
-  diskShadow.renderOrder = -2
+  const shadow = flat(scene, 2.4, 0.55, soft, rest.x, -3.346, rest.z - 0.08)
+  shadow.renderOrder = -2
+  floppies[key].shadow = shadow
 }
 let pickup = null,
   opening = null,
@@ -420,7 +445,6 @@ let pickup = null,
 const narrow = matchMedia("(max-width:760px),(max-aspect-ratio:1/1)")
 const currentFrame = () => (narrow.matches ? portrait : landscape)
 const homeYaw = () => currentFrame().yaw
-const docsLink = $('#keys [data-floppy="0"]')
 function refreshKey(el, world) {
   const p = world.project(camera)
   el.style.left = `${(p.x + 1) * 50}%`
@@ -438,7 +462,7 @@ function project() {
   display.style.visibility = front > 0.035 ? "visible" : "hidden"
   display.style.transform = screenTransform(camera, computer, W, H)
   refreshKey($("#switch"), powerMesh.getWorldPosition(new T.Vector3()))
-  refreshKey(docsLink, docsDisk.position.clone())
+  for (const { link, group } of Object.values(floppies)) refreshKey(link, group.position.clone())
 }
 function resize() {
   W = canvas.clientWidth
@@ -459,14 +483,15 @@ function adjust(i) {
 const insertTime = 320
 const progress = (now) =>
   opening && !quiet.matches ? clamp((now - opening.start) / insertTime) : 0
-const lifted = () => (hover === "docs" && !opening && !quiet.matches ? 1 : 0)
-function openDocs() {
+const lifted = (floppy) => (floppies[hover] === floppy && !opening && !quiet.matches ? 1 : 0)
+function insert(floppy) {
   // A second activation skips ahead, and retries a navigation the reader stopped.
-  if (opening) {
-    followDocs()
+  if (opening?.floppy === floppy) {
+    follow()
     return
   }
-  opening = { start: performance.now(), from: pickup }
+  clearTimeout(openTimer)
+  opening = { floppy, start: performance.now(), from: pickup }
   hover = null
   canvas.style.cursor = "grab"
   // Bring the drive into view only when the computer faces away.
@@ -485,36 +510,38 @@ function openDocs() {
 function seatDisk() {
   clunk()
   // Let the click sound before the page unloads.
-  openTimer = setTimeout(followDocs, 110)
+  openTimer = setTimeout(follow, 110)
 }
-function followDocs() {
+function follow() {
   clearTimeout(openTimer)
-  location.assign(docsLink.href)
+  location.assign(opening.floppy.link.href)
 }
 function restoreDisk() {
   clearTimeout(openTimer)
   opening = null
   wake()
 }
-function motion(now) {
-  const p = docsDisk,
-    u = progress(now),
+function motion(floppy, now) {
+  const { group: p, rest, tilt, shadow } = floppy,
+    inserted = opening?.floppy === floppy,
+    u = inserted ? progress(now) : 0,
     q = ease(u / 0.6),
     z = ease((u - 0.5) / 0.5)
-  lift += (lifted() - lift) * 0.24
+  floppy.lift += (lifted(floppy) - floppy.lift) * 0.24
+  const { lift } = floppy
   p.visible = u < 1
-  p.position.copy(diskRest)
-  p.rotation.copy(diskTilt)
+  p.position.copy(rest)
+  p.rotation.copy(tilt)
   p.position.y += lift * 0.23
   p.rotation.x += lift * 0.18
   p.position.z += lift * 0.11
-  if (drag?.selected === "docs" && drag.moved && !opening) {
+  if (floppies[drag?.selected] === floppy && drag.moved && !opening) {
     p.position.x += drag.dx * drag.unit
     p.position.y -= drag.dy * drag.unit
     p.position.z += 0.26
     p.rotation.z *= 0.38
   }
-  if (opening && !quiet.matches) {
+  if (inserted && !quiet.matches) {
     if (opening.from) p.position.copy(opening.from)
     p.position.lerp(computer.localToWorld(v(0, -1.841, 3.18 - z * 1.98)), q)
     p.position.y += 0.25 * Math.sin(PI * q)
@@ -523,8 +550,8 @@ function motion(now) {
       .multiply(new T.Quaternion().setFromAxisAngle(v(1, 0, 0), -PI / 2))
     p.quaternion.slerp(end, q)
   }
-  diskShadow.visible = p.visible
-  diskShadow.material.opacity = 0.6 * (1 - q) * (1 - lift * 0.6)
+  shadow.visible = p.visible
+  shadow.material.opacity = 0.6 * (1 - q) * (1 - lift * 0.6)
 }
 function paint(now) {
   frame = 0
@@ -546,7 +573,7 @@ function paint(now) {
       ? 0.55 + 0.48 * Math.sin(now * 0.054)
       : 0.52
     : 0.01
-  motion(now)
+  for (const floppy of Object.values(floppies)) motion(floppy, now)
   flight(now)
   project()
   if (flying) {
@@ -569,7 +596,7 @@ function paint(now) {
     inserting ||
     Math.abs(target - turn) > 0.0003 ||
     Math.abs(pitch - goal) > 0.0003 ||
-    Math.abs(lifted() - lift) > 0.003
+    Object.values(floppies).some((floppy) => Math.abs(lifted(floppy) - floppy.lift) > 0.003)
   )
     wake()
 }
@@ -586,7 +613,7 @@ function pick(e) {
     .find((r) => r.object.parent.visible && r.object.visible)
   if (!m) return null
   const k = m.object.userData.key
-  return k !== "docs" && Math.cos(turn) < 0.26 ? null : k
+  return !(k in floppies) && Math.cos(turn) < 0.26 ? null : k
 }
 // Capture runs before the handlers here and in screen.js, so a drag starts from
 // a still computer. Clicks also cover the keyboard.
@@ -626,7 +653,7 @@ canvas.onpointermove = (e) => {
     dy = e.clientY - drag.y
   if (Math.hypot(dx, dy) > 5) drag.moved = true
   if (!drag.moved) return
-  if (drag.selected === "docs") {
+  if (drag.selected in floppies) {
     drag.dx = dx
     drag.dy = dy
     wake()
@@ -640,10 +667,11 @@ canvas.onpointerup = (e) => {
   if (!drag || !e.isPrimary) return
   const { selected, moved } = drag
   drag = null
-  if (selected === "docs") {
-    pickup = moved ? docsDisk.position.clone() : null
+  const floppy = floppies[selected]
+  if (floppy) {
+    pickup = moved ? floppy.group.position.clone() : null
     // Go through the link so modified clicks open a tab as usual.
-    docsLink.dispatchEvent(new MouseEvent("click", e))
+    floppy.link.dispatchEvent(new MouseEvent("click", e))
     pickup = null
     wake()
   } else if (selected === "flight" && !moved) {
@@ -689,11 +717,12 @@ $("#switch").onclick = () => {
   power()
   wake()
 }
-docsLink.onclick = (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-  e.preventDefault()
-  openDocs()
-}
+for (const floppy of Object.values(floppies))
+  floppy.link.onclick = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    e.preventDefault()
+    insert(floppy)
+  }
 // Back can restore this page exactly as it was left, with the disk in the drive.
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) restoreDisk()
@@ -850,7 +879,8 @@ function init() {
   light()
   body()
   butterfly()
-  floppy()
+  buildFloppy("docs", 0x287ec5, docsLabel())
+  buildFloppy("github", 0x0c0e11, githubLabel())
   flat(scene, 7.95, 1.77, soft, 0, -2.09, -0.3, 0.59).renderOrder = -1
   flat(scene, 7.3, 0.76, soft, 0, -2.09, 0.38, 0.92).renderOrder = -2
   document.body.classList.add("rendered")

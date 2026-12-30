@@ -1,4 +1,4 @@
-# Lapel
+# [![Lapel](.github/assets/lapel.webp)](https://lapel.arya.sh/)
 
 Build browser extensions with Effect.
 
